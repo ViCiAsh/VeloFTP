@@ -362,13 +362,16 @@ export global Actions {
     callback player-toggle-mute();
     callback player-set-brightness(float);
     callback player-set-speed(float);
+    callback player-step-speed(int);
     callback player-cycle-aspect();
     callback player-cycle-stereo();
     callback player-toggle-loop();
     callback player-toggle-always-on-top();
     callback player-snapshot();
     callback player-select-audio(int);
+    callback player-cycle-audio();
     callback player-select-subtitle(string);
+    callback player-cycle-subtitle();
     callback player-browse-subtitle();
     callback player-load-subtitle-file(string);
     callback player-search-online-subs(string);

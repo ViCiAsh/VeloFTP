@@ -211,6 +211,57 @@ component ThemePresetCard inherits Rectangle {
     }
 }
 
+component ShortcutChip inherits Rectangle {
+    in property <string> keys;
+    in property <string> action-label;
+
+    min-width: 240px;
+    horizontal-stretch: 1;
+    height: 36px;
+    border-radius: Theme.radius-sm;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 10px;
+        alignment: space-between;
+
+        Text {
+            text: root.action-label;
+            color: Theme.text-secondary;
+            font-size: 12px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                height: 22px;
+                width: kbd-lbl.preferred-width + 14px;
+                border-radius: 5px;
+                background: Theme.surface-elevated;
+                border-width: 1px;
+                border-color: Theme.border-strong;
+
+                kbd-lbl := Text {
+                    text: root.keys;
+                    color: Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "VeloFTP";
     preferred-width: 1280px;
@@ -1412,6 +1463,7 @@ export component AppWindow inherits Window {
             // Tab 5: Appearance & Settings
             if AppState.active-tab == 5 : ScrollView {
                 vertical-stretch: 1;
+                content-width: self.visible-width;
 
                 VerticalLayout {
                     alignment: start;
@@ -1607,6 +1659,48 @@ export component AppWindow inherits Window {
 
                             AppButton { label: "Save Settings"; variant: "primary"; clicked => { Actions.save-all-settings(); } }
                             AppButton { label: "Fetch Missing Posters"; variant: "secondary"; clicked => { Actions.refresh-tmdb(); } }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.border; }
+
+                    // Built-in Player Keyboard Shortcuts Reference
+                    VerticalLayout {
+                        spacing: 12px;
+                        max-width: 820px;
+
+                        Text { text: "Player Keyboard Shortcuts"; color: Theme.text-primary; font-size: 16px; font-weight: 700; }
+
+                        Text {
+                            text: "Available anytime the Built-in Player is active (press Esc to close drawers or exit fullscreen).";
+                            color: Theme.text-muted;
+                            font-size: 12px;
+                        }
+
+                        FlexboxLayout {
+                            spacing: 8px;
+
+                            ShortcutChip { keys: "Space / K"; action-label: "Play / Pause"; }
+                            ShortcutChip { keys: "← / → / J / L"; action-label: "Seek Backward / Forward"; }
+                            ShortcutChip { keys: "↑ / ↓"; action-label: "Volume Up / Down"; }
+                            ShortcutChip { keys: "M"; action-label: "Mute / Unmute"; }
+                            ShortcutChip { keys: "F"; action-label: "Toggle Fullscreen"; }
+                            ShortcutChip { keys: "B"; action-label: "Cycle Audio Track"; }
+                            ShortcutChip { keys: "V"; action-label: "Cycle Subtitle Track"; }
+                            ShortcutChip { keys: "C"; action-label: "Open Subtitles Drawer"; }
+                            ShortcutChip { keys: "G / H"; action-label: "Subtitle Sync -0.1s / +0.1s"; }
+                            ShortcutChip { keys: "[ / ]"; action-label: "Playback Speed Slower / Faster"; }
+                            ShortcutChip { keys: "\\ / Backspace"; action-label: "Reset Speed to 1.0x"; }
+                            ShortcutChip { keys: "S"; action-label: "Skip Intro (+85s)"; }
+                            ShortcutChip { keys: "N"; action-label: "Next Episode"; }
+                            ShortcutChip { keys: "PgDn"; action-label: "Next MKV Chapter"; }
+                            ShortcutChip { keys: "A"; action-label: "Cycle Aspect Ratio"; }
+                            ShortcutChip { keys: "D"; action-label: "Cycle 3D → 2D Mode"; }
+                            ShortcutChip { keys: "R"; action-label: "Toggle Loop / Repeat"; }
+                            ShortcutChip { keys: "T"; action-label: "Pin Always-on-Top"; }
+                            ShortcutChip { keys: "P"; action-label: "Take PNG Snapshot"; }
+                            ShortcutChip { keys: "O"; action-label: "Toggle HUD Overlay"; }
+                            ShortcutChip { keys: "Esc"; action-label: "Close Drawer / Exit Player"; }
                         }
                     }
                 }

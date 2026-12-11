@@ -124,13 +124,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         let activity = last_hud_activity.clone();
-        hud_timer.start(TimerMode::Repeated, Duration::from_millis(800), move || {
+        hud_timer.start(TimerMode::Repeated, Duration::from_millis(500), move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut p = ui.global::<AppState>().get_player();
-            if p.open
-                && !p.paused
-                && !p.locked
-                && p.active_drawer == 0
+            if !p.open || p.locked {
+                return;
+            }
+            if p.paused {
+                if !p.hud_visible {
+                    p.hud_visible = true;
+                    ui.global::<AppState>().set_player(p);
+                }
+                return;
+            }
+            if p.active_drawer == 0
                 && p.hud_visible
                 && activity.lock().unwrap().elapsed() >= Duration::from_secs(3)
             {
@@ -607,11 +614,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let bp = builtin_player.clone();
+        let act = last_hud_activity.clone();
         actions.on_player_set_speed(move |spd| {
+            *act.lock().unwrap() = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut pstate = ui.global::<AppState>().get_player();
             pstate.speed = spd;
             pstate.speed_label = format!("{spd:.2}x").into();
+            pstate.status_text = format!("Speed: {spd:.2}x").into();
             let cur_id = pstate.media_id.to_string();
             ui.global::<AppState>().set_player(pstate);
 
@@ -624,6 +634,50 @@ fn main() -> Result<(), Box<dyn Error>> {
                 proxy_port,
             );
             bp.set_speed(spd as f64, cbs);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let bp = builtin_player.clone();
+        let act = last_hud_activity.clone();
+        actions.on_player_step_speed(move |dir| {
+            *act.lock().unwrap() = Instant::now();
+            let Some(ui) = ui_weak.upgrade() else { return };
+            const SPEEDS: [f32; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+            let mut pstate = ui.global::<AppState>().get_player();
+            let next_spd = if dir == 0 {
+                1.0
+            } else {
+                let cur_idx = SPEEDS
+                    .iter()
+                    .enumerate()
+                    .min_by(|(_, a), (_, b)| {
+                        (*a - pstate.speed)
+                            .abs()
+                            .partial_cmp(&(*b - pstate.speed).abs())
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .map(|(i, _)| i as i32)
+                    .unwrap_or(2);
+                let target_idx = (cur_idx + dir).clamp(0, (SPEEDS.len() - 1) as i32) as usize;
+                SPEEDS[target_idx]
+            };
+            pstate.speed = next_spd;
+            pstate.speed_label = format!("{next_spd:.2}x").into();
+            pstate.status_text = format!("Speed: {next_spd:.2}x").into();
+            let cur_id = pstate.media_id.to_string();
+            ui.global::<AppState>().set_player(pstate);
+
+            let item_opt = storage_c.get_media(&cur_id).ok().flatten();
+            let cbs = make_playback_callbacks(
+                ui_weak.clone(),
+                storage_c.clone(),
+                bp.clone(),
+                item_opt,
+                proxy_port,
+            );
+            bp.set_speed(next_spd as f64, cbs);
         });
     }
     {
@@ -719,7 +773,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let bp = builtin_player.clone();
+        let act = last_hud_activity.clone();
         actions.on_player_select_audio(move |idx| {
+            *act.lock().unwrap() = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut pstate = ui.global::<AppState>().get_player();
             pstate.selected_audio_idx = idx;
@@ -739,14 +795,85 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     {
         let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
         let bp = builtin_player.clone();
+        let act = last_hud_activity.clone();
+        actions.on_player_cycle_audio(move || {
+            *act.lock().unwrap() = Instant::now();
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut pstate = ui.global::<AppState>().get_player();
+            let count = pstate.audio_tracks.row_count();
+            if count <= 1 {
+                pstate.status_text = "Only 1 audio track".into();
+                ui.global::<AppState>().set_player(pstate);
+                return;
+            }
+            let next_pos = ((pstate.selected_audio_idx.max(0) as usize) + 1) % count;
+            if let Some(track) = pstate.audio_tracks.row_data(next_pos) {
+                let next_idx = next_pos as i32;
+                pstate.selected_audio_idx = next_idx;
+                pstate.status_text = format!("Audio: {}", track.label).into();
+                let cur_id = pstate.media_id.to_string();
+                ui.global::<AppState>().set_player(pstate);
+
+                let item_opt = storage_c.get_media(&cur_id).ok().flatten();
+                let cbs = make_playback_callbacks(
+                    ui_weak.clone(),
+                    storage_c.clone(),
+                    bp.clone(),
+                    item_opt,
+                    proxy_port,
+                );
+                bp.select_audio_track(next_pos, cbs);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let bp = builtin_player.clone();
+        let act = last_hud_activity.clone();
         actions.on_player_select_subtitle(move |sub_id| {
+            *act.lock().unwrap() = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
             bp.select_subtitle_track(sub_id.as_str());
             let mut pstate = ui.global::<AppState>().get_player();
             pstate.selected_sub_id = sub_id;
             pstate.subtitle_text = SharedString::default();
             ui.global::<AppState>().set_player(pstate);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let bp = builtin_player.clone();
+        let act = last_hud_activity.clone();
+        actions.on_player_cycle_subtitle(move || {
+            *act.lock().unwrap() = Instant::now();
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut pstate = ui.global::<AppState>().get_player();
+            let count = pstate.subtitle_tracks.row_count();
+            if count == 0 {
+                pstate.status_text = "No subtitle tracks".into();
+                ui.global::<AppState>().set_player(pstate);
+                return;
+            }
+            let cur_pos = (0..count)
+                .position(|i| {
+                    pstate
+                        .subtitle_tracks
+                        .row_data(i)
+                        .map(|t| t.id == pstate.selected_sub_id)
+                        .unwrap_or(false)
+                })
+                .unwrap_or(0);
+            let next_pos = (cur_pos + 1) % count;
+            if let Some(track) = pstate.subtitle_tracks.row_data(next_pos) {
+                let next_id = track.id.clone();
+                bp.select_subtitle_track(next_id.as_str());
+                pstate.selected_sub_id = next_id;
+                pstate.subtitle_text = SharedString::default();
+                pstate.status_text = format!("Subtitle: {}", track.label).into();
+                ui.global::<AppState>().set_player(pstate);
+            }
         });
     }
     {

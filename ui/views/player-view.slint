@@ -92,46 +92,120 @@ export component PlayerView inherits Rectangle {
                 return accept;
             }
             if event.text == "f" || event.text == "F" {
+                Actions.player-mouse-moved();
                 Actions.player-toggle-fullscreen();
                 return accept;
             }
             if event.text == "m" || event.text == "M" {
+                Actions.player-mouse-moved();
                 Actions.player-toggle-mute();
                 return accept;
             }
+            if event.text == "b" || event.text == "B" {
+                Actions.player-mouse-moved();
+                Actions.player-cycle-audio();
+                return accept;
+            }
+            if event.text == "v" || event.text == "V" {
+                Actions.player-mouse-moved();
+                Actions.player-cycle-subtitle();
+                return accept;
+            }
             if event.text == "c" || event.text == "C" {
+                Actions.player-mouse-moved();
                 AppState.player.active-drawer = AppState.player.active-drawer == 1 ? 0 : 1;
                 return accept;
             }
+            if event.text == "g" || event.text == "G" {
+                Actions.player-mouse-moved();
+                Actions.player-adjust-sub-delay(-0.1);
+                return accept;
+            }
+            if event.text == "h" || event.text == "H" {
+                Actions.player-mouse-moved();
+                Actions.player-adjust-sub-delay(0.1);
+                return accept;
+            }
+            if event.text == "[" {
+                Actions.player-mouse-moved();
+                Actions.player-step-speed(-1);
+                return accept;
+            }
+            if event.text == "]" {
+                Actions.player-mouse-moved();
+                Actions.player-step-speed(1);
+                return accept;
+            }
+            if event.text == "\\" || event.text == Key.Backspace {
+                Actions.player-mouse-moved();
+                Actions.player-step-speed(0);
+                return accept;
+            }
             if event.text == "a" || event.text == "A" {
+                Actions.player-mouse-moved();
                 Actions.player-cycle-aspect();
                 return accept;
             }
+            if event.text == "d" || event.text == "D" {
+                Actions.player-mouse-moved();
+                Actions.player-cycle-stereo();
+                return accept;
+            }
+            if event.text == "r" || event.text == "R" {
+                Actions.player-mouse-moved();
+                Actions.player-toggle-loop();
+                return accept;
+            }
             if event.text == "s" || event.text == "S" {
+                Actions.player-mouse-moved();
                 Actions.player-skip-intro();
                 return accept;
             }
+            if event.text == "n" || event.text == "N" {
+                Actions.player-mouse-moved();
+                Actions.player-next-episode();
+                return accept;
+            }
+            if event.text == Key.PageDown {
+                Actions.player-mouse-moved();
+                Actions.player-next-chapter();
+                return accept;
+            }
             if event.text == "t" || event.text == "T" {
+                Actions.player-mouse-moved();
                 Actions.player-toggle-always-on-top();
                 return accept;
             }
             if event.text == "p" || event.text == "P" {
+                Actions.player-mouse-moved();
                 Actions.player-snapshot();
                 return accept;
             }
+            if event.text == "o" || event.text == "O" {
+                if AppState.player.hud-visible {
+                    AppState.player.hud-visible = false;
+                } else {
+                    Actions.player-mouse-moved();
+                }
+                return accept;
+            }
             if event.text == Key.LeftArrow || event.text == "j" || event.text == "J" {
+                Actions.player-mouse-moved();
                 Actions.player-skip(-1.0 * AppState.skip-seconds);
                 return accept;
             }
             if event.text == Key.RightArrow || event.text == "l" || event.text == "L" {
+                Actions.player-mouse-moved();
                 Actions.player-skip(1.0 * AppState.skip-seconds);
                 return accept;
             }
             if event.text == Key.UpArrow {
+                Actions.player-mouse-moved();
                 Actions.player-set-volume(Math.clamp(AppState.player.volume + 0.08, 0.0, 1.5));
                 return accept;
             }
             if event.text == Key.DownArrow {
+                Actions.player-mouse-moved();
                 Actions.player-set-volume(Math.clamp(AppState.player.volume - 0.08, 0.0, 1.5));
                 return accept;
             }
@@ -166,20 +240,25 @@ export component PlayerView inherits Rectangle {
 
             // Canvas Click / Double-click / Idle-Reset Mouse Move Layer
             TouchArea {
-                moved => {
-                    Actions.player-mouse-moved();
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.move {
+                        Actions.player-mouse-moved();
+                    }
                 }
                 clicked => {
                     key-scope.focus();
-                    Actions.player-mouse-moved();
                     if AppState.player.active-drawer != 0 {
                         AppState.player.active-drawer = 0;
+                        Actions.player-mouse-moved();
+                    } else if !AppState.player.hud-visible {
+                        Actions.player-mouse-moved();
                     } else {
-                        AppState.player.hud-visible = !AppState.player.hud-visible;
+                        AppState.player.hud-visible = false;
                     }
                 }
                 double-clicked => {
                     key-scope.focus();
+                    Actions.player-mouse-moved();
                     if !AppState.player.locked {
                         Actions.player-toggle-fullscreen();
                     }
@@ -269,6 +348,14 @@ export component PlayerView inherits Rectangle {
             width: 100%;
             height: 92px;
             background: @linear-gradient(180deg, #000000D8 0%, #00000066 60%, transparent 100%);
+
+            TouchArea {
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.move {
+                        Actions.player-mouse-moved();
+                    }
+                }
+            }
 
             HorizontalLayout {
                 padding-left: 18px;
@@ -389,6 +476,14 @@ export component PlayerView inherits Rectangle {
             width: 100%;
             height: 116px;
             background: @linear-gradient(0deg, #000000EA 0%, #00000099 58%, transparent 100%);
+
+            TouchArea {
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.move {
+                        Actions.player-mouse-moved();
+                    }
+                }
+            }
 
             VerticalLayout {
                 padding-left: 20px;
