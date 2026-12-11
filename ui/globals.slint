@@ -22,6 +22,8 @@ export struct VersionItemData {
     media-id: string,
     label: string,
     file-name: string,
+    download-state: int,
+    download-progress: float,
 }
 
 export struct HeroData {
@@ -44,6 +46,8 @@ export struct EpisodeItemData {
     label: string,
     file-name: string,
     server-name: string,
+    download-state: int,
+    download-progress: float,
 }
 
 export struct DetailData {
@@ -58,6 +62,8 @@ export struct DetailData {
     overview: string,
     server-name: string,
     primary-media-id: string,
+    download-state: int,
+    download-progress: float,
     poster: image,
     has-poster: bool,
     backdrop: image,
@@ -66,6 +72,13 @@ export struct DetailData {
     selected-season: int,
     episodes: [EpisodeItemData],
     versions: [VersionItemData],
+}
+
+export struct ToastState {
+    open: bool,
+    title: string,
+    subtitle: string,
+    is-completed: bool,
 }
 
 export struct ServerItemData {
@@ -284,10 +297,21 @@ export global Theme {
         : card-density == "Large" ? 284px
         : 234px;
     out property <length> card-height: poster-height + 66px;
+
+    // Accessibility & 60fps Motion Tokens (prefers-reduced-motion aware)
+    in-out property <bool> reduced-motion: false;
+    out property <duration> dur-fast: reduced-motion ? 0ms : 150ms;
+    out property <duration> dur-normal: reduced-motion ? 0ms : 220ms;
+    out property <duration> dur-modal: reduced-motion ? 0ms : 270ms;
 }
 
 export global AppState {
     in-out property <int> active-tab: 0;
+    in-out property <bool> app-fullscreen: true;
+    in-out property <bool> motion-snap: false;
+    in-out property <bool> view-entered: true;
+    in-out property <bool> list-entered: true;
+    in-out property <ToastState> download-toast;
     in-out property <bool> sidebar-collapsed: false;
     in-out property <string> search-query: "";
     in-out property <string> selected-server-filter: "All Servers";
@@ -338,6 +362,10 @@ export global AppState {
 }
 
 export global Actions {
+    callback switch-tab(int);
+    callback toggle-app-fullscreen();
+    callback quit-app();
+    callback dismiss-download-toast();
     callback search-changed(string);
     callback filter-changed(string, string);
     callback open-detail(string, string);

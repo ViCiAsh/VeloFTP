@@ -59,6 +59,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let server_health: ServerHealthMap = Arc::new(Mutex::new(HashMap::new()));
     let browser_stack: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let last_hud_activity = Arc::new(Mutex::new(Instant::now()));
+    let completed_dl_toasts: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let toast_epoch = Arc::new(AtomicI64::new(0));
 
     let ui = AppWindow::new()?;
 
@@ -70,8 +72,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         theme.set_accent_override(settings.accent_override.clone().into());
         theme.set_card_density(settings.card_density.clone().into());
         theme.set_corner_style(settings.corner_style.clone().into());
+        theme.set_reduced_motion(
+            settings
+                .reduced_motion
+                .unwrap_or_else(detect_os_reduced_motion),
+        );
 
         let state = ui.global::<AppState>();
+        state.set_app_fullscreen(true);
         state.set_tmdb_api_key(settings.tmdb_api_key.clone().into());
         state.set_opensubtitles_api_key(settings.opensubtitles_api_key.clone().into());
         state.set_player_path(settings.player_path.clone().into());
@@ -151,6 +159,42 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let actions = ui.global::<Actions>();
 
+    // Animated Tab Switching + Fullscreen & Window Controls + Toast Dismiss
+    {
+        let ui_weak = ui.as_weak();
+        actions.on_switch_tab(move |target_tab| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let cur = ui.global::<AppState>().get_active_tab();
+            if cur == target_tab {
+                return;
+            }
+            ui.global::<AppState>().set_active_tab(target_tab);
+            trigger_motion_entrance(&ui, true, true);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        actions.on_toggle_app_fullscreen(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let cur = ui.global::<AppState>().get_app_fullscreen();
+            ui.global::<AppState>().set_app_fullscreen(!cur);
+        });
+    }
+    {
+        actions.on_quit_app(move || {
+            let _ = slint::quit_event_loop();
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        actions.on_dismiss_download_toast(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut t = ui.global::<AppState>().get_download_toast();
+            t.open = false;
+            ui.global::<AppState>().set_download_toast(t);
+        });
+    }
+
     // Search
     {
         let ui_weak = ui.as_weak();
@@ -169,6 +213,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         actions.on_filter_changed(move |_server_filter, _sort_mode| {
             let Some(ui) = ui_weak.upgrade() else { return };
             refresh_ui_models(&ui, &storage_c, &health_c);
+            trigger_motion_entrance(&ui, false, true);
         });
     }
 
@@ -176,6 +221,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
+        let dl_c = download_mgr.clone();
         let show_id_ref = active_show_id.clone();
         actions.on_open_detail(move |id, kind| {
             let Some(ui) = ui_weak.upgrade() else { return };
@@ -184,7 +230,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             } else {
                 *show_id_ref.lock().unwrap() = None;
             }
-            open_detail_modal(&ui, &storage_c, id.as_str(), kind.as_str(), None);
+            open_detail_modal(&ui, &storage_c, &dl_c, id.as_str(), kind.as_str(), None);
         });
     }
 
@@ -236,12 +282,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
+        let dl_c = download_mgr.clone();
         let show_id_ref = active_show_id.clone();
         actions.on_select_season(move |season| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let maybe_id = show_id_ref.lock().unwrap().clone();
             if let Some(show_id) = maybe_id {
-                open_detail_modal(&ui, &storage_c, &show_id, "Show", Some(season));
+                open_detail_modal(&ui, &storage_c, &dl_c, &show_id, "Show", Some(season));
             }
         });
     }
@@ -1047,6 +1094,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let dl_mgr = download_mgr.clone();
+        let done_set = completed_dl_toasts.clone();
+        let epoch_c = toast_epoch.clone();
         let rt_c = rt.clone();
         actions.on_download_media(move |media_id| {
             let Some(ui) = ui_weak.upgrade() else { return };
@@ -1057,47 +1106,62 @@ fn main() -> Result<(), Box<dyn Error>> {
             let settings = storage_c.get_settings().unwrap_or_default();
             let dl_dir = PathBuf::from(&settings.download_dir);
 
+            let display_title = format_item_title(&item);
             ui.global::<AppState>()
                 .set_status_banner(format!("Queued download: '{}'", item.file_name).into());
+            show_download_toast(&ui, &epoch_c, "Download Started", &display_title, false);
 
             let ui_w = ui_weak.clone();
             let mgr_c = dl_mgr.clone();
+            let done_cb = done_set.clone();
+            let epoch_cb = epoch_c.clone();
             let _guard = rt_c.enter();
             dl_mgr.start_download(item, server, dl_dir, move || {
                 let ui_inner = ui_w.clone();
                 let mgr_inner = mgr_c.clone();
+                let done_inner = done_cb.clone();
+                let epoch_inner = epoch_cb.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_inner.upgrade() {
-                        refresh_downloads(&ui, &mgr_inner);
+                        refresh_downloads(&ui, &mgr_inner, &done_inner, &epoch_inner);
                     }
                 });
             });
+            refresh_downloads(&ui, &dl_mgr, &done_set, &epoch_c);
         });
     }
     {
         let ui_weak = ui.as_weak();
         let dl_mgr = download_mgr.clone();
+        let done_set = completed_dl_toasts.clone();
+        let epoch_c = toast_epoch.clone();
         actions.on_pause_download(move |id| {
             dl_mgr.pause(id.as_str());
             if let Some(ui) = ui_weak.upgrade() {
-                refresh_downloads(&ui, &dl_mgr);
+                refresh_downloads(&ui, &dl_mgr, &done_set, &epoch_c);
             }
         });
     }
     {
         let ui_weak = ui.as_weak();
         let dl_mgr = download_mgr.clone();
+        let done_set = completed_dl_toasts.clone();
+        let epoch_c = toast_epoch.clone();
         let rt_c = rt.clone();
         actions.on_resume_download(move |id| {
             let ui_w = ui_weak.clone();
             let mgr_c = dl_mgr.clone();
+            let done_cb = done_set.clone();
+            let epoch_cb = epoch_c.clone();
             let _guard = rt_c.enter();
             dl_mgr.resume(id.as_str(), move || {
                 let ui_inner = ui_w.clone();
                 let mgr_inner = mgr_c.clone();
+                let done_inner = done_cb.clone();
+                let epoch_inner = epoch_cb.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_inner.upgrade() {
-                        refresh_downloads(&ui, &mgr_inner);
+                        refresh_downloads(&ui, &mgr_inner, &done_inner, &epoch_inner);
                     }
                 });
             });
@@ -1106,10 +1170,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         let dl_mgr = download_mgr.clone();
+        let done_set = completed_dl_toasts.clone();
+        let epoch_c = toast_epoch.clone();
         actions.on_cancel_download(move |id| {
             dl_mgr.cancel(id.as_str());
             if let Some(ui) = ui_weak.upgrade() {
-                refresh_downloads(&ui, &dl_mgr);
+                refresh_downloads(&ui, &dl_mgr, &done_set, &epoch_c);
             }
         });
     }
@@ -1369,6 +1435,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 st.push(root.clone());
             }
             ui.global::<AppState>().set_active_tab(10);
+            trigger_motion_entrance(&ui, true, false);
             load_live_browser_dir(ui_weak.clone(), rt_c.clone(), server, root, false);
         });
     }
@@ -1502,6 +1569,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return;
             }
             refresh_ui_models(&ui, &storage_c, &health_c);
+            trigger_motion_entrance(&ui, false, true);
             ui.global::<AppState>()
                 .set_status_banner("Server removed".into());
         });
@@ -1527,6 +1595,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let accent_override = theme.get_accent_override().to_string();
             let card_density = theme.get_card_density().to_string();
             let corner_style = theme.get_corner_style().to_string();
+            let reduced_motion = Some(theme.get_reduced_motion());
             let sub_font_size = state.get_sub_font_size();
             let sub_color = state.get_sub_color().to_string();
             let sub_bg_style = state.get_sub_bg_style().to_string();
@@ -1557,6 +1626,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     accent_override,
                     card_density,
                     corner_style,
+                    reduced_motion,
                     sub_font_size,
                     sub_color,
                     sub_bg_style,
@@ -1680,6 +1750,7 @@ fn load_live_browser_dir(
                     }
                 }
                 ui.global::<AppState>().set_browser(br);
+                trigger_motion_entrance(&ui, false, true);
             }
         });
     });
@@ -2242,6 +2313,7 @@ fn spawn_crawl_task(
             if let Some(ui) = ui_weak.upgrade() {
                 ui.global::<AppState>().set_is_crawling(false);
                 refresh_ui_models(&ui, &storage, &health);
+                trigger_motion_entrance(&ui, false, true);
                 ui.global::<AppState>()
                     .set_status_banner(format!("Indexed {total_files} videos").into());
             }
@@ -2716,9 +2788,129 @@ fn refresh_history(ui: &AppWindow, storage: &Storage) {
         .set_history_list(ModelRc::new(VecModel::from(hist)));
 }
 
-fn refresh_downloads(ui: &AppWindow, mgr: &DownloadManager) {
-    let list: Vec<DownloadItemData> = mgr
-        .list_tasks()
+fn detect_os_reduced_motion() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn SystemParametersInfoW(
+                ui_action: u32,
+                ui_param: u32,
+                pv_param: *mut i32,
+                f_win_ini: u32,
+            ) -> i32;
+        }
+        let mut animations_enabled: i32 = 1;
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                &mut animations_enabled as *mut i32,
+                0,
+            )
+        };
+        if ok != 0 {
+            return animations_enabled == 0;
+        }
+    }
+    false
+}
+
+fn trigger_motion_entrance(ui: &AppWindow, animate_view: bool, animate_list: bool) {
+    if ui.global::<Theme>().get_reduced_motion() {
+        let state = ui.global::<AppState>();
+        state.set_view_entered(true);
+        state.set_list_entered(true);
+        return;
+    }
+
+    let state = ui.global::<AppState>();
+    state.set_motion_snap(true);
+    if animate_view {
+        state.set_view_entered(false);
+    }
+    if animate_list {
+        state.set_list_entered(false);
+    }
+
+    let ui_weak = ui.as_weak();
+    Timer::single_shot(Duration::from_millis(18), move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            let st = ui.global::<AppState>();
+            st.set_motion_snap(false);
+            if animate_view {
+                st.set_view_entered(true);
+            }
+            if animate_list {
+                st.set_list_entered(true);
+            }
+        }
+    });
+}
+
+fn show_download_toast(
+    ui: &AppWindow,
+    epoch_counter: &Arc<AtomicI64>,
+    title: &str,
+    subtitle: &str,
+    is_completed: bool,
+) {
+    let my_epoch = epoch_counter.fetch_add(1, Ordering::Relaxed) + 1;
+    ui.global::<AppState>().set_download_toast(ToastState {
+        open: true,
+        title: title.into(),
+        subtitle: subtitle.into(),
+        is_completed,
+    });
+
+    let ui_weak = ui.as_weak();
+    let epoch_c = epoch_counter.clone();
+    Timer::single_shot(Duration::from_millis(3800), move || {
+        if epoch_c.load(Ordering::Relaxed) == my_epoch {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut t = ui.global::<AppState>().get_download_toast();
+                t.open = false;
+                ui.global::<AppState>().set_download_toast(t);
+            }
+        }
+    });
+}
+
+fn media_download_state(mgr: &DownloadManager, media_id: &str) -> (i32, f32) {
+    if media_id.is_empty() {
+        return (0, 0.0);
+    }
+    let tasks = mgr.list_tasks();
+    // Prefer latest task for this media_id
+    if let Some(t) = tasks.into_iter().rev().find(|t| t.item.id == media_id) {
+        let progress = if t.total_bytes > 0 {
+            t.downloaded_bytes as f32 / t.total_bytes as f32
+        } else {
+            0.0
+        };
+        match t.status {
+            DownloadStatus::Completed => (2, 1.0),
+            DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Paused => {
+                (1, progress)
+            }
+            DownloadStatus::Cancelled | DownloadStatus::Failed(_) => (0, 0.0),
+        }
+    } else {
+        (0, 0.0)
+    }
+}
+
+fn refresh_downloads(
+    ui: &AppWindow,
+    mgr: &DownloadManager,
+    completed_toasts: &Arc<Mutex<HashSet<String>>>,
+    epoch_counter: &Arc<AtomicI64>,
+) {
+    let tasks = mgr.list_tasks();
+    let mut newly_completed: Option<String> = None;
+
+    let list: Vec<DownloadItemData> = tasks
         .into_iter()
         .map(|t| {
             let progress = if t.total_bytes > 0 {
@@ -2741,7 +2933,12 @@ fn refresh_downloads(ui: &AppWindow, mgr: &DownloadManager) {
                     (format!("{:.0}%", progress * 100.0), true, false, false)
                 }
                 DownloadStatus::Paused => ("Paused".to_string(), false, true, false),
-                DownloadStatus::Completed => ("Completed".to_string(), false, false, true),
+                DownloadStatus::Completed => {
+                    if completed_toasts.lock().unwrap().insert(t.id.clone()) {
+                        newly_completed = Some(t.title.clone());
+                    }
+                    ("Completed".to_string(), false, false, true)
+                }
                 DownloadStatus::Cancelled => ("Cancelled".to_string(), false, false, false),
                 DownloadStatus::Failed(e) => (format!("Failed: {e}"), false, true, false),
             };
@@ -2760,8 +2957,43 @@ fn refresh_downloads(ui: &AppWindow, mgr: &DownloadManager) {
         })
         .collect();
 
-    ui.global::<AppState>()
-        .set_downloads_list(ModelRc::new(VecModel::from(list)));
+    let state = ui.global::<AppState>();
+    state.set_downloads_list(ModelRc::new(VecModel::from(list)));
+
+    if let Some(done_title) = newly_completed {
+        show_download_toast(ui, epoch_counter, "Download Complete", &done_title, true);
+    }
+
+    // Live-sync morphing download buttons inside DetailModal if open
+    let mut detail = state.get_detail();
+    if detail.open {
+        let (ds, dp) = media_download_state(mgr, detail.primary_media_id.as_str());
+        detail.download_state = ds;
+        detail.download_progress = dp;
+
+        let eps: Vec<EpisodeItemData> = (0..detail.episodes.row_count())
+            .filter_map(|i| detail.episodes.row_data(i))
+            .map(|mut ep| {
+                let (s, p) = media_download_state(mgr, ep.media_id.as_str());
+                ep.download_state = s;
+                ep.download_progress = p;
+                ep
+            })
+            .collect();
+        detail.episodes = ModelRc::new(VecModel::from(eps));
+
+        let vers: Vec<VersionItemData> = (0..detail.versions.row_count())
+            .filter_map(|i| detail.versions.row_data(i))
+            .map(|mut v| {
+                let (s, p) = media_download_state(mgr, v.media_id.as_str());
+                v.download_state = s;
+                v.download_progress = p;
+                v
+            })
+            .collect();
+        detail.versions = ModelRc::new(VecModel::from(vers));
+        state.set_detail(detail);
+    }
 }
 
 fn update_search_results(ui: &AppWindow, storage: &Storage, query: &str) {
@@ -2793,6 +3025,7 @@ fn update_search_results(ui: &AppWindow, storage: &Storage, query: &str) {
 fn open_detail_modal(
     ui: &AppWindow,
     storage: &Storage,
+    dl_mgr: &DownloadManager,
     id: &str,
     kind: &str,
     season_override: Option<i32>,
@@ -2860,6 +3093,7 @@ fn open_detail_modal(
                 } else {
                     format!("S{s:02}E{ep:02} · {q} · {sz}{sub_tag}")
                 };
+                let (dl_state, dl_prog) = media_download_state(dl_mgr, &e.id);
                 EpisodeItemData {
                     media_id: e.id.clone().into(),
                     season: s as i32,
@@ -2867,6 +3101,8 @@ fn open_detail_modal(
                     label: label.into(),
                     file_name: e.file_name.clone().into(),
                     server_name: e.server_name.clone().into(),
+                    download_state: dl_state,
+                    download_progress: dl_prog,
                 }
             })
             .collect();
@@ -2883,6 +3119,8 @@ fn open_detail_modal(
             overview: meta.map(|m| m.overview.clone()).unwrap_or_default().into(),
             server_name: eps[0].server_name.clone().into(),
             primary_media_id: SharedString::default(),
+            download_state: 0,
+            download_progress: 0.0,
             poster,
             has_poster,
             backdrop,
@@ -2912,10 +3150,13 @@ fn open_detail_modal(
             .map(|v| {
                 let q = v.quality.clone().unwrap_or_else(|| v.extension.to_uppercase());
                 let sz = format_bytes(v.size_bytes);
+                let (dl_state, dl_prog) = media_download_state(dl_mgr, &v.id);
                 VersionItemData {
                     media_id: v.id.into(),
                     label: format!("{} · {q} · {sz}", v.server_name).into(),
                     file_name: v.file_name.into(),
+                    download_state: dl_state,
+                    download_progress: dl_prog,
                 }
             })
             .collect();
@@ -2946,6 +3187,7 @@ fn open_detail_modal(
             meta_parts.push(item.extension.to_uppercase());
         }
 
+        let (primary_dl_state, primary_dl_prog) = media_download_state(dl_mgr, &item.id);
         let detail = DetailData {
             open: true,
             is_show: false,
@@ -2958,6 +3200,8 @@ fn open_detail_modal(
             overview: meta.map(|m| m.overview.clone()).unwrap_or_default().into(),
             server_name: item.server_name.into(),
             primary_media_id: item.id.into(),
+            download_state: primary_dl_state,
+            download_progress: primary_dl_prog,
             poster,
             has_poster,
             backdrop,

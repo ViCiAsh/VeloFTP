@@ -148,6 +148,7 @@ pub struct AppSettings {
     pub accent_override: String,
     pub card_density: String,
     pub corner_style: String,
+    pub reduced_motion: Option<bool>,
     // MX Player preferences
     pub sub_font_size: i32,
     pub sub_color: String,
@@ -176,6 +177,7 @@ impl Default for AppSettings {
             accent_override: "Theme Default".to_string(),
             card_density: "Comfortable".to_string(),
             corner_style: "Modern".to_string(),
+            reduced_motion: None,
             sub_font_size: 22,
             sub_color: "White".to_string(),
             sub_bg_style: "Translucent Box".to_string(),

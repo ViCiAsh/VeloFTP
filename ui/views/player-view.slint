@@ -52,13 +52,29 @@ component HudIconBtn inherits Rectangle {
 }
 
 export component PlayerView inherits Rectangle {
+    in property <bool> open: false;
+
     background: #000000;
+    opacity: root.open ? 1.0 : 0.0;
+    transform-scale: Theme.reduced-motion ? 1.0 : (root.open ? 1.0 : 0.96);
+    visible: self.opacity > 0.01;
+
+    animate opacity { duration: Theme.dur-normal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+    animate transform-scale { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
 
     private property <string> external-sub-path: "";
     private property <string> online-sub-query: "";
 
+    changed open => {
+        if root.open {
+            key-scope.focus();
+        }
+    }
+
     init => {
-        key-scope.focus();
+        if root.open {
+            key-scope.focus();
+        }
     }
 
     // Nest the entire PlayerView inside FocusScope so keyboard shortcuts ALWAYS receive events
@@ -348,15 +364,15 @@ export component PlayerView inherits Rectangle {
         Rectangle {
             private property <bool> show-hud: !AppState.player.locked && AppState.player.hud-visible;
             x: 0px;
-            y: show-hud ? 0px : -14px;
+            y: Theme.reduced-motion || show-hud ? 0px : -14px;
             width: 100%;
             height: 92px;
             background: @linear-gradient(180deg, #000000D8 0%, #00000066 60%, transparent 100%);
             opacity: show-hud ? 1.0 : 0.0;
             visible: self.opacity > 0.01;
 
-            animate opacity { duration: 220ms; easing: ease-out; }
-            animate y { duration: 220ms; easing: ease-out; }
+            animate opacity { duration: Theme.dur-normal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+            animate y { duration: Theme.dur-normal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
 
             TouchArea {
                 pointer-event(event) => {
@@ -482,15 +498,15 @@ export component PlayerView inherits Rectangle {
         Rectangle {
             private property <bool> show-hud: !AppState.player.locked && AppState.player.hud-visible;
             x: 0px;
-            y: parent.height - self.height + (show-hud ? 0px : 14px);
+            y: parent.height - self.height + (Theme.reduced-motion || show-hud ? 0px : 14px);
             width: 100%;
             height: 116px;
             background: @linear-gradient(0deg, #000000EA 0%, #00000099 58%, transparent 100%);
             opacity: show-hud ? 1.0 : 0.0;
             visible: self.opacity > 0.01;
 
-            animate opacity { duration: 220ms; easing: ease-out; }
-            animate y { duration: 220ms; easing: ease-out; }
+            animate opacity { duration: Theme.dur-normal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+            animate y { duration: Theme.dur-normal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
 
             TouchArea {
                 pointer-event(event) => {
@@ -723,7 +739,9 @@ export component PlayerView inherits Rectangle {
         // =========================================================
         drawer := Rectangle {
             private property <bool> drawer-open: !AppState.player.locked && AppState.player.active-drawer != 0;
-            x: drawer-open ? (parent.width - self.width - 16px) : (parent.width + 16px);
+            x: drawer-open
+                ? (parent.width - self.width - 16px)
+                : (Theme.reduced-motion ? (parent.width - self.width - 16px) : (parent.width + 16px));
             y: 72px;
             width: Math.min(368px, parent.width - 32px);
             height: parent.height - 194px;
@@ -735,8 +753,8 @@ export component PlayerView inherits Rectangle {
             opacity: drawer-open ? 1.0 : 0.0;
             visible: self.opacity > 0.01;
 
-            animate x { duration: 220ms; easing: ease-out; }
-            animate opacity { duration: 180ms; easing: ease-out; }
+            animate x { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+            animate opacity { duration: Theme.dur-fast; easing: ease-out; }
 
             TouchArea {}
 

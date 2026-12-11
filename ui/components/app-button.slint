@@ -25,10 +25,12 @@ export component AppButton inherits Rectangle {
 
     border-width: root.variant == "primary" || root.variant == "ghost" ? 0px : 1px;
     border-color: root.variant == "danger" ? #EF444444 : (ta.has-hover ? Theme.border-strong : Theme.border);
+    transform-scale: !root.enabled || Theme.reduced-motion ? 1.0 : (ta.pressed ? 0.96 : 1.0);
 
-    animate background { duration: 120ms; easing: ease-out; }
-    animate border-color { duration: 120ms; easing: ease-out; }
-    animate opacity { duration: 80ms; easing: ease-out; }
+    animate background { duration: Theme.dur-fast; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+    animate border-color { duration: Theme.dur-fast; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+    animate opacity { duration: Theme.dur-fast; easing: ease-out; }
+    animate transform-scale { duration: Theme.dur-fast; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
 
     ta := TouchArea {
         enabled: root.enabled;

@@ -10,7 +10,7 @@ export component ExternalPlayerModal inherits Rectangle {
     opacity: root.open ? 1.0 : 0.0;
     visible: self.opacity > 0.01;
 
-    animate opacity { duration: 180ms; easing: ease-out; }
+    animate opacity { duration: Theme.dur-fast; easing: ease-out; }
 
     private property <string> custom-name: "";
     private property <string> custom-path: "";
@@ -22,16 +22,18 @@ export component ExternalPlayerModal inherits Rectangle {
 
     Rectangle {
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2 + (root.open ? 0px : 18px);
+        y: (parent.height - self.height) / 2 + (Theme.reduced-motion || root.open ? 0px : 18px);
         width: Math.min(parent.width - 32px, 560px);
         height: Math.min(parent.height - 32px, 530px);
         border-radius: Theme.radius-lg;
         background: Theme.surface;
         border-width: 1px;
         border-color: Theme.border-strong;
+        transform-scale: Theme.reduced-motion ? 1.0 : (root.open ? 1.0 : 0.97);
         clip: true;
 
-        animate y { duration: 220ms; easing: ease-out; }
+        animate y { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+        animate transform-scale { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
 
         TouchArea {}
 

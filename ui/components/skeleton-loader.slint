@@ -1,0 +1,71 @@
+import { Theme } from "../globals.slint";
+
+component ShimmerSweep inherits Rectangle {
+    clip: true;
+    background: Theme.surface-elevated;
+
+    // Continuous 60fps sweep driven by Slint's hardware clock (paused under reduced-motion)
+    private property <float> phase:
+        Theme.reduced-motion ? 0.5 : Math.mod(animation-tick() / 1ms, 1350) / 1350.0;
+
+    if !Theme.reduced-motion : Rectangle {
+        x: (parent.width + 180px) * root.phase - 180px;
+        y: 0px;
+        width: 180px;
+        height: 100%;
+        background: @linear-gradient(
+            90deg,
+            transparent 0%,
+            Theme.is-light ? #FFFFFF88 : #FFFFFF14 50%,
+            transparent 100%
+        );
+    }
+}
+
+export component SkeletonPosterGrid inherits VerticalLayout {
+    spacing: 18px;
+
+    FlexboxLayout {
+        spacing: 18px;
+        flex-wrap: wrap;
+
+        for idx in 10 : VerticalLayout {
+            width: Theme.card-width;
+            height: Theme.card-height;
+            spacing: 8px;
+
+            ShimmerSweep {
+                height: Theme.poster-height;
+                border-radius: Theme.radius-md;
+                border-width: 1px;
+                border-color: Theme.border;
+            }
+
+            ShimmerSweep {
+                width: Theme.card-width * 0.76;
+                height: 13px;
+                border-radius: 4px;
+            }
+
+            ShimmerSweep {
+                width: Theme.card-width * 0.46;
+                height: 10px;
+                border-radius: 4px;
+            }
+        }
+    }
+}
+
+export component SkeletonDirectoryList inherits VerticalLayout {
+    in property <length> side-padding: 28px;
+    spacing: 6px;
+    padding-left: root.side-padding;
+    padding-right: root.side-padding;
+
+    for idx in 8 : ShimmerSweep {
+        height: 48px;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.border;
+    }
+}

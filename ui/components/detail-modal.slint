@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, AppState, Actions } from "../globals.slint";
 import { AppButton } from "app-button.slint";
+import { MorphDownloadButton } from "download-button.slint";
 
 export component DetailModal inherits Rectangle {
     in property <bool> open: false;
@@ -9,7 +10,7 @@ export component DetailModal inherits Rectangle {
     opacity: root.open ? 1.0 : 0.0;
     visible: self.opacity > 0.01;
 
-    animate opacity { duration: 180ms; easing: ease-out; }
+    animate opacity { duration: Theme.dur-fast; easing: ease-out; }
 
     TouchArea {
         enabled: root.open;
@@ -18,16 +19,18 @@ export component DetailModal inherits Rectangle {
 
     Rectangle {
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2 + (root.open ? 0px : 18px);
+        y: (parent.height - self.height) / 2 + (Theme.reduced-motion || root.open ? 0px : 18px);
         width: Math.min(parent.width - 28px, 860px);
         height: Math.min(parent.height - 28px, 640px);
         border-radius: Theme.radius-lg;
         background: Theme.surface;
         border-width: 1px;
         border-color: Theme.border;
+        transform-scale: Theme.reduced-motion ? 1.0 : (root.open ? 1.0 : 0.97);
         clip: true;
 
-        animate y { duration: 220ms; easing: ease-out; }
+        animate y { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+        animate transform-scale { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
 
         TouchArea {}
 
@@ -179,14 +182,11 @@ export component DetailModal inherits Rectangle {
                             }
                         }
 
-                        AppButton {
-                            label: "Download";
-                            icon: @image-url("../assets/icons/download.svg");
-                            has-icon: true;
-                            variant: "ghost";
-                            clicked => {
-                                Actions.download-media(AppState.detail.primary-media-id);
-                            }
+                        MorphDownloadButton {
+                            state: AppState.detail.download-state;
+                            progress: AppState.detail.download-progress;
+                            start-download => { Actions.download-media(AppState.detail.primary-media-id); }
+                            open-downloads => { Actions.close-detail(); Actions.switch-tab(6); }
                         }
                     }
 
@@ -259,7 +259,14 @@ export component DetailModal inherits Rectangle {
                                     Text { text: ver.file-name; color: Theme.text-muted; font-size: 11px; overflow: elide; }
                                 }
 
-                                AppButton { icon: @image-url("../assets/icons/download.svg"); has-icon: true; variant: "ghost"; btn-height: 30px; clicked => { Actions.download-media(ver.media-id); } }
+                                MorphDownloadButton {
+                                    compact: true;
+                                    btn-height: 30px;
+                                    state: ver.download-state;
+                                    progress: ver.download-progress;
+                                    start-download => { Actions.download-media(ver.media-id); }
+                                    open-downloads => { Actions.close-detail(); Actions.switch-tab(6); }
+                                }
                                 AppButton { icon: @image-url("../assets/icons/external.svg"); has-icon: true; variant: "ghost"; btn-height: 30px; clicked => { Actions.request-external-play(ver.media-id); } }
                                 AppButton { label: "Play"; icon: @image-url("../assets/icons/play.svg"); has-icon: true; variant: "primary"; btn-height: 30px; clicked => { Actions.play-media(ver.media-id); } }
                             }
@@ -332,12 +339,13 @@ export component DetailModal inherits Rectangle {
                                     }
                                 }
 
-                                AppButton {
-                                    icon: @image-url("../assets/icons/download.svg");
-                                    has-icon: true;
-                                    variant: "ghost";
+                                MorphDownloadButton {
+                                    compact: true;
                                     btn-height: 32px;
-                                    clicked => { Actions.download-media(ep.media-id); }
+                                    state: ep.download-state;
+                                    progress: ep.download-progress;
+                                    start-download => { Actions.download-media(ep.media-id); }
+                                    open-downloads => { Actions.close-detail(); Actions.switch-tab(6); }
                                 }
 
                                 AppButton {

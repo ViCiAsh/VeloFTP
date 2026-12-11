@@ -19,7 +19,7 @@ export component MediaCard inherits Rectangle {
         padding: 0px;
         spacing: 8px;
 
-        // Poster Frame (pure 10% white/black inset edge per better-ui)
+        // Poster Frame (hardware-accelerated transform-scale hover without layout reflow)
         Rectangle {
             height: Theme.poster-height;
             border-radius: Theme.radius-md;
@@ -27,10 +27,12 @@ export component MediaCard inherits Rectangle {
             clip: true;
             border-width: touch.has-hover ? 1.5px : 1px;
             border-color: touch.has-hover ? Theme.accent : (Theme.is-light ? #0000001A : #FFFFFF1A);
-            opacity: touch.pressed ? 0.88 : 1.0;
+            opacity: touch.pressed ? 0.9 : 1.0;
+            transform-scale: Theme.reduced-motion ? 1.0 : (touch.pressed ? 0.97 : (touch.has-hover ? 1.03 : 1.0));
 
-            animate border-color { duration: 160ms; easing: ease-out; }
-            animate opacity { duration: 80ms; easing: ease-out; }
+            animate border-color { duration: Theme.dur-fast; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+            animate opacity { duration: Theme.dur-fast; easing: ease-out; }
+            animate transform-scale { duration: Theme.dur-normal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
 
             if root.item.has-poster : Image {
                 width: 100%;
@@ -78,7 +80,7 @@ export component MediaCard inherits Rectangle {
                 opacity: touch.has-hover ? 1.0 : 0.0;
                 visible: self.opacity > 0.01;
 
-                animate opacity { duration: 140ms; easing: ease-out; }
+                animate opacity { duration: Theme.dur-fast; easing: ease-out; }
             }
 
             // Minimal corner quality tag
@@ -174,16 +176,18 @@ export component MediaCard inherits Rectangle {
             // Smooth centered play glyph on hover (skips paint when hidden)
             Rectangle {
                 x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2 + (touch.has-hover ? 0px : 8px);
+                y: (parent.height - self.height) / 2 + (Theme.reduced-motion || touch.has-hover ? 0px : 8px);
                 width: 44px;
                 height: 44px;
                 border-radius: 22px;
                 background: #FFFFFFEE;
                 opacity: touch.has-hover ? 1.0 : 0.0;
+                transform-scale: Theme.reduced-motion ? 1.0 : (touch.has-hover ? 1.0 : 0.88);
                 visible: self.opacity > 0.01;
 
-                animate opacity { duration: 140ms; easing: ease-out; }
-                animate y { duration: 160ms; easing: ease-out; }
+                animate opacity { duration: Theme.dur-fast; easing: ease-out; }
+                animate y { duration: Theme.dur-normal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+                animate transform-scale { duration: Theme.dur-normal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
 
                 Image {
                     source: @image-url("../assets/icons/play.svg");
@@ -207,7 +211,7 @@ export component MediaCard inherits Rectangle {
                 font-weight: 600;
                 overflow: elide;
 
-                animate color { duration: 140ms; easing: ease-out; }
+                animate color { duration: Theme.dur-fast; easing: ease-out; }
             }
 
             Text {

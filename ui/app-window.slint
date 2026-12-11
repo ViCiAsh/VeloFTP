@@ -5,6 +5,8 @@ import { StyledInput, StyledToggle, ChoicePill } from "components/controls.slint
 import { MediaCard } from "components/media-card.slint";
 import { DetailModal } from "components/detail-modal.slint";
 import { ExternalPlayerModal } from "components/external-player-modal.slint";
+import { SkeletonPosterGrid, SkeletonDirectoryList } from "components/skeleton-loader.slint";
+import { DownloadToast } from "components/download-toast.slint";
 import { PlayerView } from "views/player-view.slint";
 
 export { Theme, AppState, Actions }
@@ -19,23 +21,12 @@ component NavButton inherits Rectangle {
 
     height: 38px;
     border-radius: Theme.radius-sm;
-    background: root.active ? Theme.surface-elevated : (ta.has-hover ? Theme.surface-hover : transparent);
+    // Active pill surface & left indicator are rendered by the shared sliding pill behind the stack
+    background: !root.active && ta.has-hover ? Theme.surface-hover : transparent;
     opacity: ta.pressed ? 0.84 : 1.0;
 
-    animate background { duration: 130ms; easing: ease-out; }
-    animate opacity { duration: 80ms; easing: ease-out; }
-
-    // Active left accent indicator pill
-    Rectangle {
-        x: 0px;
-        y: (parent.height - self.height) / 2;
-        width: 3px;
-        height: root.active ? 18px : 0px;
-        border-radius: 1.5px;
-        background: Theme.accent;
-
-        animate height { duration: 180ms; easing: ease-out; }
-    }
+    animate background { duration: Theme.dur-fast; easing: ease-out; }
+    animate opacity { duration: Theme.dur-fast; easing: ease-out; }
 
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -180,7 +171,17 @@ component VirtualizedMediaGrid inherits Rectangle {
 
     background: transparent;
 
-    if root.items.length == 0 : Rectangle {
+    if root.items.length == 0 && AppState.is-crawling : Rectangle {
+        x: root.side-padding;
+        y: 0px;
+        width: parent.width - root.side-padding * 2;
+        height: 100%;
+        clip: true;
+
+        SkeletonPosterGrid {}
+    }
+
+    if root.items.length == 0 && !AppState.is-crawling : Rectangle {
         width: 100%;
         height: 200px;
 
@@ -203,23 +204,43 @@ component VirtualizedMediaGrid inherits Rectangle {
             height: Theme.card-height + 18px;
             background: transparent;
 
-            HorizontalLayout {
-                x: root.side-padding;
-                y: 0px;
+            Rectangle {
+                x: 0px;
+                y: Theme.reduced-motion || AppState.list-entered ? 0px : 14px;
+                width: 100%;
                 height: Theme.card-height;
-                spacing: 18px;
-                alignment: start;
+                opacity: AppState.list-entered ? 1.0 : 0.0;
+                background: transparent;
 
-                for col-idx in root.cols : Rectangle {
-                    private property <int> item-idx: row-idx * root.cols + col-idx;
-                    width: Theme.card-width;
+                animate y {
+                    duration: AppState.motion-snap ? 0ms : Theme.dur-normal;
+                    delay: AppState.motion-snap || Theme.reduced-motion ? 0ms : Math.min(row-idx, 5) * 32ms;
+                    easing: cubic-bezier(0.16, 1.0, 0.3, 1.0);
+                }
+                animate opacity {
+                    duration: AppState.motion-snap ? 0ms : Theme.dur-fast;
+                    delay: AppState.motion-snap || Theme.reduced-motion ? 0ms : Math.min(row-idx, 5) * 32ms;
+                    easing: ease-out;
+                }
+
+                HorizontalLayout {
+                    x: root.side-padding;
+                    y: 0px;
                     height: Theme.card-height;
-                    background: transparent;
+                    spacing: 18px;
+                    alignment: start;
 
-                    if item-idx < root.items.length : MediaCard {
-                        item: root.items[item-idx];
-                        clicked => {
-                            Actions.open-detail(root.items[item-idx].id, root.items[item-idx].kind);
+                    for col-idx in root.cols : Rectangle {
+                        private property <int> item-idx: row-idx * root.cols + col-idx;
+                        width: Theme.card-width;
+                        height: Theme.card-height;
+                        background: transparent;
+
+                        if item-idx < root.items.length : MediaCard {
+                            item: root.items[item-idx];
+                            clicked => {
+                                Actions.open-detail(root.items[item-idx].id, root.items[item-idx].kind);
+                            }
                         }
                     }
                 }
@@ -354,10 +375,23 @@ export component AppWindow inherits Window {
     min-width: 560px;
     min-height: 480px;
     background: Theme.bg;
-    full-screen: AppState.player.open && AppState.player.fullscreen;
+    full-screen: AppState.app-fullscreen || (AppState.player.open && AppState.player.fullscreen);
     always-on-top: AppState.player.open && AppState.player.always-on-top;
 
     private property <bool> compact-nav: root.width < 900px || AppState.sidebar-collapsed;
+
+    // Exact Y offset for the shared traveling active tab indicator pill
+    private property <length> active-nav-y:
+        AppState.active-tab == 0 ? 0px
+        : AppState.active-tab == 9 ? 42px
+        : AppState.active-tab == 1 ? 84px
+        : AppState.active-tab == 2 ? 126px
+        : AppState.active-tab == 7 ? 168px
+        : AppState.active-tab == 8 ? 210px
+        : AppState.active-tab == 3 ? 252px
+        : (AppState.active-tab == 4 || AppState.active-tab == 10) ? 315px
+        : AppState.active-tab == 6 ? 357px
+        : 399px;
 
     // Server Add/Edit form state
     private property <string> editing-srv-id: "";
@@ -446,26 +480,63 @@ export component AppWindow inherits Window {
 
                 Rectangle { height: 14px; }
 
-                NavButton { label: "Home"; compact: root.compact-nav; icon: @image-url("assets/icons/home.svg"); active: AppState.active-tab == 0; clicked => { AppState.active-tab = 0; } }
-                NavButton { label: "My List"; badge: "\{AppState.watchlist-items.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/bookmark.svg"); active: AppState.active-tab == 9; clicked => { AppState.active-tab = 9; } }
-                NavButton { label: "Movies"; badge: "\{AppState.movies-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/film.svg"); active: AppState.active-tab == 1; clicked => { AppState.active-tab = 1; } }
-                NavButton { label: "TV Shows"; badge: "\{AppState.shows-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/tv.svg"); active: AppState.active-tab == 2; clicked => { AppState.active-tab = 2; } }
-                NavButton { label: "Anime"; badge: "\{AppState.anime-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/anime.svg"); active: AppState.active-tab == 7; clicked => { AppState.active-tab = 7; } }
-                NavButton { label: "Docs & Others"; badge: "\{AppState.others-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/other.svg"); active: AppState.active-tab == 8; clicked => { AppState.active-tab = 8; } }
-                NavButton { label: "Search"; compact: root.compact-nav; icon: @image-url("assets/icons/search.svg"); active: AppState.active-tab == 3; clicked => { AppState.active-tab = 3; } }
-
-                Rectangle { height: 10px; }
-
+                // Navigation Stack with Shared Traveling Sliding Pill & Accent Bar
                 Rectangle {
-                    height: 1px;
-                    background: Theme.border;
+                    height: 437px;
+                    background: transparent;
+
+                    // Traveling Active Tab Surface Pill + Left Accent Bar
+                    Rectangle {
+                        x: 0px;
+                        y: root.active-nav-y;
+                        width: 100%;
+                        height: 38px;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.surface-elevated;
+
+                        animate y { duration: Theme.dur-normal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
+                        Rectangle {
+                            x: 0px;
+                            y: 10px;
+                            width: 3px;
+                            height: 18px;
+                            border-radius: 1.5px;
+                            background: Theme.accent;
+                        }
+                    }
+
+                    VerticalLayout {
+                        x: 0px;
+                        y: 0px;
+                        width: 100%;
+                        spacing: 4px;
+
+                        NavButton { label: "Home"; compact: root.compact-nav; icon: @image-url("assets/icons/home.svg"); active: AppState.active-tab == 0; clicked => { Actions.switch-tab(0); } }
+                        NavButton { label: "My List"; badge: "\{AppState.watchlist-items.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/bookmark.svg"); active: AppState.active-tab == 9; clicked => { Actions.switch-tab(9); } }
+                        NavButton { label: "Movies"; badge: "\{AppState.movies-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/film.svg"); active: AppState.active-tab == 1; clicked => { Actions.switch-tab(1); } }
+                        NavButton { label: "TV Shows"; badge: "\{AppState.shows-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/tv.svg"); active: AppState.active-tab == 2; clicked => { Actions.switch-tab(2); } }
+                        NavButton { label: "Anime"; badge: "\{AppState.anime-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/anime.svg"); active: AppState.active-tab == 7; clicked => { Actions.switch-tab(7); } }
+                        NavButton { label: "Docs & Others"; badge: "\{AppState.others-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/other.svg"); active: AppState.active-tab == 8; clicked => { Actions.switch-tab(8); } }
+                        NavButton { label: "Search"; compact: root.compact-nav; icon: @image-url("assets/icons/search.svg"); active: AppState.active-tab == 3; clicked => { Actions.switch-tab(3); } }
+
+                        // 17px divider + 4px top/bottom spacing = 25px exact offset (290 + 25 = 315px)
+                        Rectangle {
+                            height: 17px;
+                            background: transparent;
+                            Rectangle {
+                                y: 8px;
+                                width: 100%;
+                                height: 1px;
+                                background: Theme.border;
+                            }
+                        }
+
+                        NavButton { label: "Servers"; badge: "\{AppState.servers-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/server.svg"); active: AppState.active-tab == 4 || AppState.active-tab == 10; clicked => { Actions.switch-tab(4); } }
+                        NavButton { label: "Downloads"; badge: "\{AppState.downloads-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/download.svg"); active: AppState.active-tab == 6; clicked => { Actions.switch-tab(6); } }
+                        NavButton { label: "Settings"; compact: root.compact-nav; icon: @image-url("assets/icons/settings.svg"); active: AppState.active-tab == 5; clicked => { Actions.switch-tab(5); } }
+                    }
                 }
-
-                Rectangle { height: 10px; }
-
-                NavButton { label: "Servers"; badge: "\{AppState.servers-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/server.svg"); active: AppState.active-tab == 4; clicked => { AppState.active-tab = 4; } }
-                NavButton { label: "Downloads"; badge: "\{AppState.downloads-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/download.svg"); active: AppState.active-tab == 6; clicked => { AppState.active-tab = 6; } }
-                NavButton { label: "Settings"; compact: root.compact-nav; icon: @image-url("assets/icons/settings.svg"); active: AppState.active-tab == 5; clicked => { AppState.active-tab = 5; } }
 
                 Rectangle { vertical-stretch: 1; }
 
@@ -523,8 +594,55 @@ export component AppWindow inherits Window {
                         vertical-alignment: center;
                         overflow: elide;
                     }
+
+                    VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            AppButton {
+                                icon: @image-url("assets/icons/fullscreen.svg");
+                                has-icon: true;
+                                label: AppState.app-fullscreen && root.width >= 900px ? "Windowed" : "";
+                                variant: "ghost";
+                                btn-height: 32px;
+                                clicked => { Actions.toggle-app-fullscreen(); }
+                            }
+
+                            if AppState.app-fullscreen : AppButton {
+                                icon: @image-url("assets/icons/close.svg");
+                                has-icon: true;
+                                variant: "danger";
+                                btn-height: 32px;
+                                clicked => { Actions.quit-app(); }
+                            }
+                        }
+                    }
                 }
             }
+
+            // Animated View Switcher Container (Crossfade + Subtle Horizontal Slide)
+            Rectangle {
+                vertical-stretch: 1;
+                background: transparent;
+                clip: true;
+
+                Rectangle {
+                    x: Theme.reduced-motion || AppState.view-entered ? 0px : 12px;
+                    y: 0px;
+                    width: 100%;
+                    height: 100%;
+                    opacity: AppState.view-entered ? 1.0 : 0.0;
+                    background: transparent;
+
+                    animate x { duration: AppState.motion-snap ? 0ms : Theme.dur-normal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+                    animate opacity { duration: AppState.motion-snap ? 0ms : Theme.dur-fast; easing: ease-out; }
+
+                    VerticalLayout {
+                        width: 100%;
+                        height: 100%;
+                        padding: 0px;
+                        spacing: 0px;
 
             // =====================================================
             // Tab 0: Home (Single Smooth Full-Page ScrollView!)
@@ -775,7 +893,7 @@ export component AppWindow inherits Window {
                             has-icon: true;
                             variant: "ghost";
                             btn-height: 34px;
-                            clicked => { AppState.active-tab = 4; }
+                            clicked => { Actions.switch-tab(4); }
                         }
 
                         if AppState.browser.can-go-up : AppButton {
@@ -806,12 +924,6 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    if AppState.browser.loading : Text {
-                        text: "Loading remote directory...";
-                        color: Theme.text-secondary;
-                        font-size: 13px;
-                    }
-
                     if !AppState.browser.loading && AppState.browser.entries.length == 0 : Text {
                         text: "This folder has no subfolders or video files.";
                         color: Theme.text-muted;
@@ -819,24 +931,42 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                ListView {
+                if AppState.browser.loading : SkeletonDirectoryList {
+                    side-padding: root.width < 720px ? 14px : 28px;
+                }
+
+                if !AppState.browser.loading : ListView {
                     vertical-stretch: 1;
 
-                    for entry in AppState.browser.entries : Rectangle {
+                    for entry[idx] in AppState.browser.entries : Rectangle {
                         height: 54px;
                         background: transparent;
 
                         Rectangle {
                             x: root.width < 720px ? 14px : 28px;
-                            y: 0px;
+                            y: Theme.reduced-motion || AppState.list-entered ? 0px : 10px;
                             width: parent.width - (root.width < 720px ? 28px : 56px);
                             height: 48px;
                             border-radius: Theme.radius-sm;
                             background: br-ta.has-hover ? Theme.surface-hover : Theme.surface;
                             border-width: 1px;
-                            border-color: Theme.border;
+                            border-color: br-ta.has-hover ? Theme.border-strong : Theme.border;
+                            opacity: AppState.list-entered ? 1.0 : 0.0;
+                            transform-scale: Theme.reduced-motion ? 1.0 : (br-ta.pressed ? 0.99 : 1.0);
 
-                            animate background { duration: 110ms; easing: ease-out; }
+                            animate background { duration: Theme.dur-fast; easing: ease-out; }
+                            animate border-color { duration: Theme.dur-fast; easing: ease-out; }
+                            animate transform-scale { duration: Theme.dur-fast; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+                            animate y {
+                                duration: AppState.motion-snap ? 0ms : Theme.dur-normal;
+                                delay: AppState.motion-snap || Theme.reduced-motion ? 0ms : Math.min(idx, 7) * 24ms;
+                                easing: cubic-bezier(0.16, 1.0, 0.3, 1.0);
+                            }
+                            animate opacity {
+                                duration: AppState.motion-snap ? 0ms : Theme.dur-fast;
+                                delay: AppState.motion-snap || Theme.reduced-motion ? 0ms : Math.min(idx, 7) * 24ms;
+                                easing: ease-out;
+                            }
 
                             br-ta := TouchArea {
                                 mouse-cursor: pointer;
@@ -1741,6 +1871,12 @@ export component AppWindow inherits Window {
                         }
 
                         StyledToggle {
+                            label: "Reduce Motion (Accessibility — respects prefers-reduced-motion)";
+                            checked <=> Theme.reduced-motion;
+                            toggled => { Actions.save-all-settings(); }
+                        }
+
+                        StyledToggle {
                             label: "Auto-open Windows default external player when supported";
                             checked <=> AppState.auto-launch-windows-default;
                         }
@@ -1828,6 +1964,9 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+                    }
+                }
+            }
         }
     }
 
@@ -1839,7 +1978,16 @@ export component AppWindow inherits Window {
         height: 100%;
     }
 
-    if AppState.player.open : PlayerView {
+    DownloadToast {
+        open: AppState.download-toast.open;
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+    }
+
+    PlayerView {
+        open: AppState.player.open;
         x: 0px;
         y: 0px;
         width: 100%;
