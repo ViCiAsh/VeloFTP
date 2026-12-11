@@ -26,6 +26,7 @@ anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 async-trait = "0.1"
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
 
 [build-dependencies]
 slint-build = "1.19.0"

@@ -82,18 +82,25 @@ pub struct WatchHistoryEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppSettings {
     pub tmdb_api_key: String,
     pub player_path: String,
     pub max_crawl_depth: usize,
+    pub download_dir: String,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
+        let default_dl = dirs::video_dir()
+            .or_else(dirs::download_dir)
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
+            .join("FTPConnect");
         Self {
             tmdb_api_key: String::new(),
             player_path: String::new(),
             max_crawl_depth: 5,
+            download_dir: default_dl.to_string_lossy().to_string(),
         }
     }
 }

@@ -9,8 +9,8 @@ export component DetailModal inherits Rectangle {
     }
 
     Rectangle {
-        width: Math.min(parent.width - 80px, 780px);
-        height: Math.min(parent.height - 80px, 560px);
+        width: Math.min(parent.width - 64px, 820px);
+        height: Math.min(parent.height - 64px, 600px);
         border-radius: 14px;
         background: Theme.surface;
         border-width: 1px;
@@ -20,17 +20,40 @@ export component DetailModal inherits Rectangle {
         // Swallow clicks inside modal so backdrop doesn't close it
         TouchArea {}
 
+        // Optional backdrop header art
+        if AppState.detail.has-backdrop : Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 220px;
+            clip: true;
+
+            Image {
+                width: 100%;
+                height: 100%;
+                source: AppState.detail.backdrop;
+                image-fit: cover;
+                opacity: 0.25;
+            }
+
+            Rectangle {
+                width: 100%;
+                height: 100%;
+                background: @linear-gradient(180deg, transparent 0%, Theme.surface 100%);
+            }
+        }
+
         VerticalLayout {
             padding: 24px;
-            spacing: 18px;
+            spacing: 16px;
 
             HorizontalLayout {
                 spacing: 20px;
 
                 // Poster
                 Rectangle {
-                    width: 150px;
-                    height: 220px;
+                    width: 148px;
+                    height: 218px;
                     border-radius: 8px;
                     background: #11161d;
                     border-width: 1px;
@@ -96,13 +119,27 @@ export component DetailModal inherits Rectangle {
                     Rectangle { vertical-stretch: 1; }
 
                     if !AppState.detail.is-show : HorizontalLayout {
-                        spacing: 12px;
+                        spacing: 10px;
 
                         Button {
                             text: "▶  Watch Now";
                             primary: true;
                             clicked => {
                                 Actions.play-media(AppState.detail.primary-media-id);
+                            }
+                        }
+
+                        Button {
+                            text: "External Player";
+                            clicked => {
+                                Actions.play-external(AppState.detail.primary-media-id);
+                            }
+                        }
+
+                        Button {
+                            text: "Download";
+                            clicked => {
+                                Actions.download-media(AppState.detail.primary-media-id);
                             }
                         }
                     }
@@ -113,11 +150,22 @@ export component DetailModal inherits Rectangle {
                 spacing: 8px;
                 vertical-stretch: 1;
 
-                Text {
-                    text: "Episodes";
-                    color: Theme.text-primary;
-                    font-size: 15px;
-                    font-weight: 600;
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: "Episodes";
+                        color: Theme.text-primary;
+                        font-size: 15px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+
+                    for s in AppState.detail.seasons : Button {
+                        text: "S\{s}";
+                        primary: AppState.detail.selected-season == s;
+                        clicked => { Actions.select-season(s); }
+                    }
                 }
 
                 ScrollView {
@@ -127,7 +175,7 @@ export component DetailModal inherits Rectangle {
                         spacing: 6px;
 
                         for ep in AppState.detail.episodes : Rectangle {
-                            height: 46px;
+                            height: 48px;
                             border-radius: 8px;
                             background: Theme.surface-elevated;
                             border-width: 1px;
@@ -136,7 +184,7 @@ export component DetailModal inherits Rectangle {
                             HorizontalLayout {
                                 padding-left: 12px;
                                 padding-right: 12px;
-                                spacing: 12px;
+                                spacing: 8px;
 
                                 VerticalLayout {
                                     alignment: center;
@@ -154,6 +202,20 @@ export component DetailModal inherits Rectangle {
                                         color: Theme.text-muted;
                                         font-size: 11px;
                                         overflow: elide;
+                                    }
+                                }
+
+                                Button {
+                                    text: "Download";
+                                    clicked => {
+                                        Actions.download-media(ep.media-id);
+                                    }
+                                }
+
+                                Button {
+                                    text: "Ext";
+                                    clicked => {
+                                        Actions.play-external(ep.media-id);
                                     }
                                 }
 

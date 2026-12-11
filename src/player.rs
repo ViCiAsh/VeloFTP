@@ -21,8 +21,8 @@ pub fn detect_player(configured_path: &str) -> Option<DetectedPlayer> {
         }
     }
 
-    // Check PATH first (prefer MPV, then VLC)
-    for exe in ["mpv", "vlc"] {
+    // Check PATH first (prefer MPV, then VLC, then ffplay)
+    for exe in ["mpv", "vlc", "ffplay"] {
         if let Some(found) = find_in_path(exe) {
             return Some(DetectedPlayer {
                 name: exe.to_uppercase(),

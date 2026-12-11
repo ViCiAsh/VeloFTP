@@ -1,0 +1,210 @@
+import { Button, Slider } from "std-widgets.slint";
+import { Theme, AppState, Actions } from "../globals.slint";
+
+export component PlayerView inherits Rectangle {
+    background: #000000;
+
+    init => {
+        key-scope.focus();
+    }
+
+    key-scope := FocusScope {
+        width: 100%;
+        height: 100%;
+
+        key-pressed(event) => {
+            if event.text == " " {
+                Actions.player-toggle-pause();
+                return accept;
+            }
+            if event.text == "f" || event.text == "F" {
+                Actions.player-toggle-fullscreen();
+                return accept;
+            }
+            if event.text == Key.LeftArrow {
+                Actions.player-skip(-10);
+                return accept;
+            }
+            if event.text == Key.RightArrow {
+                Actions.player-skip(10);
+                return accept;
+            }
+            if event.text == Key.Escape {
+                if AppState.player.fullscreen {
+                    Actions.player-toggle-fullscreen();
+                } else {
+                    Actions.player-close();
+                }
+                return accept;
+            }
+            reject
+        }
+    }
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // Top Bar
+        Rectangle {
+            height: 56px;
+            background: #0d1117e6;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 12px;
+
+                Button {
+                    text: "← Back";
+                    clicked => { Actions.player-close(); }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+
+                    Text {
+                        text: AppState.player.title;
+                        color: Theme.text-primary;
+                        font-size: 15px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: AppState.player.subtitle != "" ? "\{AppState.player.subtitle} • \{AppState.player.status-text}" : AppState.player.status-text;
+                        color: Theme.text-secondary;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                }
+
+                Button {
+                    text: "Open External";
+                    clicked => { Actions.play-external(AppState.player.media-id); }
+                }
+
+                Button {
+                    text: AppState.player.fullscreen ? "Exit Fullscreen" : "Fullscreen";
+                    clicked => { Actions.player-toggle-fullscreen(); }
+                }
+            }
+        }
+
+        // Video Canvas
+        Rectangle {
+            vertical-stretch: 1;
+            background: #000000;
+            clip: true;
+
+            TouchArea {
+                clicked => {
+                    key-scope.focus();
+                    Actions.player-toggle-pause();
+                }
+                double-clicked => {
+                    Actions.player-toggle-fullscreen();
+                }
+            }
+
+            Image {
+                width: 100%;
+                height: 100%;
+                source: AppState.player.frame;
+                image-fit: contain;
+            }
+        }
+
+        // Bottom Controls
+        Rectangle {
+            height: 88px;
+            background: #0d1117e6;
+
+            VerticalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                padding-top: 8px;
+                padding-bottom: 10px;
+                spacing: 8px;
+
+                // Seek bar
+                seek-bar := Rectangle {
+                    height: 14px;
+                    border-radius: 7px;
+                    background: Theme.surface-elevated;
+
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        height: 100%;
+                        width: AppState.player.duration-secs > 0
+                            ? parent.width * Math.clamp(AppState.player.position-secs / AppState.player.duration-secs, 0.0, 1.0)
+                            : 0px;
+                        border-radius: 7px;
+                        background: Theme.accent;
+                    }
+
+                    seek-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if AppState.player.duration-secs > 0 {
+                                Actions.player-seek((self.mouse-x / seek-bar.width) * AppState.player.duration-secs);
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    Button {
+                        text: AppState.player.paused ? "▶ Play" : "⏸ Pause";
+                        primary: true;
+                        clicked => { Actions.player-toggle-pause(); }
+                    }
+
+                    Button {
+                        text: "-10s";
+                        clicked => { Actions.player-skip(-10); }
+                    }
+
+                    Button {
+                        text: "+10s";
+                        clicked => { Actions.player-skip(10); }
+                    }
+
+                    if AppState.player.has-next-episode : Button {
+                        text: "Next Ep ⏭";
+                        clicked => { Actions.player-next-episode(); }
+                    }
+
+                    Text {
+                        text: AppState.player.time-text;
+                        color: Theme.text-secondary;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    Text {
+                        text: "Vol";
+                        color: Theme.text-secondary;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+
+                    Slider {
+                        width: 110px;
+                        minimum: 0.0;
+                        maximum: 1.5;
+                        value: AppState.player.volume;
+                        changed(v) => {
+                            Actions.player-set-volume(v);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

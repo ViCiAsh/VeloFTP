@@ -2,6 +2,7 @@ import { Button, ComboBox, LineEdit, ScrollView, SpinBox } from "std-widgets.sli
 import { Theme, AppState, Actions, MediaCardData } from "globals.slint";
 import { MediaCard } from "components/media-card.slint";
 import { DetailModal } from "components/detail-modal.slint";
+import { PlayerView } from "views/player-view.slint";
 
 export { AppState, Actions }
 
@@ -70,11 +71,12 @@ component MediaGrid inherits ScrollView {
 
 export component AppWindow inherits Window {
     title: "FTPConnect";
-    preferred-width: 1180px;
-    preferred-height: 760px;
-    min-width: 860px;
-    min-height: 600px;
+    preferred-width: 1200px;
+    preferred-height: 780px;
+    min-width: 880px;
+    min-height: 620px;
     background: Theme.bg;
+    full-screen: AppState.player.open && AppState.player.fullscreen;
 
     // Server form state
     private property <string> srv-name: "";
@@ -119,6 +121,7 @@ export component AppWindow inherits Window {
                 NavButton { label: "TV Shows"; active: AppState.active-tab == 2; clicked => { AppState.active-tab = 2; } }
                 NavButton { label: "Search"; active: AppState.active-tab == 3; clicked => { AppState.active-tab = 3; } }
                 NavButton { label: "Servers"; active: AppState.active-tab == 4; clicked => { AppState.active-tab = 4; } }
+                NavButton { label: "Downloads (\{AppState.downloads-list.length})"; active: AppState.active-tab == 6; clicked => { AppState.active-tab = 6; } }
                 NavButton { label: "Settings"; active: AppState.active-tab == 5; clicked => { AppState.active-tab = 5; } }
 
                 Rectangle { vertical-stretch: 1; }
@@ -243,11 +246,35 @@ export component AppWindow inherits Window {
                 vertical-stretch: 1;
                 spacing: 12px;
 
-                Text {
-                    text: "Movies (\{AppState.movies-list.length})";
-                    color: Theme.text-primary;
-                    font-size: 18px;
-                    font-weight: 700;
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    Text {
+                        text: "Movies (\{AppState.movies-list.length})";
+                        color: Theme.text-primary;
+                        font-size: 18px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+
+                    ComboBox {
+                        width: 160px;
+                        model: AppState.server-filter-options;
+                        current-value <=> AppState.selected-server-filter;
+                        selected(val) => {
+                            Actions.filter-changed(val, AppState.sort-mode);
+                        }
+                    }
+
+                    ComboBox {
+                        width: 140px;
+                        model: ["Title A-Z", "Newest", "Year", "Rating"];
+                        current-value <=> AppState.sort-mode;
+                        selected(val) => {
+                            Actions.filter-changed(AppState.selected-server-filter, val);
+                        }
+                    }
                 }
 
                 MediaGrid {
@@ -262,11 +289,35 @@ export component AppWindow inherits Window {
                 vertical-stretch: 1;
                 spacing: 12px;
 
-                Text {
-                    text: "TV Shows (\{AppState.shows-list.length})";
-                    color: Theme.text-primary;
-                    font-size: 18px;
-                    font-weight: 700;
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    Text {
+                        text: "TV Shows (\{AppState.shows-list.length})";
+                        color: Theme.text-primary;
+                        font-size: 18px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+
+                    ComboBox {
+                        width: 160px;
+                        model: AppState.server-filter-options;
+                        current-value <=> AppState.selected-server-filter;
+                        selected(val) => {
+                            Actions.filter-changed(val, AppState.sort-mode);
+                        }
+                    }
+
+                    ComboBox {
+                        width: 140px;
+                        model: ["Title A-Z", "Newest", "Year", "Rating"];
+                        current-value <=> AppState.sort-mode;
+                        selected(val) => {
+                            Actions.filter-changed(AppState.selected-server-filter, val);
+                        }
+                    }
                 }
 
                 MediaGrid {
@@ -459,6 +510,98 @@ export component AppWindow inherits Window {
                 }
             }
 
+            // Tab 6: Downloads
+            if AppState.active-tab == 6 : VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 12px;
+
+                Text {
+                    text: "Downloads (\{AppState.downloads-list.length})";
+                    color: Theme.text-primary;
+                    font-size: 18px;
+                    font-weight: 700;
+                }
+
+                if AppState.downloads-list.length == 0 : Rectangle {
+                    height: 180px;
+                    Text {
+                        text: "No downloads yet. Click Download on any movie or episode.";
+                        color: Theme.text-muted;
+                        font-size: 14px;
+                    }
+                }
+
+                if AppState.downloads-list.length > 0 : ScrollView {
+                    vertical-stretch: 1;
+
+                    VerticalLayout {
+                        spacing: 8px;
+
+                        for dl in AppState.downloads-list : Rectangle {
+                            height: 72px;
+                            border-radius: 8px;
+                            background: Theme.surface;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 12px;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    spacing: 6px;
+
+                                    HorizontalLayout {
+                                        Text {
+                                            text: dl.title;
+                                            color: Theme.text-primary;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            horizontal-stretch: 1;
+                                            overflow: elide;
+                                        }
+
+                                        Text {
+                                            text: "\{dl.status} • \{dl.size-text}";
+                                            color: Theme.text-secondary;
+                                            font-size: 12px;
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        height: 6px;
+                                        border-radius: 3px;
+                                        background: Theme.surface-elevated;
+
+                                        Rectangle {
+                                            x: 0px;
+                                            y: 0px;
+                                            height: 100%;
+                                            width: parent.width * Math.clamp(dl.progress, 0.0, 1.0);
+                                            border-radius: 3px;
+                                            background: dl.is-completed ? Theme.success : Theme.accent;
+                                        }
+                                    }
+                                }
+
+                                if dl.is-downloading : Button {
+                                    text: "Cancel";
+                                    clicked => { Actions.cancel-download(dl.id); }
+                                }
+
+                                if dl.is-completed : Button {
+                                    text: "▶ Play";
+                                    primary: true;
+                                    clicked => { Actions.play-local-file(dl.dest-path); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Tab 5: Settings
             if AppState.active-tab == 5 : VerticalLayout {
                 vertical-stretch: 1;
@@ -482,6 +625,15 @@ export component AppWindow inherits Window {
                         spacing: 14px;
 
                         Text {
+                            text: AppState.builtin-player-available
+                                ? "Built-in Player: Ready (FFmpeg + Rodio)"
+                                : "Built-in Player: FFmpeg not found on PATH (external player will be used)";
+                            color: AppState.builtin-player-available ? Theme.success : Theme.warning;
+                            font-size: 13px;
+                            font-weight: 600;
+                        }
+
+                        Text {
                             text: "TMDB API Key (Optional — enables posters, synopses & ratings)";
                             color: Theme.text-primary;
                             font-size: 13px;
@@ -495,7 +647,7 @@ export component AppWindow inherits Window {
                         }
 
                         Text {
-                            text: "Video Player Executable (leave empty to auto-detect MPV or VLC)";
+                            text: "External Video Player Executable (leave empty to auto-detect MPV / VLC / ffplay)";
                             color: Theme.text-primary;
                             font-size: 13px;
                             font-weight: 600;
@@ -504,6 +656,18 @@ export component AppWindow inherits Window {
                         LineEdit {
                             placeholder-text: "Auto-detected: \{AppState.detected-player}";
                             text <=> AppState.player-path;
+                        }
+
+                        Text {
+                            text: "Downloads Folder";
+                            color: Theme.text-primary;
+                            font-size: 13px;
+                            font-weight: 600;
+                        }
+
+                        LineEdit {
+                            placeholder-text: "Folder for offline downloads";
+                            text <=> AppState.download-dir;
                         }
 
                         HorizontalLayout {
@@ -535,6 +699,7 @@ export component AppWindow inherits Window {
                                     Actions.save-settings(
                                         AppState.tmdb-api-key,
                                         AppState.player-path,
+                                        AppState.download-dir,
                                         AppState.max-crawl-depth
                                     );
                                 }
@@ -552,6 +717,11 @@ export component AppWindow inherits Window {
     }
 
     if AppState.detail.open : DetailModal {
+        width: 100%;
+        height: 100%;
+    }
+
+    if AppState.player.open : PlayerView {
         width: 100%;
         height: 100%;
     }

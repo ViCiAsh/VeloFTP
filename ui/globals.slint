@@ -46,6 +46,10 @@ export struct DetailData {
     primary-media-id: string,
     poster: image,
     has-poster: bool,
+    backdrop: image,
+    has-backdrop: bool,
+    seasons: [int],
+    selected-season: int,
     episodes: [EpisodeItemData],
 }
 
@@ -64,34 +68,82 @@ export struct HistoryItemData {
     subtitle: string,
 }
 
+export struct DownloadItemData {
+    id: string,
+    title: string,
+    file-name: string,
+    progress: float,
+    size-text: string,
+    status: string,
+    is-downloading: bool,
+    is-completed: bool,
+    dest-path: string,
+}
+
+export struct PlayerState {
+    open: bool,
+    media-id: string,
+    title: string,
+    subtitle: string,
+    paused: bool,
+    position-secs: float,
+    duration-secs: float,
+    time-text: string,
+    volume: float,
+    frame: image,
+    has-next-episode: bool,
+    status-text: string,
+    fullscreen: bool,
+}
+
 export global AppState {
     in-out property <int> active-tab: 0;
     in-out property <string> search-query: "";
+    in-out property <string> selected-server-filter: "All Servers";
+    in-out property <string> sort-mode: "Title A-Z";
+    in property <[string]> server-filter-options: ["All Servers"];
     in property <[MediaCardData]> recent-items;
     in property <[MediaCardData]> movies-list;
     in property <[MediaCardData]> shows-list;
     in property <[MediaCardData]> search-results;
     in property <[HistoryItemData]> history-list;
     in property <[ServerItemData]> servers-list;
+    in property <[DownloadItemData]> downloads-list;
     in-out property <DetailData> detail;
+    in-out property <PlayerState> player;
     in property <string> status-banner: "Ready";
     in property <bool> is-crawling: false;
     in-out property <string> tmdb-api-key: "";
     in-out property <string> player-path: "";
+    in-out property <string> download-dir: "";
     in property <string> detected-player: "Searching...";
+    in property <bool> builtin-player-available: false;
     in-out property <int> max-crawl-depth: 5;
 }
 
 export global Actions {
     callback search-changed(string);
+    callback filter-changed(string, string);
     callback open-detail(string, string);
+    callback select-season(int);
     callback close-detail();
     callback play-media(string);
+    callback play-external(string);
+    callback player-toggle-pause();
+    callback player-seek(float);
+    callback player-skip(float);
+    callback player-set-volume(float);
+    callback player-next-episode();
+    callback player-toggle-fullscreen();
+    callback player-close();
+    callback download-media(string);
+    callback cancel-download(string);
+    callback play-local-file(string);
     callback add-server(string, string, string, string, string, string, string);
     callback test-server(string);
     callback index-server(string);
     callback index-all-servers();
     callback delete-server(string);
-    callback save-settings(string, string, int);
+    callback save-settings(string, string, string, int);
     callback refresh-tmdb();
 }
