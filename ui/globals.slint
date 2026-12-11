@@ -122,6 +122,8 @@ export struct PlayerState {
     speed-label: string,
     aspect-mode: int, // 0 = Fit, 1 = Fill/Zoom, 2 = Stretch
     aspect-label: string,
+    stereo-mode: int, // 0 = 2D, 1 = 3D SBS -> 2D, 2 = 3D OU -> 2D
+    stereo-label: string,
     loop-enabled: bool,
     frame: image,
     has-next-episode: bool,
@@ -146,7 +148,8 @@ export global Theme {
     out property <bool> is-light: preset == "Daylight Frost";
 
     out property <color> bg:
-        preset == "AMOLED Pitch" ? #000000
+        preset == "VeloFTP Studio" ? #0C0C1A
+        : preset == "AMOLED Pitch" ? #000000
         : preset == "Crimson Theater" ? #0A0809
         : preset == "Tokyo Sakura" ? #0B0911
         : preset == "Emerald Nord" ? #0B1012
@@ -154,7 +157,8 @@ export global Theme {
         : #0B0B0E;
 
     out property <color> surface:
-        preset == "AMOLED Pitch" ? #0A0A0D
+        preset == "VeloFTP Studio" ? #141428
+        : preset == "AMOLED Pitch" ? #0A0A0D
         : preset == "Crimson Theater" ? #141012
         : preset == "Tokyo Sakura" ? #13101D
         : preset == "Emerald Nord" ? #12191C
@@ -162,7 +166,8 @@ export global Theme {
         : #131317;
 
     out property <color> surface-hover:
-        preset == "AMOLED Pitch" ? #16161B
+        preset == "VeloFTP Studio" ? #1E1E38
+        : preset == "AMOLED Pitch" ? #16161B
         : preset == "Crimson Theater" ? #1E181B
         : preset == "Tokyo Sakura" ? #1C182B
         : preset == "Emerald Nord" ? #1A2429
@@ -170,7 +175,8 @@ export global Theme {
         : #1C1C22;
 
     out property <color> surface-elevated:
-        preset == "AMOLED Pitch" ? #141418
+        preset == "VeloFTP Studio" ? #1B1B32
+        : preset == "AMOLED Pitch" ? #141418
         : preset == "Crimson Theater" ? #1C1619
         : preset == "Tokyo Sakura" ? #1B1729
         : preset == "Emerald Nord" ? #182227
@@ -178,7 +184,8 @@ export global Theme {
         : #1A1A20;
 
     out property <color> default-accent:
-        preset == "AMOLED Pitch" ? #38BDF8
+        preset == "VeloFTP Studio" ? #22C55E
+        : preset == "AMOLED Pitch" ? #38BDF8
         : preset == "Crimson Theater" ? #E50914
         : preset == "Tokyo Sakura" ? #F472B6
         : preset == "Emerald Nord" ? #34D399
@@ -190,13 +197,13 @@ export global Theme {
         : accent-override == "Cyan" ? #38BDF8
         : accent-override == "Crimson" ? #E50914
         : accent-override == "Sakura" ? #F472B6
-        : accent-override == "Emerald" ? #34D399
+        : accent-override == "Emerald" ? #22C55E
         : accent-override == "Amber" ? #F59E0B
         : accent-override == "Violet" ? #A78BFA
         : default-accent;
 
     out property <color> accent-text:
-        accent == #FFFFFF ? #0B0B0E : #FFFFFF;
+        accent == #FFFFFF || accent == #22C55E || accent == #34D399 || accent == #F59E0B ? #090A0F : #FFFFFF;
 
     out property <color> accent-hover:
         accent == #FFFFFF ? #E4E4E7 : accent.brighter(0.14);
@@ -301,6 +308,7 @@ export global Actions {
     callback player-set-brightness(float);
     callback player-set-speed(float);
     callback player-cycle-aspect();
+    callback player-cycle-stereo();
     callback player-toggle-loop();
     callback player-select-audio(int);
     callback player-select-subtitle(string);

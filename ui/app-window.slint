@@ -154,12 +154,14 @@ component ThemePresetCard inherits Rectangle {
 
             Rectangle { horizontal-stretch: 1; }
 
-            if root.selected : Text {
-                text: "✓";
-                color: Theme.accent;
-                font-size: 13px;
-                font-weight: 800;
-                vertical-alignment: center;
+            if root.selected : VerticalLayout {
+                alignment: center;
+                Image {
+                    source: @image-url("assets/icons/check.svg");
+                    width: 14px;
+                    height: 14px;
+                    colorize: Theme.accent;
+                }
             }
         }
 
@@ -182,7 +184,7 @@ component ThemePresetCard inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    title: "FTPConnect";
+    title: "VeloFTP";
     preferred-width: 1280px;
     preferred-height: 820px;
     min-width: 560px;
@@ -249,18 +251,19 @@ export component AppWindow inherits Window {
                         }
 
                         Image {
-                            source: @image-url("assets/icons/play.svg");
-                            width: 14px;
-                            height: 14px;
+                            source: @image-url("assets/icons/logo.svg");
+                            width: 16px;
+                            height: 16px;
                             colorize: Theme.accent-text;
                         }
                     }
 
                     if !root.compact-nav : Text {
-                        text: "FTPConnect";
+                        text: "VeloFTP";
                         color: Theme.text-primary;
-                        font-size: 16px;
+                        font-size: 16.5px;
                         font-weight: 800;
+                        letter-spacing: -0.3px;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
@@ -367,9 +370,9 @@ export component AppWindow inherits Window {
                     padding-bottom: 32px;
                     spacing: 24px;
 
-                    // Seamless Borderless Hero Showcase
+                    // Seamless Borderless Hero Showcase (no eyebrow/kicker per impeccable craft floor)
                     if AppState.hero.visible : Rectangle {
-                        height: root.width < 720px ? 210px : 276px;
+                        height: root.width < 720px ? 216px : 292px;
                         border-radius: Theme.radius-lg;
                         background: Theme.surface;
                         clip: true;
@@ -379,14 +382,13 @@ export component AppWindow inherits Window {
                             height: 100%;
                             source: AppState.hero.backdrop;
                             image-fit: cover;
-                            opacity: 0.55;
+                            opacity: 0.58;
                         }
 
-                        // Seamless atmospheric gradient scrim
                         Rectangle {
                             width: 100%;
                             height: 100%;
-                            background: @linear-gradient(90deg, Theme.bg 0%, Theme.bg.with-alpha(0.75) 52%, transparent 100%);
+                            background: @linear-gradient(90deg, Theme.bg 0%, Theme.bg.with-alpha(0.78) 52%, transparent 100%);
                         }
 
                         Rectangle {
@@ -401,18 +403,11 @@ export component AppWindow inherits Window {
                             alignment: end;
 
                             Text {
-                                text: AppState.hero.category-badge;
-                                color: Theme.text-secondary;
-                                font-size: 11px;
-                                font-weight: 700;
-                                letter-spacing: 2px;
-                            }
-
-                            Text {
                                 text: AppState.hero.title;
                                 color: Theme.text-primary;
-                                font-size: root.width < 720px ? 22px : 32px;
+                                font-size: root.width < 720px ? 24px : 34px;
                                 font-weight: 800;
+                                letter-spacing: -0.5px;
                                 overflow: elide;
                             }
 
@@ -492,11 +487,26 @@ export component AppWindow inherits Window {
                                         overflow: elide;
                                     }
 
-                                    Text {
-                                        text: "▶  \{h.subtitle}";
-                                        color: Theme.text-secondary;
-                                        font-size: 11px;
-                                        overflow: elide;
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Image {
+                                                source: @image-url("assets/icons/play.svg");
+                                                width: 10px;
+                                                height: 10px;
+                                                colorize: Theme.accent;
+                                            }
+                                        }
+
+                                        Text {
+                                            text: h.subtitle;
+                                            color: Theme.text-secondary;
+                                            font-size: 11px;
+                                            overflow: elide;
+                                        }
                                     }
                                 }
 
@@ -861,187 +871,188 @@ export component AppWindow inherits Window {
 
                     Text { text: "Settings"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
 
-                    // Theme Studio
-                    Rectangle {
-                        border-radius: Theme.radius-md;
-                        background: Theme.surface;
+                    // Theme Studio (open-canvas section, no nested card boxes)
+                    VerticalLayout {
+                        spacing: 16px;
 
-                        VerticalLayout {
-                            padding: 20px;
-                            spacing: 14px;
+                        Text { text: "Theme & Appearance"; color: Theme.text-primary; font-size: 16px; font-weight: 700; }
 
-                            Text { text: "Theme & Appearance"; color: Theme.text-primary; font-size: 15px; font-weight: 700; }
+                        FlexboxLayout {
+                            spacing: 10px;
 
-                            FlexboxLayout {
-                                spacing: 10px;
-
-                                ThemePresetCard {
-                                    name: "Midnight Cinema";
-                                    tagline: "Neutral obsidian & crisp white";
-                                    bg-swatch: #0B0B0E;
-                                    card-swatch: #131317;
-                                    accent-swatch: #FFFFFF;
-                                    selected: Theme.preset == "Midnight Cinema";
-                                    clicked => { Theme.preset = "Midnight Cinema"; Palette.color-scheme = ColorScheme.dark; Actions.save-all-settings(); }
-                                }
-
-                                ThemePresetCard {
-                                    name: "AMOLED Pitch";
-                                    tagline: "True OLED black & cyan";
-                                    bg-swatch: #000000;
-                                    card-swatch: #0A0A0D;
-                                    accent-swatch: #38BDF8;
-                                    selected: Theme.preset == "AMOLED Pitch";
-                                    clicked => { Theme.preset = "AMOLED Pitch"; Palette.color-scheme = ColorScheme.dark; Actions.save-all-settings(); }
-                                }
-
-                                ThemePresetCard {
-                                    name: "Crimson Theater";
-                                    tagline: "Warm charcoal & red";
-                                    bg-swatch: #0A0809;
-                                    card-swatch: #141012;
-                                    accent-swatch: #E50914;
-                                    selected: Theme.preset == "Crimson Theater";
-                                    clicked => { Theme.preset = "Crimson Theater"; Palette.color-scheme = ColorScheme.dark; Actions.save-all-settings(); }
-                                }
-
-                                ThemePresetCard {
-                                    name: "Tokyo Sakura";
-                                    tagline: "Anime night & sakura pink";
-                                    bg-swatch: #0B0911;
-                                    card-swatch: #13101D;
-                                    accent-swatch: #F472B6;
-                                    selected: Theme.preset == "Tokyo Sakura";
-                                    clicked => { Theme.preset = "Tokyo Sakura"; Palette.color-scheme = ColorScheme.dark; Actions.save-all-settings(); }
-                                }
-
-                                ThemePresetCard {
-                                    name: "Emerald Nord";
-                                    tagline: "Nordic slate & mint";
-                                    bg-swatch: #0B1012;
-                                    card-swatch: #12191C;
-                                    accent-swatch: #34D399;
-                                    selected: Theme.preset == "Emerald Nord";
-                                    clicked => { Theme.preset = "Emerald Nord"; Palette.color-scheme = ColorScheme.dark; Actions.save-all-settings(); }
-                                }
-
-                                ThemePresetCard {
-                                    name: "Daylight Frost";
-                                    tagline: "Clean alabaster light";
-                                    bg-swatch: #F5F6F8;
-                                    card-swatch: #FFFFFF;
-                                    accent-swatch: #2563EB;
-                                    selected: Theme.preset == "Daylight Frost";
-                                    clicked => { Theme.preset = "Daylight Frost"; Palette.color-scheme = ColorScheme.light; Actions.save-all-settings(); }
-                                }
+                            ThemePresetCard {
+                                name: "VeloFTP Studio";
+                                tagline: "Deep indigo & play green";
+                                bg-swatch: #0C0C1A;
+                                card-swatch: #141428;
+                                accent-swatch: #22C55E;
+                                selected: Theme.preset == "VeloFTP Studio";
+                                clicked => { Theme.preset = "VeloFTP Studio"; Palette.color-scheme = ColorScheme.dark; Actions.save-all-settings(); }
                             }
 
-                            Text { text: "Accent Color"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
-
-                            FlexboxLayout {
-                                spacing: 8px;
-                                ChoicePill { label: "Theme Default"; active: Theme.accent-override == "Theme Default"; clicked => { Theme.accent-override = "Theme Default"; Actions.save-all-settings(); } }
-                                ChoicePill { label: "Indigo"; has-swatch: true; swatch: #6366F1; active: Theme.accent-override == "Indigo"; clicked => { Theme.accent-override = "Indigo"; Actions.save-all-settings(); } }
-                                ChoicePill { label: "Cyan"; has-swatch: true; swatch: #38BDF8; active: Theme.accent-override == "Cyan"; clicked => { Theme.accent-override = "Cyan"; Actions.save-all-settings(); } }
-                                ChoicePill { label: "Crimson"; has-swatch: true; swatch: #E50914; active: Theme.accent-override == "Crimson"; clicked => { Theme.accent-override = "Crimson"; Actions.save-all-settings(); } }
-                                ChoicePill { label: "Sakura"; has-swatch: true; swatch: #F472B6; active: Theme.accent-override == "Sakura"; clicked => { Theme.accent-override = "Sakura"; Actions.save-all-settings(); } }
-                                ChoicePill { label: "Emerald"; has-swatch: true; swatch: #34D399; active: Theme.accent-override == "Emerald"; clicked => { Theme.accent-override = "Emerald"; Actions.save-all-settings(); } }
-                                ChoicePill { label: "Amber"; has-swatch: true; swatch: #F59E0B; active: Theme.accent-override == "Amber"; clicked => { Theme.accent-override = "Amber"; Actions.save-all-settings(); } }
-                                ChoicePill { label: "Violet"; has-swatch: true; swatch: #A78BFA; active: Theme.accent-override == "Violet"; clicked => { Theme.accent-override = "Violet"; Actions.save-all-settings(); } }
+                            ThemePresetCard {
+                                name: "Midnight Cinema";
+                                tagline: "Neutral obsidian & white";
+                                bg-swatch: #0B0B0E;
+                                card-swatch: #131317;
+                                accent-swatch: #FFFFFF;
+                                selected: Theme.preset == "Midnight Cinema";
+                                clicked => { Theme.preset = "Midnight Cinema"; Palette.color-scheme = ColorScheme.dark; Actions.save-all-settings(); }
                             }
 
-                            FlexboxLayout {
-                                spacing: 24px;
+                            ThemePresetCard {
+                                name: "AMOLED Pitch";
+                                tagline: "True OLED black & cyan";
+                                bg-swatch: #000000;
+                                card-swatch: #0A0A0D;
+                                accent-swatch: #38BDF8;
+                                selected: Theme.preset == "AMOLED Pitch";
+                                clicked => { Theme.preset = "AMOLED Pitch"; Palette.color-scheme = ColorScheme.dark; Actions.save-all-settings(); }
+                            }
 
-                                VerticalLayout {
+                            ThemePresetCard {
+                                name: "Crimson Theater";
+                                tagline: "Warm charcoal & red";
+                                bg-swatch: #0A0809;
+                                card-swatch: #141012;
+                                accent-swatch: #E50914;
+                                selected: Theme.preset == "Crimson Theater";
+                                clicked => { Theme.preset = "Crimson Theater"; Palette.color-scheme = ColorScheme.dark; Actions.save-all-settings(); }
+                            }
+
+                            ThemePresetCard {
+                                name: "Tokyo Sakura";
+                                tagline: "Anime night & sakura pink";
+                                bg-swatch: #0B0911;
+                                card-swatch: #13101D;
+                                accent-swatch: #F472B6;
+                                selected: Theme.preset == "Tokyo Sakura";
+                                clicked => { Theme.preset = "Tokyo Sakura"; Palette.color-scheme = ColorScheme.dark; Actions.save-all-settings(); }
+                            }
+
+                            ThemePresetCard {
+                                name: "Emerald Nord";
+                                tagline: "Nordic slate & mint";
+                                bg-swatch: #0B1012;
+                                card-swatch: #12191C;
+                                accent-swatch: #34D399;
+                                selected: Theme.preset == "Emerald Nord";
+                                clicked => { Theme.preset = "Emerald Nord"; Palette.color-scheme = ColorScheme.dark; Actions.save-all-settings(); }
+                            }
+
+                            ThemePresetCard {
+                                name: "Daylight Frost";
+                                tagline: "Clean alabaster light";
+                                bg-swatch: #F5F6F8;
+                                card-swatch: #FFFFFF;
+                                accent-swatch: #2563EB;
+                                selected: Theme.preset == "Daylight Frost";
+                                clicked => { Theme.preset = "Daylight Frost"; Palette.color-scheme = ColorScheme.light; Actions.save-all-settings(); }
+                            }
+                        }
+
+                        Text { text: "Accent Color"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
+
+                        FlexboxLayout {
+                            spacing: 8px;
+                            ChoicePill { label: "Theme Default"; active: Theme.accent-override == "Theme Default"; clicked => { Theme.accent-override = "Theme Default"; Actions.save-all-settings(); } }
+                            ChoicePill { label: "Indigo"; has-swatch: true; swatch: #6366F1; active: Theme.accent-override == "Indigo"; clicked => { Theme.accent-override = "Indigo"; Actions.save-all-settings(); } }
+                            ChoicePill { label: "Cyan"; has-swatch: true; swatch: #38BDF8; active: Theme.accent-override == "Cyan"; clicked => { Theme.accent-override = "Cyan"; Actions.save-all-settings(); } }
+                            ChoicePill { label: "Crimson"; has-swatch: true; swatch: #E50914; active: Theme.accent-override == "Crimson"; clicked => { Theme.accent-override = "Crimson"; Actions.save-all-settings(); } }
+                            ChoicePill { label: "Sakura"; has-swatch: true; swatch: #F472B6; active: Theme.accent-override == "Sakura"; clicked => { Theme.accent-override = "Sakura"; Actions.save-all-settings(); } }
+                            ChoicePill { label: "Emerald"; has-swatch: true; swatch: #22C55E; active: Theme.accent-override == "Emerald"; clicked => { Theme.accent-override = "Emerald"; Actions.save-all-settings(); } }
+                            ChoicePill { label: "Amber"; has-swatch: true; swatch: #F59E0B; active: Theme.accent-override == "Amber"; clicked => { Theme.accent-override = "Amber"; Actions.save-all-settings(); } }
+                            ChoicePill { label: "Violet"; has-swatch: true; swatch: #A78BFA; active: Theme.accent-override == "Violet"; clicked => { Theme.accent-override = "Violet"; Actions.save-all-settings(); } }
+                        }
+
+                        FlexboxLayout {
+                            spacing: 24px;
+
+                            VerticalLayout {
+                                spacing: 6px;
+                                Text { text: "Poster Size"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
+                                HorizontalLayout {
                                     spacing: 6px;
-                                    Text { text: "Poster Size"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
-                                    HorizontalLayout {
-                                        spacing: 6px;
-                                        for d in ["Compact", "Comfortable", "Large"] : ChoicePill {
-                                            label: d;
-                                            active: Theme.card-density == d;
-                                            clicked => { Theme.card-density = d; Actions.save-all-settings(); }
-                                        }
+                                    for d in ["Compact", "Comfortable", "Large"] : ChoicePill {
+                                        label: d;
+                                        active: Theme.card-density == d;
+                                        clicked => { Theme.card-density = d; Actions.save-all-settings(); }
                                     }
                                 }
+                            }
 
-                                VerticalLayout {
+                            VerticalLayout {
+                                spacing: 6px;
+                                Text { text: "Corner Radius"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
+                                HorizontalLayout {
                                     spacing: 6px;
-                                    Text { text: "Corner Radius"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
-                                    HorizontalLayout {
-                                        spacing: 6px;
-                                        for c in ["Sharp", "Modern", "Soft Pill"] : ChoicePill {
-                                            label: c;
-                                            active: Theme.corner-style == c;
-                                            clicked => { Theme.corner-style = c; Actions.save-all-settings(); }
-                                        }
+                                    for c in ["Sharp", "Modern", "Soft Pill"] : ChoicePill {
+                                        label: c;
+                                        active: Theme.corner-style == c;
+                                        clicked => { Theme.corner-style = c; Actions.save-all-settings(); }
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Playback, TMDB & Storage
-                    Rectangle {
-                        border-radius: Theme.radius-md;
-                        background: Theme.surface;
+                    Rectangle { height: 1px; background: Theme.border; }
+
+                    // Playback, TMDB & Storage (open-canvas section)
+                    VerticalLayout {
+                        spacing: 14px;
+                        max-width: 720px;
+
+                        Text { text: "Playback, Metadata & Storage"; color: Theme.text-primary; font-size: 16px; font-weight: 700; }
+
+                        Text {
+                            text: AppState.builtin-player-available
+                                ? "Built-in Player: Ready (FFmpeg + Rodio + SRT + 3D→2D)"
+                                : "Built-in Player: FFmpeg not found on PATH";
+                            color: AppState.builtin-player-available ? Theme.success : Theme.warning;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                        }
+
+                        StyledToggle {
+                            label: "Auto-open Windows default external player when supported";
+                            checked <=> AppState.auto-launch-windows-default;
+                        }
+
+                        StyledToggle {
+                            label: "Auto-play next episode in Built-in Player";
+                            checked <=> AppState.autoplay-next;
+                        }
+
+                        Text { text: "TMDB API Key (Optional — enables posters, backdrops & ratings)"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
+                        StyledInput { placeholder: "Enter TMDB v3 API key or v4 Read Access Token"; is-password: true; text <=> AppState.tmdb-api-key; }
+
+                        Text { text: "Preferred External Player Override (Detected: \{AppState.detected-player})"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
+                        StyledInput { placeholder: "Leave empty for auto-discovery"; text <=> AppState.player-path; }
+
+                        Text { text: "Downloads Folder"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
+                        StyledInput { placeholder: "Folder for offline downloads"; text <=> AppState.download-dir; }
 
                         VerticalLayout {
-                            padding: 20px;
-                            spacing: 13px;
-
-                            Text { text: "Playback, Metadata & Storage"; color: Theme.text-primary; font-size: 15px; font-weight: 700; }
-
-                            Text {
-                                text: AppState.builtin-player-available
-                                    ? "Built-in Player: Ready (FFmpeg + Rodio + SRT Subtitles)"
-                                    : "Built-in Player: FFmpeg not found on PATH";
-                                color: AppState.builtin-player-available ? Theme.success : Theme.warning;
-                                font-size: 12.5px;
-                                font-weight: 600;
-                            }
-
-                            StyledToggle {
-                                label: "Auto-open Windows default external player when supported";
-                                checked <=> AppState.auto-launch-windows-default;
-                            }
-
-                            StyledToggle {
-                                label: "Auto-play next episode in Built-in Player";
-                                checked <=> AppState.autoplay-next;
-                            }
-
-                            Text { text: "TMDB API Key (Optional — enables posters, backdrops & ratings)"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
-                            StyledInput { placeholder: "Enter TMDB v3 API key or v4 Read Access Token"; is-password: true; text <=> AppState.tmdb-api-key; }
-
-                            Text { text: "Preferred External Player Override (Detected: \{AppState.detected-player})"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
-                            StyledInput { placeholder: "Leave empty for auto-discovery"; text <=> AppState.player-path; }
-
-                            Text { text: "Downloads Folder"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
-                            StyledInput { placeholder: "Folder for offline downloads"; text <=> AppState.download-dir; }
-
-                            VerticalLayout {
-                                spacing: 6px;
-                                Text { text: "Max Folder Crawl Depth (\{AppState.max-crawl-depth} levels)"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
-
-                                FlexboxLayout {
-                                    spacing: 6px;
-                                    for d in [2, 3, 5, 7, 10] : ChoicePill {
-                                        label: "\{d} Levels";
-                                        active: AppState.max-crawl-depth == d;
-                                        clicked => { AppState.max-crawl-depth = d; }
-                                    }
-                                }
-                            }
+                            spacing: 6px;
+                            Text { text: "Max Folder Crawl Depth (\{AppState.max-crawl-depth} levels)"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
 
                             FlexboxLayout {
-                                spacing: 10px;
-                                padding-top: 4px;
-
-                                AppButton { label: "Save Settings"; variant: "primary"; clicked => { Actions.save-all-settings(); } }
-                                AppButton { label: "Fetch Missing Posters"; variant: "secondary"; clicked => { Actions.refresh-tmdb(); } }
+                                spacing: 6px;
+                                for d in [2, 3, 5, 7, 10] : ChoicePill {
+                                    label: "\{d} Levels";
+                                    active: AppState.max-crawl-depth == d;
+                                    clicked => { AppState.max-crawl-depth = d; }
+                                }
                             }
+                        }
+
+                        FlexboxLayout {
+                            spacing: 10px;
+                            padding-top: 4px;
+
+                            AppButton { label: "Save Settings"; variant: "primary"; clicked => { Actions.save-all-settings(); } }
+                            AppButton { label: "Fetch Missing Posters"; variant: "secondary"; clicked => { Actions.refresh-tmdb(); } }
                         }
                     }
                 }

@@ -158,7 +158,7 @@ impl Default for AppSettings {
         let default_dl = dirs::video_dir()
             .or_else(dirs::download_dir)
             .unwrap_or_else(|| std::path::PathBuf::from("."))
-            .join("FTPConnect");
+            .join("VeloFTP");
         Self {
             tmdb_api_key: String::new(),
             player_path: String::new(),

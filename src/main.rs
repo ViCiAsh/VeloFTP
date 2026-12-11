@@ -84,6 +84,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         pstate.speed_label = "1.00x".into();
         pstate.aspect_mode = 0;
         pstate.aspect_label = "Fit".into();
+        pstate.stereo_mode = 0;
+        pstate.stereo_label = "2D".into();
         pstate.hud_visible = true;
         pstate.show_remaining = true;
         pstate.elapsed_text = "00:00".into();
@@ -371,7 +373,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                     None,
                     proxy_port,
                 );
-                bp.open(path_str.to_string(), title, None, 0.0, cbs);
+                let stereo = detect_3d_mode(path_str.as_str());
+                let mut pstate = ui.global::<AppState>().get_player();
+                pstate.stereo_mode = stereo as i32;
+                pstate.stereo_label = stereo_mode_label(stereo).into();
+                ui.global::<AppState>().set_player(pstate);
+                bp.open(path_str.to_string(), title, None, 0.0, stereo, cbs);
             } else {
                 launch_external_for_item(&ui, &storage_c, path_str.as_str(), &title);
             }
@@ -502,6 +509,30 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             .into();
             ui.global::<AppState>().set_player(pstate);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let bp = builtin_player.clone();
+        actions.on_player_cycle_stereo(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut pstate = ui.global::<AppState>().get_player();
+            let next_mode = ((pstate.stereo_mode + 1) % 3) as u8;
+            pstate.stereo_mode = next_mode as i32;
+            pstate.stereo_label = stereo_mode_label(next_mode).into();
+            let cur_id = pstate.media_id.to_string();
+            ui.global::<AppState>().set_player(pstate);
+
+            let item_opt = storage_c.get_media(&cur_id).ok().flatten();
+            let cbs = make_playback_callbacks(
+                ui_weak.clone(),
+                storage_c.clone(),
+                bp.clone(),
+                item_opt,
+                proxy_port,
+            );
+            bp.set_stereo_mode(next_mode, cbs);
         });
     }
     {
@@ -1011,6 +1042,7 @@ fn start_builtin_playback(
 
     record_item_watch(ui, storage, item, resume_pos, 0.0);
 
+    let stereo = detect_3d_mode(&format!("{} {}", item.file_name, item.remote_path));
     let has_next = find_next_episode(storage, &item.id).is_some();
     let mut pstate = ui.global::<AppState>().get_player();
     pstate.open = true;
@@ -1029,6 +1061,8 @@ fn start_builtin_playback(
     pstate.total_text = "00:00".into();
     pstate.speed = 1.0;
     pstate.speed_label = "1.00x".into();
+    pstate.stereo_mode = stereo as i32;
+    pstate.stereo_label = stereo_mode_label(stereo).into();
     pstate.selected_audio_idx = 0;
     pstate.subtitle_text = SharedString::default();
     pstate.sub_delay_text = "+0.0s".into();
@@ -1047,7 +1081,41 @@ fn start_builtin_playback(
         Some(item.clone()),
         proxy_port,
     );
-    bp.open(stream_url, display_title, sidecar_url, resume_pos, cbs);
+    bp.open(stream_url, display_title, sidecar_url, resume_pos, stereo, cbs);
+}
+
+fn detect_3d_mode(hint: &str) -> u8 {
+    let low = hint.to_ascii_lowercase();
+    if low.contains("hsbs")
+        || low.contains("h-sbs")
+        || low.contains(".sbs.")
+        || low.contains("_sbs_")
+        || low.contains(" sbs ")
+        || low.contains("side-by-side")
+        || low.contains("side.by.side")
+    {
+        return 1;
+    }
+    if low.contains("hou")
+        || low.contains("h-ou")
+        || low.contains("over-under")
+        || low.contains("top-bottom")
+        || low.contains(".ou.")
+    {
+        return 2;
+    }
+    if low.contains("3d") && !low.contains("3d.") {
+        return 1;
+    }
+    0
+}
+
+fn stereo_mode_label(mode: u8) -> &'static str {
+    match mode {
+        1 => "3D SBS → 2D",
+        2 => "3D OU → 2D",
+        _ => "2D",
+    }
 }
 
 fn make_playback_callbacks(

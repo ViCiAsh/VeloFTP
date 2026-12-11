@@ -271,6 +271,7 @@ export component PlayerView inherits Rectangle {
 
                 HorizontalLayout {
                     spacing: 8px;
+                    alignment: start;
 
                     if AppState.player.tech-badge != "" : Text {
                         text: AppState.player.tech-badge;
@@ -288,6 +289,13 @@ export component PlayerView inherits Rectangle {
                         overflow: elide;
                     }
                 }
+            }
+
+            HudIconBtn {
+                icon: @image-url("../assets/icons/stereo3d.svg");
+                label: root.width >= 760px ? AppState.player.stereo-label : "";
+                active: AppState.player.stereo-mode != 0;
+                clicked => { Actions.player-cycle-stereo(); }
             }
 
             HudIconBtn {
@@ -732,17 +740,25 @@ export component PlayerView inherits Rectangle {
                     }
                 }
 
-                Text { text: "Aspect Ratio"; color: #A1A1AA; font-size: 11px; font-weight: 600; }
+                Text { text: "Aspect Ratio & 3D → 2D"; color: #A1A1AA; font-size: 11px; font-weight: 600; }
 
-                HorizontalLayout {
+                FlexboxLayout {
                     spacing: 6px;
                     AppButton {
-                        label: "Mode: \{AppState.player.aspect-label}";
+                        label: "Aspect: \{AppState.player.aspect-label}";
                         icon: @image-url("../assets/icons/aspect.svg");
                         has-icon: true;
                         variant: "secondary";
                         btn-height: 32px;
                         clicked => { Actions.player-cycle-aspect(); }
+                    }
+                    AppButton {
+                        label: "Video: \{AppState.player.stereo-label}";
+                        icon: @image-url("../assets/icons/stereo3d.svg");
+                        has-icon: true;
+                        variant: AppState.player.stereo-mode != 0 ? "primary" : "secondary";
+                        btn-height: 32px;
+                        clicked => { Actions.player-cycle-stereo(); }
                     }
                 }
 

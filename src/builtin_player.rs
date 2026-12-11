@@ -51,6 +51,7 @@ struct SessionState {
     has_audio: bool,
     audio_track_count: usize,
     selected_audio_idx: usize,
+    stereo_mode: u8, // 0 = 2D, 1 = 3D SBS -> 2D, 2 = 3D OU -> 2D
     speed: f64,
     paused: Arc<AtomicBool>,
     loop_playback: bool,
@@ -86,6 +87,7 @@ impl BuiltinPlayer {
                 has_audio: true,
                 audio_track_count: 0,
                 selected_audio_idx: 0,
+                stereo_mode: 0,
                 speed: 1.0,
                 paused: Arc::new(AtomicBool::new(false)),
                 loop_playback: false,
@@ -122,6 +124,7 @@ impl BuiltinPlayer {
         title: String,
         sidecar_sub_url: Option<String>,
         start_at_secs: f64,
+        initial_stereo_mode: u8,
         callbacks: PlaybackCallbacks,
     ) {
         self.stop();
@@ -133,6 +136,7 @@ impl BuiltinPlayer {
             st.sidecar_sub_url = sidecar_sub_url.clone();
             st.base_seek_secs = start_at_secs.max(0.0);
             st.selected_audio_idx = 0;
+            st.stereo_mode = initial_stereo_mode;
             st.speed = 1.0;
             st.sub_delay_secs = 0.0;
             st.sub_cues.lock().unwrap().clear();
@@ -234,6 +238,15 @@ impl BuiltinPlayer {
         {
             let mut st = self.state.lock().unwrap();
             st.speed = clamped;
+        }
+        self.seek(pos, callbacks);
+    }
+
+    pub fn set_stereo_mode(&self, mode: u8, callbacks: PlaybackCallbacks) {
+        let pos = self.current_position_secs();
+        {
+            let mut st = self.state.lock().unwrap();
+            st.stereo_mode = mode % 3;
         }
         self.seek(pos, callbacks);
     }
@@ -397,6 +410,7 @@ fn start_streams(
         duration_secs,
         has_audio,
         audio_idx,
+        stereo_mode,
         speed,
         effective_vol,
         paused,
@@ -416,6 +430,7 @@ fn start_streams(
             st.duration_secs,
             st.has_audio,
             st.selected_audio_idx,
+            st.stereo_mode,
             st.speed,
             eff_vol,
             st.paused.clone(),
@@ -479,7 +494,11 @@ fn start_streams(
 
     let mut vcmd = Command::new("ffmpeg");
     configure_no_window(&mut vcmd);
-    let scale_filter = format!("scale={width}:{height}");
+    let scale_filter = match stereo_mode {
+        1 => format!("crop=iw/2:ih:0:0,scale={width}:{height}"),
+        2 => format!("crop=iw:ih/2:0:0,scale={width}:{height}"),
+        _ => format!("scale={width}:{height}"),
+    };
     vcmd.args([
         "-loglevel",
         "error",

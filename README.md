@@ -1,38 +1,21 @@
-# Slint Rust Template
+# VeloFTP
 
-A template for a Rust application that's using [Slint](https://slint.rs/) for the user interface.
+A fast, modern desktop media browser and cinema streamer for **FTP** and **HTTP directory index** servers, built with **Rust** and **Slint**.
 
-## About
+## Features
 
-This template helps you get started developing a Rust application with Slint as toolkit
-for the user interface. It demonstrates the integration between the `.slint` UI markup and
-Rust code, how to react to callbacks, get and set properties, and use basic widgets.
+- **FTP & HTTP Directory Crawling:** Connect to `ftp://` servers and Apache/Nginx/H5AI HTTP directory indexes, with background BFS indexing into a zero-SQL embedded `redb` database.
+- **Smart Categorization:** Automatically organizes your library into **Movies**, **TV Shows**, **Anime** (fansub & folder detection), and **Documentaries & Others**, with instant cross-server search and server/sort filters.
+- **Built-in Cinema Player:** FFmpeg + Rodio player with live SRT/VTT/ASS subtitle rendering (embedded, sidecar, or local files + sync delay & styling), multi-audio track switching, playback speed (`0.5x`–`2.0x`), volume boost (`0%`–`150%`), aspect ratio cycling, screen lock, automatic **3D SBS / OU → 2D** conversion, and automatic playback resume.
+- **External Player Picker:** Automatically detects Windows default and installed video apps (VLC, mpv, PotPlayer, MPC-HC, etc.) and lets you add custom `.exe` players.
+- **Offline Downloads:** Download movies, episodes, and anime with live progress bars and offline playback.
+- **Optional TMDB Enrichment:** Add a TMDB API key in Settings to fetch and locally cache posters, backdrops, ratings, and synopses.
+- **Theme Studio:** 7 curated themes (`VeloFTP Studio`, `Midnight Cinema`, `AMOLED Pitch`, `Crimson Theater`, `Tokyo Sakura`, `Emerald Nord`, `Daylight Frost`) with custom accent colors, poster density, and corner geometry.
 
-## Usage
+## Build & Run
 
-1. Install Rust by following its [getting-started guide](https://www.rust-lang.org/learn/get-started).
-   Once this is done, you should have the `rustc` compiler and the `cargo` build system installed in your `PATH`.
-2. Download and extract the [ZIP archive of this repository](https://github.com/slint-ui/slint-rust-template/archive/refs/heads/main.zip).
-3. Rename the extracted directory and change into it:
-    ```
-    mv slint-rust-template-main my-project
-    cd my-project    
-    ```
-4. Build with `cargo`:
-    ```
-    cargo build
-    ```
-5. Run the application binary:
-    ```
-    cargo run
-    ```
+```sh
+cargo run
+```
 
-We recommend using an IDE for development, along with our [LSP-based IDE integration for `.slint` files](https://github.com/slint-ui/slint/blob/master/tools/lsp/README.md). You can also load this project directly in [Visual Studio Code](https://code.visualstudio.com) and install our [Slint extension](https://marketplace.visualstudio.com/items?itemName=Slint.slint).
-
-## Next Steps
-
-We hope that this template helps you get started, and that you enjoy exploring making user interfaces with Slint. To learn more
-about the Slint APIs and the `.slint` markup language, check out our [online documentation](https://slint.dev/docs).
-
-Don't forget to edit this readme to replace it by yours, and edit the `name =` field in `Cargo.toml` to match the name of your
-project.
+Requires `ffmpeg` and `ffprobe` on `PATH` for the built-in player (otherwise falls back to external players).

@@ -1575,35 +1575,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ftpconnect"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "axum",
- "bytes",
- "dirs",
- "futures-util",
- "percent-encoding",
- "redb",
- "regex",
- "reqwest",
- "rodio",
- "scraper",
- "serde",
- "serde_json",
- "slint",
- "slint-build",
- "suppaftp",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "url",
- "uuid",
-]
-
-[[package]]
 name = "futf"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6049,6 +6020,35 @@ name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
+
+[[package]]
+name = "veloftp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "bytes",
+ "dirs",
+ "futures-util",
+ "percent-encoding",
+ "redb",
+ "regex",
+ "reqwest",
+ "rodio",
+ "scraper",
+ "serde",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "suppaftp",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+]
 
 [[package]]
 name = "version_check"

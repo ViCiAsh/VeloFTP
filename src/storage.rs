@@ -21,7 +21,14 @@ pub struct Storage {
 impl Storage {
     pub fn open_default() -> Result<Self> {
         let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-        let data_dir = base.join("FTPConnect");
+        let velo_dir = base.join("VeloFTP");
+        let legacy_dir = base.join("FTPConnect");
+        // Preserve existing indexed library if migrating from FTPConnect
+        let data_dir = if !velo_dir.exists() && legacy_dir.exists() {
+            legacy_dir
+        } else {
+            velo_dir
+        };
         Self::open_in(&data_dir)
     }
 

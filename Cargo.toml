@@ -1,8 +1,8 @@
 [package]
-name = "ftpconnect"
+name = "veloftp"
 version = "0.1.0"
 edition = "2024"
-description = "Desktop media browser and streamer for FTP and HTTP directory servers"
+description = "VeloFTP — Fast desktop cinema browser and streamer for FTP and HTTP media servers"
 
 [dependencies]
 slint = "1.19.0"

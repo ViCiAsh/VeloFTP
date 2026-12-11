@@ -92,22 +92,38 @@ export component MediaCard inherits Rectangle {
                 }
             }
 
-            // Minimal rating tag
+            // Minimal rating tag with SVG star (no Unicode glyph)
             if root.item.rating != "" : Rectangle {
                 x: parent.width - self.width - 8px;
                 y: 8px;
-                height: 19px;
-                width: r-text.preferred-width + 10px;
+                height: 20px;
+                width: r-row.preferred-width + 10px;
                 border-radius: 4px;
-                background: #000000B0;
+                background: #000000B8;
 
-                r-text := Text {
-                    text: "★ \{root.item.rating}";
-                    color: Theme.warning;
-                    font-size: 9.5px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                r-row := HorizontalLayout {
+                    padding-left: 5px;
+                    padding-right: 5px;
+                    spacing: 3px;
+                    alignment: center;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: @image-url("../assets/icons/star.svg");
+                            width: 10px;
+                            height: 10px;
+                            colorize: Theme.warning;
+                        }
+                    }
+
+                    Text {
+                        text: root.item.rating;
+                        color: Theme.warning;
+                        font-size: 10px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
                 }
             }
 

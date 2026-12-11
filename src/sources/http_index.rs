@@ -36,7 +36,7 @@ impl HttpIndexSource {
 
         let client = Client::builder()
             .timeout(Duration::from_secs(20))
-            .user_agent("FTPConnect/0.1")
+            .user_agent("VeloFTP/0.1")
             .build()?;
 
         Ok(Self {
