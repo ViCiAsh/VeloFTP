@@ -1,0 +1,97 @@
+export global Theme {
+    out property <color> bg: #0d1117;
+    out property <color> surface: #161b22;
+    out property <color> surface-hover: #1f2630;
+    out property <color> surface-elevated: #21262d;
+    out property <color> border: #30363d;
+    out property <color> accent: #3b82f6;
+    out property <color> accent-hover: #2563eb;
+    out property <color> accent-soft: #1d3557;
+    out property <color> text-primary: #e6edf3;
+    out property <color> text-secondary: #8b949e;
+    out property <color> text-muted: #6e7681;
+    out property <color> success: #2ea043;
+    out property <color> warning: #d29922;
+    out property <color> danger: #f85149;
+}
+
+export struct MediaCardData {
+    id: string,
+    title: string,
+    subtitle: string,
+    kind: string,
+    quality: string,
+    server-name: string,
+    rating: string,
+    poster: image,
+    has-poster: bool,
+}
+
+export struct EpisodeItemData {
+    media-id: string,
+    season: int,
+    episode: int,
+    label: string,
+    file-name: string,
+    server-name: string,
+}
+
+export struct DetailData {
+    open: bool,
+    is-show: bool,
+    title: string,
+    meta-line: string,
+    overview: string,
+    server-name: string,
+    primary-media-id: string,
+    poster: image,
+    has-poster: bool,
+    episodes: [EpisodeItemData],
+}
+
+export struct ServerItemData {
+    id: string,
+    name: string,
+    kind: string,
+    host-or-url: string,
+    root-path: string,
+    item-count: int,
+}
+
+export struct HistoryItemData {
+    media-id: string,
+    title: string,
+    subtitle: string,
+}
+
+export global AppState {
+    in-out property <int> active-tab: 0;
+    in-out property <string> search-query: "";
+    in property <[MediaCardData]> recent-items;
+    in property <[MediaCardData]> movies-list;
+    in property <[MediaCardData]> shows-list;
+    in property <[MediaCardData]> search-results;
+    in property <[HistoryItemData]> history-list;
+    in property <[ServerItemData]> servers-list;
+    in-out property <DetailData> detail;
+    in property <string> status-banner: "Ready";
+    in property <bool> is-crawling: false;
+    in-out property <string> tmdb-api-key: "";
+    in-out property <string> player-path: "";
+    in property <string> detected-player: "Searching...";
+    in-out property <int> max-crawl-depth: 5;
+}
+
+export global Actions {
+    callback search-changed(string);
+    callback open-detail(string, string);
+    callback close-detail();
+    callback play-media(string);
+    callback add-server(string, string, string, string, string, string, string);
+    callback test-server(string);
+    callback index-server(string);
+    callback index-all-servers();
+    callback delete-server(string);
+    callback save-settings(string, string, int);
+    callback refresh-tmdb();
+}

@@ -1,0 +1,558 @@
+import { Button, ComboBox, LineEdit, ScrollView, SpinBox } from "std-widgets.slint";
+import { Theme, AppState, Actions, MediaCardData } from "globals.slint";
+import { MediaCard } from "components/media-card.slint";
+import { DetailModal } from "components/detail-modal.slint";
+
+export { AppState, Actions }
+
+component NavButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    height: 38px;
+    border-radius: 8px;
+    background: root.active ? Theme.accent-soft : (ta.has-hover ? Theme.surface-hover : transparent);
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: start;
+
+        Text {
+            text: root.label;
+            color: root.active ? Theme.text-primary : Theme.text-secondary;
+            font-size: 13px;
+            font-weight: root.active ? 700 : 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component MediaGrid inherits ScrollView {
+    in property <[MediaCardData]> items;
+    in property <string> empty-text: "No items found.";
+
+    if root.items.length == 0 : Rectangle {
+        width: 100%;
+        height: 220px;
+
+        Text {
+            text: root.empty-text;
+            color: Theme.text-muted;
+            font-size: 14px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.items.length > 0 : VerticalLayout {
+        padding: 4px;
+
+        FlexboxLayout {
+            spacing: 14px;
+            flex-wrap: wrap;
+
+            for item in root.items : MediaCard {
+                item: item;
+                clicked => {
+                    Actions.open-detail(item.id, item.kind);
+                }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "FTPConnect";
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    min-width: 860px;
+    min-height: 600px;
+    background: Theme.bg;
+
+    // Server form state
+    private property <string> srv-name: "";
+    private property <string> srv-kind: "FTP";
+    private property <string> srv-host: "";
+    private property <string> srv-port: "";
+    private property <string> srv-user: "";
+    private property <string> srv-pass: "";
+    private property <string> srv-root: "/";
+
+    HorizontalLayout {
+        spacing: 0px;
+
+        // Sidebar
+        Rectangle {
+            width: 210px;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 6px;
+
+                Text {
+                    text: "FTPConnect";
+                    color: Theme.text-primary;
+                    font-size: 19px;
+                    font-weight: 800;
+                }
+
+                Text {
+                    text: "Media Browser & Streamer";
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                }
+
+                Rectangle { height: 12px; }
+
+                NavButton { label: "Home"; active: AppState.active-tab == 0; clicked => { AppState.active-tab = 0; } }
+                NavButton { label: "Movies"; active: AppState.active-tab == 1; clicked => { AppState.active-tab = 1; } }
+                NavButton { label: "TV Shows"; active: AppState.active-tab == 2; clicked => { AppState.active-tab = 2; } }
+                NavButton { label: "Search"; active: AppState.active-tab == 3; clicked => { AppState.active-tab = 3; } }
+                NavButton { label: "Servers"; active: AppState.active-tab == 4; clicked => { AppState.active-tab = 4; } }
+                NavButton { label: "Settings"; active: AppState.active-tab == 5; clicked => { AppState.active-tab = 5; } }
+
+                Rectangle { vertical-stretch: 1; }
+
+                Button {
+                    text: AppState.is-crawling ? "Indexing..." : "Sync All Servers";
+                    enabled: !AppState.is-crawling;
+                    primary: true;
+                    clicked => { Actions.index-all-servers(); }
+                }
+            }
+        }
+
+        // Main Content
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 20px;
+            spacing: 16px;
+
+            // Top bar
+            HorizontalLayout {
+                spacing: 12px;
+
+                search-input := LineEdit {
+                    horizontal-stretch: 1;
+                    placeholder-text: "Search movies, shows, or filenames across all servers...";
+                    text <=> AppState.search-query;
+                    edited(txt) => {
+                        AppState.active-tab = 3;
+                        Actions.search-changed(txt);
+                    }
+                }
+
+                Rectangle {
+                    height: 32px;
+                    width: status-lbl.preferred-width + 20px;
+                    border-radius: 6px;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    status-lbl := Text {
+                        text: AppState.status-banner;
+                        color: Theme.text-secondary;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Tab 0: Home
+            if AppState.active-tab == 0 : VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 14px;
+
+                if AppState.history-list.length > 0 : VerticalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: "Recently Watched";
+                        color: Theme.text-primary;
+                        font-size: 16px;
+                        font-weight: 700;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+
+                        for h in AppState.history-list : Rectangle {
+                            width: 210px;
+                            height: 58px;
+                            border-radius: 8px;
+                            background: Theme.surface;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Actions.play-media(h.media-id); }
+                            }
+
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 2px;
+
+                                Text {
+                                    text: h.title;
+                                    color: Theme.text-primary;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: "▶ \{h.subtitle}";
+                                    color: Theme.accent;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    text: "Recently Indexed";
+                    color: Theme.text-primary;
+                    font-size: 16px;
+                    font-weight: 700;
+                }
+
+                MediaGrid {
+                    vertical-stretch: 1;
+                    items: AppState.recent-items;
+                    empty-text: "No media indexed yet. Add an FTP or HTTP server in the Servers tab and click Sync.";
+                }
+            }
+
+            // Tab 1: Movies
+            if AppState.active-tab == 1 : VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 12px;
+
+                Text {
+                    text: "Movies (\{AppState.movies-list.length})";
+                    color: Theme.text-primary;
+                    font-size: 18px;
+                    font-weight: 700;
+                }
+
+                MediaGrid {
+                    vertical-stretch: 1;
+                    items: AppState.movies-list;
+                    empty-text: "No movies found yet.";
+                }
+            }
+
+            // Tab 2: TV Shows
+            if AppState.active-tab == 2 : VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 12px;
+
+                Text {
+                    text: "TV Shows (\{AppState.shows-list.length})";
+                    color: Theme.text-primary;
+                    font-size: 18px;
+                    font-weight: 700;
+                }
+
+                MediaGrid {
+                    vertical-stretch: 1;
+                    items: AppState.shows-list;
+                    empty-text: "No TV shows found yet.";
+                }
+            }
+
+            // Tab 3: Search
+            if AppState.active-tab == 3 : VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 12px;
+
+                Text {
+                    text: "Search Results (\{AppState.search-results.length})";
+                    color: Theme.text-primary;
+                    font-size: 18px;
+                    font-weight: 700;
+                }
+
+                MediaGrid {
+                    vertical-stretch: 1;
+                    items: AppState.search-results;
+                    empty-text: "Type in the search bar above to find movies, shows, or files.";
+                }
+            }
+
+            // Tab 4: Servers
+            if AppState.active-tab == 4 : VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 16px;
+
+                Text {
+                    text: "FTP & HTTP Media Servers";
+                    color: Theme.text-primary;
+                    font-size: 18px;
+                    font-weight: 700;
+                }
+
+                // Add Server Card
+                Rectangle {
+                    border-radius: 10px;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 10px;
+
+                        Text {
+                            text: "Add New Server";
+                            color: Theme.text-primary;
+                            font-size: 14px;
+                            font-weight: 600;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+
+                            LineEdit {
+                                placeholder-text: "Display Name (e.g. BDIX Movies)";
+                                text <=> root.srv-name;
+                                horizontal-stretch: 1;
+                            }
+
+                            ComboBox {
+                                width: 130px;
+                                model: ["FTP", "HTTP Index"];
+                                current-value <=> root.srv-kind;
+                            }
+
+                            LineEdit {
+                                placeholder-text: "Host or URL (e.g. 172.16.50.4 or http://...)";
+                                text <=> root.srv-host;
+                                horizontal-stretch: 2;
+                            }
+
+                            LineEdit {
+                                width: 80px;
+                                placeholder-text: "Port";
+                                text <=> root.srv-port;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+
+                            LineEdit {
+                                placeholder-text: "Username (optional)";
+                                text <=> root.srv-user;
+                                horizontal-stretch: 1;
+                            }
+
+                            LineEdit {
+                                placeholder-text: "Password (optional)";
+                                input-type: InputType.password;
+                                text <=> root.srv-pass;
+                                horizontal-stretch: 1;
+                            }
+
+                            LineEdit {
+                                placeholder-text: "Root path (e.g. / or /Movies)";
+                                text <=> root.srv-root;
+                                horizontal-stretch: 1;
+                            }
+
+                            Button {
+                                text: "Add Server";
+                                primary: true;
+                                clicked => {
+                                    Actions.add-server(
+                                        root.srv-name,
+                                        root.srv-kind,
+                                        root.srv-host,
+                                        root.srv-port,
+                                        root.srv-user,
+                                        root.srv-pass,
+                                        root.srv-root
+                                    );
+                                    root.srv-name = "";
+                                    root.srv-host = "";
+                                    root.srv-port = "";
+                                    root.srv-user = "";
+                                    root.srv-pass = "";
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Server List
+                ScrollView {
+                    vertical-stretch: 1;
+
+                    VerticalLayout {
+                        spacing: 8px;
+
+                        for srv in AppState.servers-list : Rectangle {
+                            height: 64px;
+                            border-radius: 8px;
+                            background: Theme.surface;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 12px;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: "\{srv.name}  [\{srv.kind}]";
+                                        color: Theme.text-primary;
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                    }
+
+                                    Text {
+                                        text: "\{srv.host-or-url} (root: \{srv.root-path}) • \{srv.item-count} videos";
+                                        color: Theme.text-secondary;
+                                        font-size: 12px;
+                                        overflow: elide;
+                                    }
+                                }
+
+                                Button {
+                                    text: "Test";
+                                    clicked => { Actions.test-server(srv.id); }
+                                }
+
+                                Button {
+                                    text: "Index";
+                                    primary: true;
+                                    enabled: !AppState.is-crawling;
+                                    clicked => { Actions.index-server(srv.id); }
+                                }
+
+                                Button {
+                                    text: "Remove";
+                                    clicked => { Actions.delete-server(srv.id); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Tab 5: Settings
+            if AppState.active-tab == 5 : VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 16px;
+
+                Text {
+                    text: "Settings";
+                    color: Theme.text-primary;
+                    font-size: 18px;
+                    font-weight: 700;
+                }
+
+                Rectangle {
+                    border-radius: 10px;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 14px;
+
+                        Text {
+                            text: "TMDB API Key (Optional — enables posters, synopses & ratings)";
+                            color: Theme.text-primary;
+                            font-size: 13px;
+                            font-weight: 600;
+                        }
+
+                        LineEdit {
+                            placeholder-text: "Enter TMDB v3 API key or v4 Read Access Token";
+                            input-type: InputType.password;
+                            text <=> AppState.tmdb-api-key;
+                        }
+
+                        Text {
+                            text: "Video Player Executable (leave empty to auto-detect MPV or VLC)";
+                            color: Theme.text-primary;
+                            font-size: 13px;
+                            font-weight: 600;
+                        }
+
+                        LineEdit {
+                            placeholder-text: "Auto-detected: \{AppState.detected-player}";
+                            text <=> AppState.player-path;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+
+                            Text {
+                                text: "Max Folder Crawl Depth:";
+                                color: Theme.text-primary;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+
+                            SpinBox {
+                                minimum: 1;
+                                maximum: 12;
+                                value <=> AppState.max-crawl-depth;
+                            }
+
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+
+                            Button {
+                                text: "Save Settings";
+                                primary: true;
+                                clicked => {
+                                    Actions.save-settings(
+                                        AppState.tmdb-api-key,
+                                        AppState.player-path,
+                                        AppState.max-crawl-depth
+                                    );
+                                }
+                            }
+
+                            Button {
+                                text: "Fetch Missing Posters Now";
+                                clicked => { Actions.refresh-tmdb(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if AppState.detail.open : DetailModal {
+        width: 100%;
+        height: 100%;
+    }
+}

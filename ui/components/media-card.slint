@@ -1,0 +1,135 @@
+import { Theme, MediaCardData } from "../globals.slint";
+
+export component MediaCard inherits Rectangle {
+    in property <MediaCardData> item;
+    callback clicked();
+
+    width: 176px;
+    height: 292px;
+    border-radius: 10px;
+    background: touch.has-hover ? Theme.surface-hover : Theme.surface;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.accent : Theme.border;
+    clip: true;
+
+    animate background { duration: 140ms; }
+    animate border-color { duration: 140ms; }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    VerticalLayout {
+        padding: 0px;
+        spacing: 0px;
+
+        // Poster area
+        Rectangle {
+            height: 224px;
+            background: #11161d;
+            clip: true;
+
+            if root.item.has-poster : Image {
+                width: 100%;
+                height: 100%;
+                source: root.item.poster;
+                image-fit: cover;
+            }
+
+            if !root.item.has-poster : Rectangle {
+                width: 100%;
+                height: 100%;
+                background: @linear-gradient(155deg, #1b2432 0%, #11161d 100%);
+
+                VerticalLayout {
+                    alignment: center;
+                    padding: 12px;
+                    spacing: 6px;
+
+                    Text {
+                        text: root.item.kind == "Show" ? "TV" : "FILM";
+                        color: Theme.accent;
+                        font-size: 11px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        letter-spacing: 1.5px;
+                    }
+
+                    Text {
+                        text: root.item.title;
+                        color: Theme.text-secondary;
+                        font-size: 14px;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            // Quality badge (top-left)
+            if root.item.quality != "" : Rectangle {
+                x: 8px;
+                y: 8px;
+                height: 20px;
+                width: q-text.preferred-width + 12px;
+                border-radius: 4px;
+                background: #0d1117cc;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                q-text := Text {
+                    text: root.item.quality;
+                    color: Theme.text-primary;
+                    font-size: 10px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Rating badge (top-right)
+            if root.item.rating != "" : Rectangle {
+                x: parent.width - self.width - 8px;
+                y: 8px;
+                height: 20px;
+                width: r-text.preferred-width + 12px;
+                border-radius: 4px;
+                background: #0d1117cc;
+                border-width: 1px;
+                border-color: Theme.warning;
+
+                r-text := Text {
+                    text: "★ \{root.item.rating}";
+                    color: Theme.warning;
+                    font-size: 10px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Info area
+        VerticalLayout {
+            padding: 10px;
+            spacing: 4px;
+
+            Text {
+                text: root.item.title;
+                color: Theme.text-primary;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.item.subtitle;
+                color: Theme.text-secondary;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+    }
+}
