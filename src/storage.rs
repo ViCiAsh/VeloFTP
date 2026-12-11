@@ -23,13 +23,31 @@ impl Storage {
         let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
         let velo_dir = base.join("VeloFTP");
         let legacy_dir = base.join("FTPConnect");
-        // Preserve existing indexed library if migrating from FTPConnect
-        let data_dir = if !velo_dir.exists() && legacy_dir.exists() {
-            legacy_dir
-        } else {
-            velo_dir
-        };
-        Self::open_in(&data_dir)
+
+        std::fs::create_dir_all(&velo_dir)?;
+        std::fs::create_dir_all(velo_dir.join("posters"))?;
+
+        let new_db = velo_dir.join("veloftp.redb");
+        let old_db = legacy_dir.join("ftpconnect.redb");
+
+        // One-time migration from legacy FTPConnect folder into VeloFTP folder
+        if !new_db.exists() && old_db.exists() {
+            let _ = std::fs::copy(&old_db, &new_db);
+            let old_posters = legacy_dir.join("posters");
+            let new_posters = velo_dir.join("posters");
+            if let Ok(entries) = std::fs::read_dir(&old_posters) {
+                for entry in entries.flatten() {
+                    let src = entry.path();
+                    if src.is_file() {
+                        if let Some(name) = src.file_name() {
+                            let _ = std::fs::copy(&src, new_posters.join(name));
+                        }
+                    }
+                }
+            }
+        }
+
+        Self::open_in(&velo_dir)
     }
 
     pub fn open_in(data_dir: &Path) -> Result<Self> {
@@ -37,7 +55,7 @@ impl Storage {
             .with_context(|| format!("Failed to create data dir {}", data_dir.display()))?;
         std::fs::create_dir_all(data_dir.join("posters"))?;
 
-        let db_path = data_dir.join("ftpconnect.redb");
+        let db_path = data_dir.join("veloftp.redb");
         let db = Database::create(&db_path)
             .with_context(|| format!("Failed to open redb at {}", db_path.display()))?;
 

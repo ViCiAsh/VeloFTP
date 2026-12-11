@@ -21,13 +21,19 @@ use crate::models::{
 };
 use crate::storage::Storage;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tracing::error;
 use uuid::Uuid;
+
+thread_local! {
+    static IMAGE_CACHE: RefCell<HashMap<String, Image>> = RefCell::new(HashMap::new());
+}
 
 slint::include_modules!();
 
@@ -71,11 +77,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_sub_bg_style(settings.sub_bg_style.clone().into());
         state.set_skip_seconds(settings.skip_seconds);
         state.set_autoplay_next(settings.autoplay_next);
+        state.set_detected_player("Detecting...".into());
 
-        let detected = player::detect_player(&settings.player_path)
-            .map(|p| format!("{} ({})", p.name, p.path.display()))
-            .unwrap_or_else(|| "None detected".to_string());
-        state.set_detected_player(detected.into());
+        // Run Windows registry player detection off the UI thread so startup is instant
+        let ui_w_init = ui.as_weak();
+        let configured_p = settings.player_path.clone();
+        rt.spawn_blocking(move || {
+            let detected = player::detect_player(&configured_p)
+                .map(|p| format!("{} ({})", p.name, p.path.display()))
+                .unwrap_or_else(|| "None detected".to_string());
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_w_init.upgrade() {
+                    ui.global::<AppState>().set_detected_player(detected.into());
+                }
+            });
+        });
 
         let mut pstate = state.get_player();
         pstate.volume = 1.0;
@@ -583,30 +599,33 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         let bp = builtin_player.clone();
+        actions.on_player_browse_subtitle(move || {
+            let ui_w = ui_weak.clone();
+            let bp_c = bp.clone();
+            std::thread::spawn(move || {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Select Subtitle File")
+                    .add_filter("Subtitle Files", &["srt", "vtt", "ass", "ssa"])
+                    .pick_file();
+                if let Some(path) = picked {
+                    let path_str = path.to_string_lossy().to_string();
+                    let res = bp_c.load_external_subtitle_file(&path_str);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_w.upgrade() {
+                            apply_loaded_subtitle(&ui, &path_str, res);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let bp = builtin_player.clone();
         actions.on_player_load_subtitle_file(move |file_path| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            match bp.load_external_subtitle_file(file_path.as_str()) {
-                Ok(label) => {
-                    let mut pstate = ui.global::<AppState>().get_player();
-                    let id = format!("file:{}", file_path.trim().trim_matches('"'));
-                    let mut tracks: Vec<TrackOptionData> = (0..pstate.subtitle_tracks.row_count())
-                        .filter_map(|i| pstate.subtitle_tracks.row_data(i))
-                        .collect();
-                    tracks.push(TrackOptionData {
-                        id: id.clone().into(),
-                        label: format!("Local • {label}").into(),
-                    });
-                    pstate.subtitle_tracks = ModelRc::new(VecModel::from(tracks));
-                    pstate.selected_sub_id = id.into();
-                    pstate.status_text = format!("Loaded subtitle: {label}").into();
-                    ui.global::<AppState>().set_player(pstate);
-                }
-                Err(e) => {
-                    let mut pstate = ui.global::<AppState>().get_player();
-                    pstate.status_text = format!("Subtitle error: {e}").into();
-                    ui.global::<AppState>().set_player(pstate);
-                }
-            }
+            let res = bp.load_external_subtitle_file(file_path.as_str());
+            apply_loaded_subtitle(&ui, file_path.as_str(), res);
         });
     }
     {
@@ -842,48 +861,75 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
-    // Save All Settings & Theme Tokens
+    // Save All Settings & Theme Tokens (Non-blocking background save!)
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
+        let rt_c = rt.clone();
         actions.on_save_all_settings(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let existing = storage_c.get_settings().unwrap_or_default();
             let state = ui.global::<AppState>();
             let theme = ui.global::<Theme>();
 
             let dl_str = state.get_download_dir().trim().to_string();
-            let settings = AppSettings {
-                tmdb_api_key: state.get_tmdb_api_key().trim().to_string(),
-                player_path: state.get_player_path().trim().to_string(),
-                download_dir: if dl_str.is_empty() {
-                    AppSettings::default().download_dir
-                } else {
-                    dl_str
-                },
-                max_crawl_depth: state.get_max_crawl_depth().clamp(1, 12) as usize,
-                auto_launch_windows_default: state.get_auto_launch_windows_default(),
-                custom_players: existing.custom_players,
-                theme_preset: theme.get_preset().to_string(),
-                accent_override: theme.get_accent_override().to_string(),
-                card_density: theme.get_card_density().to_string(),
-                corner_style: theme.get_corner_style().to_string(),
-                sub_font_size: state.get_sub_font_size(),
-                sub_color: state.get_sub_color().to_string(),
-                sub_bg_style: state.get_sub_bg_style().to_string(),
-                skip_seconds: state.get_skip_seconds(),
-                autoplay_next: state.get_autoplay_next(),
-            };
+            let tmdb_key = state.get_tmdb_api_key().trim().to_string();
+            let player_path = state.get_player_path().trim().to_string();
+            let max_depth = state.get_max_crawl_depth().clamp(1, 12) as usize;
+            let auto_launch = state.get_auto_launch_windows_default();
+            let theme_preset = theme.get_preset().to_string();
+            let accent_override = theme.get_accent_override().to_string();
+            let card_density = theme.get_card_density().to_string();
+            let corner_style = theme.get_corner_style().to_string();
+            let sub_font_size = state.get_sub_font_size();
+            let sub_color = state.get_sub_color().to_string();
+            let sub_bg_style = state.get_sub_bg_style().to_string();
+            let skip_seconds = state.get_skip_seconds();
+            let autoplay_next = state.get_autoplay_next();
 
-            if let Err(e) = storage_c.save_settings(&settings) {
-                state.set_status_banner(format!("Failed to save settings: {e}").into());
-                return;
-            }
-            let detected = player::detect_player(&settings.player_path)
-                .map(|p| format!("{} ({})", p.name, p.path.display()))
-                .unwrap_or_else(|| "None detected".to_string());
-            state.set_detected_player(detected.into());
-            state.set_status_banner("Appearance & settings saved".into());
+            state.set_status_banner("Saving settings...".into());
+
+            let storage_bg = storage_c.clone();
+            let ui_w = ui_weak.clone();
+            rt_c.spawn_blocking(move || {
+                let existing = storage_bg.get_settings().unwrap_or_default();
+                let settings = AppSettings {
+                    tmdb_api_key: tmdb_key,
+                    player_path: player_path.clone(),
+                    download_dir: if dl_str.is_empty() {
+                        AppSettings::default().download_dir
+                    } else {
+                        dl_str
+                    },
+                    max_crawl_depth: max_depth,
+                    auto_launch_windows_default: auto_launch,
+                    custom_players: existing.custom_players,
+                    theme_preset,
+                    accent_override,
+                    card_density,
+                    corner_style,
+                    sub_font_size,
+                    sub_color,
+                    sub_bg_style,
+                    skip_seconds,
+                    autoplay_next,
+                };
+
+                let save_res = storage_bg.save_settings(&settings);
+                let detected = player::detect_player(&player_path)
+                    .map(|p| format!("{} ({})", p.name, p.path.display()))
+                    .unwrap_or_else(|| "None detected".to_string());
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        let st = ui.global::<AppState>();
+                        st.set_detected_player(detected.into());
+                        match save_res {
+                            Ok(()) => st.set_status_banner("Settings saved".into()),
+                            Err(e) => st.set_status_banner(format!("Save failed: {e}").into()),
+                        }
+                    }
+                });
+            });
         });
     }
 
@@ -923,6 +969,33 @@ fn main() -> Result<(), Box<dyn Error>> {
     ui.run()?;
     builtin_player.stop();
     Ok(())
+}
+
+fn apply_loaded_subtitle(ui: &AppWindow, file_path: &str, res: anyhow::Result<String>) {
+    match res {
+        Ok(label) => {
+            let mut pstate = ui.global::<AppState>().get_player();
+            let id = format!("file:{}", file_path.trim().trim_matches('"'));
+            let mut tracks: Vec<TrackOptionData> = (0..pstate.subtitle_tracks.row_count())
+                .filter_map(|i| pstate.subtitle_tracks.row_data(i))
+                .collect();
+            if !tracks.iter().any(|t| t.id.as_str() == id) {
+                tracks.push(TrackOptionData {
+                    id: id.clone().into(),
+                    label: format!("Local · {label}").into(),
+                });
+            }
+            pstate.subtitle_tracks = ModelRc::new(VecModel::from(tracks));
+            pstate.selected_sub_id = id.into();
+            pstate.status_text = format!("Subtitle loaded: {label}").into();
+            ui.global::<AppState>().set_player(pstate);
+        }
+        Err(e) => {
+            let mut pstate = ui.global::<AppState>().get_player();
+            pstate.status_text = format!("Subtitle error: {e}").into();
+            ui.global::<AppState>().set_player(pstate);
+        }
+    }
 }
 
 fn category_badge_for(cat: MediaCategory) -> &'static str {
@@ -1318,9 +1391,15 @@ fn spawn_crawl_task(
         for mut server in servers {
             let srv_name = server.name.clone();
             let ui_p = ui_weak.clone();
+            let mut last_ui_push = Instant::now() - Duration::from_secs(1);
             match crawl_server(&server, settings.max_crawl_depth, move |prog| {
+                // Throttle UI progress updates to avoid flooding the Slint event loop
+                if last_ui_push.elapsed() < Duration::from_millis(160) {
+                    return;
+                }
+                last_ui_push = Instant::now();
                 let msg = format!(
-                    "Indexing '{srv_name}': {} dirs, {} videos",
+                    "Indexing '{srv_name}': {} dirs scanned, {} videos fetched",
                     prog.dirs_scanned, prog.files_found
                 );
                 let ui_w = ui_p.clone();
@@ -1336,12 +1415,18 @@ fn spawn_crawl_task(
                     total_files += items.len();
                     server.item_count = items.len();
                     server.last_indexed_ts = Some(now_unix_ts());
-                    if let Err(e) = storage.replace_server_media(&server.id, &items) {
-                        error!("Failed saving indexed media: {e:#}");
-                    }
-                    if let Err(e) = storage.upsert_server(&server) {
-                        error!("Failed updating server stats: {e:#}");
-                    }
+                    let storage_w = storage.clone();
+                    let srv_save = server.clone();
+                    let items_save = items.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        if let Err(e) = storage_w.replace_server_media(&srv_save.id, &items_save) {
+                            error!("Failed saving indexed media: {e:#}");
+                        }
+                        if let Err(e) = storage_w.upsert_server(&srv_save) {
+                            error!("Failed updating server stats: {e:#}");
+                        }
+                    })
+                    .await;
                     if !settings.tmdb_api_key.trim().is_empty() {
                         let _ = tmdb::enrich_missing_tmdb(&storage, &settings.tmdb_api_key, &items)
                             .await;
@@ -1374,12 +1459,34 @@ fn build_tmdb_map(storage: &Storage) -> HashMap<String, TmdbMetadata> {
 }
 
 fn load_image(path_opt: Option<&str>) -> (Image, bool) {
-    if let Some(path_str) = path_opt {
-        let p = Path::new(path_str);
-        if p.exists() {
-            if let Ok(img) = Image::load_from_path(p) {
-                return (img, true);
-            }
+    let Some(path_str) = path_opt else {
+        return (Image::default(), false);
+    };
+
+    if let Some(cached) = IMAGE_CACHE.with(|c| c.borrow().get(path_str).cloned()) {
+        return (cached, true);
+    }
+
+    let p = Path::new(path_str);
+    let resolved = if p.exists() {
+        Some(p.to_path_buf())
+    } else if let (Some(base), Some(fname)) = (dirs::data_local_dir(), p.file_name()) {
+        let migrated = base.join("VeloFTP").join("posters").join(fname);
+        if migrated.exists() {
+            Some(migrated)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if let Some(actual_path) = resolved {
+        if let Ok(img) = Image::load_from_path(&actual_path) {
+            IMAGE_CACHE.with(|c| {
+                c.borrow_mut().insert(path_str.to_string(), img.clone());
+            });
+            return (img, true);
         }
     }
     (Image::default(), false)
@@ -1611,6 +1718,8 @@ fn refresh_ui_models(ui: &AppWindow, storage: &Storage) {
         })
         .collect();
 
+    state.set_total_videos_count(items.len() as i32);
+    state.set_tmdb_enriched_count(tmdb_map.len() as i32);
     state.set_recent_items(ModelRc::new(VecModel::from(recent)));
     state.set_movies_list(ModelRc::new(VecModel::from(movies)));
     state.set_shows_list(ModelRc::new(VecModel::from(shows)));

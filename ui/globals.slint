@@ -268,6 +268,8 @@ export global AppState {
     in-out property <PlayerState> player;
     in property <string> status-banner: "Ready";
     in property <bool> is-crawling: false;
+    in property <int> total-videos-count: 0;
+    in property <int> tmdb-enriched-count: 0;
 
     // Settings & player style preferences
     in-out property <string> tmdb-api-key: "";
@@ -312,6 +314,7 @@ export global Actions {
     callback player-toggle-loop();
     callback player-select-audio(int);
     callback player-select-subtitle(string);
+    callback player-browse-subtitle();
     callback player-load-subtitle-file(string);
     callback player-adjust-sub-delay(float);
     callback player-next-episode();

@@ -19,14 +19,14 @@ export component MediaCard inherits Rectangle {
         padding: 0px;
         spacing: 8px;
 
-        // Poster Frame
+        // Poster Frame (pure 10% white/black inset edge per better-ui)
         Rectangle {
             height: Theme.poster-height;
             border-radius: Theme.radius-md;
             background: Theme.surface;
             clip: true;
-            border-width: touch.has-hover ? 1.5px : 0px;
-            border-color: Theme.accent;
+            border-width: touch.has-hover ? 1.5px : 1px;
+            border-color: touch.has-hover ? Theme.accent : (Theme.is-light ? #0000001A : #FFFFFF1A);
 
             if root.item.has-poster : Image {
                 width: 100%;

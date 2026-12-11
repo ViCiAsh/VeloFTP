@@ -58,19 +58,35 @@ export component PlayerView inherits Rectangle {
         key-scope.focus();
     }
 
+    // Nest the entire PlayerView inside FocusScope so keyboard shortcuts ALWAYS receive events
     key-scope := FocusScope {
+        x: 0px;
+        y: 0px;
         width: 100%;
         height: 100%;
 
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape {
+                if AppState.player.locked {
+                    AppState.player.hud-visible = !AppState.player.hud-visible;
+                } else if AppState.player.active-drawer != 0 {
+                    AppState.player.active-drawer = 0;
+                    key-scope.focus();
+                } else if AppState.player.fullscreen {
+                    Actions.player-toggle-fullscreen();
+                } else {
+                    Actions.player-close();
+                }
+                return accept;
+            }
+            reject
+        }
+
         key-pressed(event) => {
             if AppState.player.locked {
-                if event.text == Key.Escape {
-                    AppState.player.hud-visible = !AppState.player.hud-visible;
-                    return accept;
-                }
                 return reject;
             }
-            if event.text == " " {
+            if event.text == " " || event.text == "k" || event.text == "K" {
                 Actions.player-toggle-pause();
                 return accept;
             }
@@ -90,11 +106,11 @@ export component PlayerView inherits Rectangle {
                 Actions.player-cycle-aspect();
                 return accept;
             }
-            if event.text == Key.LeftArrow {
+            if event.text == Key.LeftArrow || event.text == "j" || event.text == "J" {
                 Actions.player-skip(-1.0 * AppState.skip-seconds);
                 return accept;
             }
-            if event.text == Key.RightArrow {
+            if event.text == Key.RightArrow || event.text == "l" || event.text == "L" {
                 Actions.player-skip(1.0 * AppState.skip-seconds);
                 return accept;
             }
@@ -106,704 +122,795 @@ export component PlayerView inherits Rectangle {
                 Actions.player-set-volume(Math.clamp(AppState.player.volume - 0.08, 0.0, 1.5));
                 return accept;
             }
-            if event.text == Key.Escape {
-                if AppState.player.active-drawer != 0 {
-                    AppState.player.active-drawer = 0;
-                } else if AppState.player.fullscreen {
-                    Actions.player-toggle-fullscreen();
-                } else {
-                    Actions.player-close();
-                }
-                return accept;
-            }
             reject
         }
-    }
 
-    // Full-Bleed Video Canvas
-    Rectangle {
-        x: 0px;
-        y: 0px;
-        width: 100%;
-        height: 100%;
-        background: #000000;
-        clip: true;
-
-        Image {
-            width: 100%;
-            height: 100%;
-            source: AppState.player.frame;
-            image-fit: AppState.player.aspect-mode == 1 ? ImageFit.cover
-                : AppState.player.aspect-mode == 2 ? ImageFit.fill
-                : ImageFit.contain;
-        }
-
-        // Software Brightness Dimmer (controlled from Player Settings drawer)
-        if AppState.player.brightness < 0.99 : Rectangle {
+        // Full-Bleed Video Canvas
+        Rectangle {
+            x: 0px;
+            y: 0px;
             width: 100%;
             height: 100%;
             background: #000000;
-            opacity: Math.clamp(1.0 - AppState.player.brightness, 0.0, 0.72);
-        }
+            clip: true;
 
-        // Canvas Click / Double-click Layer
-        TouchArea {
-            clicked => {
-                key-scope.focus();
-                if AppState.player.active-drawer != 0 {
-                    AppState.player.active-drawer = 0;
-                } else {
-                    AppState.player.hud-visible = !AppState.player.hud-visible;
-                }
-            }
-            double-clicked => {
-                if !AppState.player.locked {
-                    Actions.player-toggle-fullscreen();
-                }
-            }
-        }
-
-        // Live Subtitle Overlay
-        if AppState.player.subtitle-text != "" : Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: AppState.player.hud-visible && !AppState.player.locked
-                ? parent.height - self.height - 116px
-                : parent.height - self.height - 36px;
-            width: Math.min(sub-lbl.preferred-width + 28px, parent.width - 48px);
-            height: sub-lbl.preferred-height + 14px;
-            border-radius: 6px;
-            background: AppState.sub-bg-style == "Solid Black" ? #000000F2
-                : AppState.sub-bg-style == "None" ? #00000038
-                : #000000A8;
-
-            animate y { duration: 140ms; }
-
-            sub-lbl := Text {
-                width: parent.width - 20px;
-                text: AppState.player.subtitle-text;
-                font-size: AppState.sub-font-size * 1px;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                wrap: word-wrap;
-                color: AppState.sub-color == "Yellow" ? #FFE600
-                    : AppState.sub-color == "Cyan" ? #00E5FF
-                    : AppState.sub-color == "Green" ? #4ADE80
-                    : #FFFFFF;
-            }
-        }
-    }
-
-    // Locked Mode Floating Unlock Pill
-    if AppState.player.locked && AppState.player.hud-visible : Rectangle {
-        x: 24px;
-        y: 24px;
-        width: 112px;
-        height: 40px;
-        border-radius: 20px;
-        background: #000000B8;
-        border-width: 1px;
-        border-color: #FFFFFF33;
-
-        TouchArea {
-            mouse-cursor: pointer;
-            clicked => { AppState.player.locked = false; }
-        }
-
-        HorizontalLayout {
-            alignment: center;
-            spacing: 7px;
-
-            VerticalLayout {
-                alignment: center;
-                Image {
-                    source: @image-url("../assets/icons/lock.svg");
-                    width: 15px;
-                    height: 15px;
-                    colorize: #FFFFFF;
-                }
+            Image {
+                width: 100%;
+                height: 100%;
+                source: AppState.player.frame;
+                image-fit: AppState.player.aspect-mode == 1 ? ImageFit.cover
+                    : AppState.player.aspect-mode == 2 ? ImageFit.fill
+                    : ImageFit.contain;
             }
 
-            Text {
-                text: "Unlock";
-                color: #FFFFFF;
-                font-size: 12.5px;
-                font-weight: 600;
-                vertical-alignment: center;
-            }
-        }
-    }
-
-    // =========================================================
-    // SEAMLESS TOP GRADIENT SCRIM HUD
-    // =========================================================
-    if !AppState.player.locked && AppState.player.hud-visible : Rectangle {
-        x: 0px;
-        y: 0px;
-        width: 100%;
-        height: 92px;
-        background: @linear-gradient(180deg, #000000D8 0%, #00000066 60%, transparent 100%);
-
-        HorizontalLayout {
-            padding-left: 18px;
-            padding-right: 18px;
-            padding-top: 14px;
-            padding-bottom: 24px;
-            spacing: 10px;
-
-            HudIconBtn {
-                icon: @image-url("../assets/icons/chevron-left.svg");
-                clicked => { Actions.player-close(); }
+            // Software Brightness Dimmer
+            if AppState.player.brightness < 0.99 : Rectangle {
+                width: 100%;
+                height: 100%;
+                background: #000000;
+                opacity: Math.clamp(1.0 - AppState.player.brightness, 0.0, 0.72);
             }
 
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 1;
-                spacing: 2px;
-
-                Text {
-                    text: AppState.player.title;
-                    color: #FFFFFF;
-                    font-size: 15.5px;
-                    font-weight: 700;
-                    overflow: elide;
-                }
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-
-                    if AppState.player.tech-badge != "" : Text {
-                        text: AppState.player.tech-badge;
-                        color: #FFFFFFAA;
-                        font-size: 11px;
-                        font-weight: 600;
+            // Canvas Click / Double-click Layer
+            TouchArea {
+                clicked => {
+                    key-scope.focus();
+                    if AppState.player.active-drawer != 0 {
+                        AppState.player.active-drawer = 0;
+                    } else {
+                        AppState.player.hud-visible = !AppState.player.hud-visible;
                     }
-
-                    Text {
-                        text: AppState.player.subtitle != ""
-                            ? "\{AppState.player.subtitle} · \{AppState.player.status-text}"
-                            : AppState.player.status-text;
-                        color: #FFFFFF80;
-                        font-size: 11px;
-                        overflow: elide;
+                }
+                double-clicked => {
+                    key-scope.focus();
+                    if !AppState.player.locked {
+                        Actions.player-toggle-fullscreen();
                     }
                 }
             }
 
-            HudIconBtn {
-                icon: @image-url("../assets/icons/stereo3d.svg");
-                label: root.width >= 760px ? AppState.player.stereo-label : "";
-                active: AppState.player.stereo-mode != 0;
-                clicked => { Actions.player-cycle-stereo(); }
-            }
+            // Live Subtitle Overlay
+            if AppState.player.subtitle-text != "" : Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: AppState.player.hud-visible && !AppState.player.locked
+                    ? parent.height - self.height - 116px
+                    : parent.height - self.height - 36px;
+                width: Math.min(sub-lbl.preferred-width + 28px, parent.width - 48px);
+                height: sub-lbl.preferred-height + 14px;
+                border-radius: 6px;
+                background: AppState.sub-bg-style == "Solid Black" ? #000000F2
+                    : AppState.sub-bg-style == "None" ? #00000038
+                    : #000000A8;
 
-            HudIconBtn {
-                icon: @image-url("../assets/icons/audio-track.svg");
-                label: root.width >= 760px ? AppState.player.speed-label : "";
-                active: AppState.player.active-drawer == 2;
-                clicked => {
-                    AppState.player.active-drawer = AppState.player.active-drawer == 2 ? 0 : 2;
-                }
-            }
+                animate y { duration: 140ms; }
 
-            HudIconBtn {
-                icon: @image-url("../assets/icons/subtitles.svg");
-                label: root.width >= 760px ? "CC" : "";
-                active: AppState.player.active-drawer == 1;
-                clicked => {
-                    AppState.player.active-drawer = AppState.player.active-drawer == 1 ? 0 : 1;
-                }
-            }
-
-            if AppState.player.media-id != "" : HudIconBtn {
-                icon: @image-url("../assets/icons/external.svg");
-                clicked => { Actions.open-external-picker(AppState.player.media-id); }
-            }
-
-            HudIconBtn {
-                icon: @image-url("../assets/icons/settings.svg");
-                active: AppState.player.active-drawer == 3;
-                clicked => {
-                    AppState.player.active-drawer = AppState.player.active-drawer == 3 ? 0 : 3;
+                sub-lbl := Text {
+                    width: parent.width - 20px;
+                    text: AppState.player.subtitle-text;
+                    font-size: AppState.sub-font-size * 1px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    color: AppState.sub-color == "Yellow" ? #FFE600
+                        : AppState.sub-color == "Cyan" ? #00E5FF
+                        : AppState.sub-color == "Green" ? #4ADE80
+                        : #FFFFFF;
                 }
             }
         }
-    }
 
-    // =========================================================
-    // SEAMLESS BOTTOM GRADIENT SCRIM HUD (With Working Volume Slider)
-    // =========================================================
-    if !AppState.player.locked && AppState.player.hud-visible : Rectangle {
-        x: 0px;
-        y: parent.height - self.height;
-        width: 100%;
-        height: 116px;
-        background: @linear-gradient(0deg, #000000EA 0%, #00000099 58%, transparent 100%);
+        // Locked Mode Floating Unlock Pill
+        if AppState.player.locked && AppState.player.hud-visible : Rectangle {
+            x: 24px;
+            y: 24px;
+            width: 112px;
+            height: 40px;
+            border-radius: 20px;
+            background: #000000B8;
+            border-width: 1px;
+            border-color: #FFFFFF33;
 
-        VerticalLayout {
-            padding-left: 20px;
-            padding-right: 20px;
-            padding-top: 22px;
-            padding-bottom: 16px;
-            spacing: 8px;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    AppState.player.locked = false;
+                    key-scope.focus();
+                }
+            }
 
-            // Timeline Row
             HorizontalLayout {
-                spacing: 12px;
+                alignment: center;
+                spacing: 7px;
+
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../assets/icons/lock.svg");
+                        width: 15px;
+                        height: 15px;
+                        colorize: #FFFFFF;
+                    }
+                }
 
                 Text {
-                    text: AppState.player.elapsed-text;
-                    color: #FFFFFFEE;
-                    font-size: 12px;
+                    text: "Unlock";
+                    color: #FFFFFF;
+                    font-size: 12.5px;
                     font-weight: 600;
                     vertical-alignment: center;
                 }
-
-                StyledSlider {
-                    horizontal-stretch: 1;
-                    minimum: 0.0;
-                    maximum: Math.max(AppState.player.duration-secs, 1.0);
-                    value: AppState.player.position-secs;
-                    track-bg: #FFFFFF30;
-                    track-fill: #FFFFFF;
-                    changed(target) => {
-                        if AppState.player.duration-secs > 0 {
-                            Actions.player-seek(target);
-                        }
-                    }
-                }
-
-                Rectangle {
-                    width: rem-txt.preferred-width + 4px;
-                    height: 20px;
-                    background: transparent;
-
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            AppState.player.show-remaining = !AppState.player.show-remaining;
-                        }
-                    }
-
-                    rem-txt := Text {
-                        text: AppState.player.show-remaining
-                            ? AppState.player.remaining-text
-                            : AppState.player.total-text;
-                        color: #FFFFFFAA;
-                        font-size: 12px;
-                        font-weight: 500;
-                        vertical-alignment: center;
-                    }
-                }
             }
+        }
 
-            // Transport & Volume Control Row
+        // =========================================================
+        // SEAMLESS TOP GRADIENT SCRIM HUD
+        // =========================================================
+        if !AppState.player.locked && AppState.player.hud-visible : Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 92px;
+            background: @linear-gradient(180deg, #000000D8 0%, #00000066 60%, transparent 100%);
+
             HorizontalLayout {
-                spacing: 6px;
-
-                // Play / Pause + Skip Cluster (Left-aligned like Netflix / IINA / YouTube)
-                Rectangle {
-                    width: 40px;
-                    height: 40px;
-                    border-radius: 20px;
-                    background: play-ta.has-hover ? #FFFFFF : #FFFFFFEA;
-
-                    play-ta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { Actions.player-toggle-pause(); }
-                    }
-
-                    Image {
-                        source: AppState.player.paused
-                            ? @image-url("../assets/icons/play.svg")
-                            : @image-url("../assets/icons/pause.svg");
-                        width: 17px;
-                        height: 17px;
-                        colorize: #0B0B0E;
-                    }
-                }
+                padding-left: 18px;
+                padding-right: 18px;
+                padding-top: 14px;
+                padding-bottom: 24px;
+                spacing: 10px;
 
                 HudIconBtn {
-                    icon: @image-url("../assets/icons/skip-back.svg");
-                    clicked => { Actions.player-skip(-1.0 * AppState.skip-seconds); }
-                }
-
-                HudIconBtn {
-                    icon: @image-url("../assets/icons/skip-fwd.svg");
-                    clicked => { Actions.player-skip(1.0 * AppState.skip-seconds); }
-                }
-
-                if AppState.player.has-next-episode : HudIconBtn {
-                    icon: @image-url("../assets/icons/next.svg");
-                    clicked => { Actions.player-next-episode(); }
-                }
-
-                // Inline Horizontal Sound Control (Mute Button + Interactive Volume Slider)
-                Rectangle { width: 6px; height: 1px; }
-
-                HudIconBtn {
-                    icon: @image-url("../assets/icons/volume.svg");
-                    tint: AppState.player.muted ? Theme.danger
-                        : AppState.player.volume > 1.05 ? Theme.warning
-                        : #FFFFFF;
-                    clicked => { Actions.player-toggle-mute(); }
+                    icon: @image-url("../assets/icons/chevron-left.svg");
+                    clicked => { Actions.player-close(); }
                 }
 
                 VerticalLayout {
                     alignment: center;
-                    width: root.width < 660px ? 74px : 104px;
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+
+                    Text {
+                        text: AppState.player.title;
+                        color: #FFFFFF;
+                        font-size: 15.5px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+
+                        if AppState.player.tech-badge != "" : Text {
+                            text: AppState.player.tech-badge;
+                            color: #FFFFFFAA;
+                            font-size: 11px;
+                            font-weight: 600;
+                        }
+
+                        Text {
+                            text: AppState.player.subtitle != ""
+                                ? "\{AppState.player.subtitle} · \{AppState.player.status-text}"
+                                : AppState.player.status-text;
+                            color: #FFFFFF80;
+                            font-size: 11px;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                HudIconBtn {
+                    icon: @image-url("../assets/icons/stereo3d.svg");
+                    label: root.width >= 760px ? AppState.player.stereo-label : "";
+                    active: AppState.player.stereo-mode != 0;
+                    clicked => {
+                        key-scope.focus();
+                        Actions.player-cycle-stereo();
+                    }
+                }
+
+                HudIconBtn {
+                    icon: @image-url("../assets/icons/audio-track.svg");
+                    label: root.width >= 760px ? AppState.player.speed-label : "";
+                    active: AppState.player.active-drawer == 2;
+                    clicked => {
+                        key-scope.focus();
+                        AppState.player.active-drawer = AppState.player.active-drawer == 2 ? 0 : 2;
+                    }
+                }
+
+                HudIconBtn {
+                    icon: @image-url("../assets/icons/subtitles.svg");
+                    label: root.width >= 760px ? "CC" : "";
+                    active: AppState.player.active-drawer == 1;
+                    clicked => {
+                        key-scope.focus();
+                        AppState.player.active-drawer = AppState.player.active-drawer == 1 ? 0 : 1;
+                    }
+                }
+
+                if AppState.player.media-id != "" : HudIconBtn {
+                    icon: @image-url("../assets/icons/external.svg");
+                    clicked => { Actions.open-external-picker(AppState.player.media-id); }
+                }
+
+                HudIconBtn {
+                    icon: @image-url("../assets/icons/settings.svg");
+                    active: AppState.player.active-drawer == 3;
+                    clicked => {
+                        key-scope.focus();
+                        AppState.player.active-drawer = AppState.player.active-drawer == 3 ? 0 : 3;
+                    }
+                }
+            }
+        }
+
+        // =========================================================
+        // SEAMLESS BOTTOM GRADIENT SCRIM HUD
+        // =========================================================
+        if !AppState.player.locked && AppState.player.hud-visible : Rectangle {
+            x: 0px;
+            y: parent.height - self.height;
+            width: 100%;
+            height: 116px;
+            background: @linear-gradient(0deg, #000000EA 0%, #00000099 58%, transparent 100%);
+
+            VerticalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 22px;
+                padding-bottom: 16px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 12px;
+
+                    Text {
+                        text: AppState.player.elapsed-text;
+                        color: #FFFFFFEE;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
 
                     StyledSlider {
-                        width: 100%;
+                        horizontal-stretch: 1;
                         minimum: 0.0;
-                        maximum: 1.5;
-                        value: AppState.player.muted ? 0.0 : AppState.player.volume;
+                        maximum: Math.max(AppState.player.duration-secs, 1.0);
+                        value: AppState.player.position-secs;
                         track-bg: #FFFFFF30;
-                        track-fill: AppState.player.volume > 1.05 ? Theme.warning : #FFFFFF;
-                        show-thumb-always: true;
-                        changed(v) => {
-                            Actions.player-set-volume(v);
-                        }
-                    }
-                }
-
-                if root.width >= 700px : Text {
-                    text: AppState.player.muted ? "0%" : "\{Math.round(AppState.player.volume * 100)}%";
-                    color: AppState.player.volume > 1.05 ? Theme.warning : #FFFFFFAA;
-                    font-size: 11px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                }
-
-                Rectangle { horizontal-stretch: 1; }
-
-                // Right Controls: Lock, Aspect Ratio, Fullscreen
-                HudIconBtn {
-                    icon: @image-url("../assets/icons/lock.svg");
-                    clicked => {
-                        AppState.player.active-drawer = 0;
-                        AppState.player.locked = true;
-                    }
-                }
-
-                if root.width >= 620px : HudIconBtn {
-                    icon: @image-url("../assets/icons/aspect.svg");
-                    label: root.width >= 820px ? AppState.player.aspect-label : "";
-                    clicked => { Actions.player-cycle-aspect(); }
-                }
-
-                HudIconBtn {
-                    icon: @image-url("../assets/icons/fullscreen.svg");
-                    clicked => { Actions.player-toggle-fullscreen(); }
-                }
-            }
-        }
-    }
-
-    // =========================================================
-    // CLEAN FROSTED RIGHT DRAWERS (Subtitles / Audio / Settings)
-    // =========================================================
-    if !AppState.player.locked && AppState.player.active-drawer != 0 : Rectangle {
-        x: parent.width - self.width - 16px;
-        y: 72px;
-        width: Math.min(340px, parent.width - 32px);
-        height: parent.height - 194px;
-        border-radius: 14px;
-        background: #101014F2;
-        border-width: 1px;
-        border-color: #FFFFFF1A;
-        clip: true;
-
-        TouchArea {}
-
-        // Drawer 1: Subtitles Studio
-        if AppState.player.active-drawer == 1 : ScrollView {
-            width: 100%;
-            height: 100%;
-
-            VerticalLayout {
-                padding: 16px;
-                spacing: 12px;
-
-                HorizontalLayout {
-                    Text {
-                        text: "Subtitles";
-                        color: #FFFFFF;
-                        font-size: 15px;
-                        font-weight: 700;
-                        horizontal-stretch: 1;
-                        vertical-alignment: center;
-                    }
-
-                    HudIconBtn {
-                        icon: @image-url("../assets/icons/close.svg");
-                        size: 28px;
-                        clicked => { AppState.player.active-drawer = 0; }
-                    }
-                }
-
-                VerticalLayout {
-                    spacing: 5px;
-                    for trk in AppState.player.subtitle-tracks : Rectangle {
-                        height: 36px;
-                        border-radius: 8px;
-                        background: AppState.player.selected-sub-id == trk.id ? #FFFFFF22 : #FFFFFF08;
-
-                        TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { Actions.player-select-subtitle(trk.id); }
-                        }
-
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            Text {
-                                text: trk.label;
-                                color: AppState.player.selected-sub-id == trk.id ? #FFFFFF : #A1A1AA;
-                                font-size: 12.5px;
-                                font-weight: AppState.player.selected-sub-id == trk.id ? 700 : 500;
-                                vertical-alignment: center;
-                                overflow: elide;
+                        track-fill: #FFFFFF;
+                        changed(target) => {
+                            key-scope.focus();
+                            if AppState.player.duration-secs > 0 {
+                                Actions.player-seek(target);
                             }
                         }
                     }
-                }
 
-                Text { text: "Load Local Subtitle (.SRT / .VTT / .ASS)"; color: #A1A1AA; font-size: 11px; font-weight: 600; }
-
-                HorizontalLayout {
-                    spacing: 6px;
-                    StyledInput {
-                        horizontal-stretch: 1;
-                        input-height: 34px;
-                        placeholder: "Path to .srt file...";
-                        text <=> root.external-sub-path;
-                    }
-                    AppButton {
-                        label: "Load";
-                        variant: "primary";
-                        btn-height: 34px;
-                        clicked => {
-                            Actions.player-load-subtitle-file(root.external-sub-path);
-                            root.external-sub-path = "";
-                        }
-                    }
-                }
-
-                Text { text: "Sync Delay (\{AppState.player.sub-delay-text})"; color: #A1A1AA; font-size: 11px; font-weight: 600; }
-
-                HorizontalLayout {
-                    spacing: 6px;
-                    AppButton { label: "-0.5s"; variant: "secondary"; btn-height: 30px; clicked => { Actions.player-adjust-sub-delay(-0.5); } }
-                    AppButton { label: "-0.1s"; variant: "secondary"; btn-height: 30px; clicked => { Actions.player-adjust-sub-delay(-0.1); } }
-                    AppButton { label: "+0.1s"; variant: "secondary"; btn-height: 30px; clicked => { Actions.player-adjust-sub-delay(0.1); } }
-                    AppButton { label: "+0.5s"; variant: "secondary"; btn-height: 30px; clicked => { Actions.player-adjust-sub-delay(0.5); } }
-                }
-
-                Text { text: "Font Size (\{AppState.sub-font-size}px)"; color: #A1A1AA; font-size: 11px; font-weight: 600; }
-
-                FlexboxLayout {
-                    spacing: 6px;
-                    for sz in [16, 20, 24, 28, 34] : ChoicePill {
-                        label: "\{sz}px";
-                        active: AppState.sub-font-size == sz;
-                        clicked => {
-                            AppState.sub-font-size = sz;
-                            Actions.save-all-settings();
-                        }
-                    }
-                }
-
-                Text { text: "Color"; color: #A1A1AA; font-size: 11px; font-weight: 600; }
-
-                FlexboxLayout {
-                    spacing: 6px;
-                    for col in ["White", "Yellow", "Cyan", "Green"] : ChoicePill {
-                        label: col;
-                        active: AppState.sub-color == col;
-                        clicked => {
-                            AppState.sub-color = col;
-                            Actions.save-all-settings();
-                        }
-                    }
-                }
-
-                Text { text: "Background"; color: #A1A1AA; font-size: 11px; font-weight: 600; }
-
-                FlexboxLayout {
-                    spacing: 6px;
-                    for bg in ["Translucent Box", "Solid Black", "None"] : ChoicePill {
-                        label: bg;
-                        active: AppState.sub-bg-style == bg;
-                        clicked => {
-                            AppState.sub-bg-style = bg;
-                            Actions.save-all-settings();
-                        }
-                    }
-                }
-            }
-        }
-
-        // Drawer 2: Audio Track & Playback Speed
-        if AppState.player.active-drawer == 2 : ScrollView {
-            width: 100%;
-            height: 100%;
-
-            VerticalLayout {
-                padding: 16px;
-                spacing: 12px;
-
-                HorizontalLayout {
-                    Text {
-                        text: "Audio & Speed";
-                        color: #FFFFFF;
-                        font-size: 15px;
-                        font-weight: 700;
-                        horizontal-stretch: 1;
-                        vertical-alignment: center;
-                    }
-
-                    HudIconBtn {
-                        icon: @image-url("../assets/icons/close.svg");
-                        size: 28px;
-                        clicked => { AppState.player.active-drawer = 0; }
-                    }
-                }
-
-                Text { text: "Playback Speed"; color: #A1A1AA; font-size: 11px; font-weight: 600; }
-
-                FlexboxLayout {
-                    spacing: 6px;
-                    ChoicePill { label: "0.5x"; active: AppState.player.speed-label == "0.50x"; clicked => { Actions.player-set-speed(0.5); } }
-                    ChoicePill { label: "0.75x"; active: AppState.player.speed-label == "0.75x"; clicked => { Actions.player-set-speed(0.75); } }
-                    ChoicePill { label: "1.0x"; active: AppState.player.speed-label == "1.00x"; clicked => { Actions.player-set-speed(1.0); } }
-                    ChoicePill { label: "1.25x"; active: AppState.player.speed-label == "1.25x"; clicked => { Actions.player-set-speed(1.25); } }
-                    ChoicePill { label: "1.5x"; active: AppState.player.speed-label == "1.50x"; clicked => { Actions.player-set-speed(1.5); } }
-                    ChoicePill { label: "2.0x"; active: AppState.player.speed-label == "2.00x"; clicked => { Actions.player-set-speed(2.0); } }
-                }
-
-                Text { text: "Audio Tracks"; color: #A1A1AA; font-size: 11px; font-weight: 600; }
-
-                VerticalLayout {
-                    spacing: 5px;
-                    for trk[idx] in AppState.player.audio-tracks : Rectangle {
-                        height: 36px;
-                        border-radius: 8px;
-                        background: AppState.player.selected-audio-idx == idx ? #FFFFFF22 : #FFFFFF08;
+                    Rectangle {
+                        width: rem-txt.preferred-width + 4px;
+                        height: 20px;
+                        background: transparent;
 
                         TouchArea {
                             mouse-cursor: pointer;
-                            clicked => { Actions.player-select-audio(idx); }
+                            clicked => {
+                                key-scope.focus();
+                                AppState.player.show-remaining = !AppState.player.show-remaining;
+                            }
                         }
 
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            Text {
-                                text: trk.label;
-                                color: AppState.player.selected-audio-idx == idx ? #FFFFFF : #A1A1AA;
-                                font-size: 12.5px;
-                                font-weight: AppState.player.selected-audio-idx == idx ? 700 : 500;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
+                        rem-txt := Text {
+                            text: AppState.player.show-remaining
+                                ? AppState.player.remaining-text
+                                : AppState.player.total-text;
+                            color: #FFFFFFAA;
+                            font-size: 12px;
+                            font-weight: 500;
+                            vertical-alignment: center;
                         }
                     }
                 }
-            }
-        }
-
-        // Drawer 3: Player Settings
-        if AppState.player.active-drawer == 3 : ScrollView {
-            width: 100%;
-            height: 100%;
-
-            VerticalLayout {
-                padding: 16px;
-                spacing: 14px;
 
                 HorizontalLayout {
-                    Text {
-                        text: "Player Settings";
-                        color: #FFFFFF;
-                        font-size: 15px;
-                        font-weight: 700;
-                        horizontal-stretch: 1;
-                        vertical-alignment: center;
+                    spacing: 6px;
+
+                    Rectangle {
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 20px;
+                        background: play-ta.has-hover ? #FFFFFF : #FFFFFFEA;
+
+                        play-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                key-scope.focus();
+                                Actions.player-toggle-pause();
+                            }
+                        }
+
+                        Image {
+                            source: AppState.player.paused
+                                ? @image-url("../assets/icons/play.svg")
+                                : @image-url("../assets/icons/pause.svg");
+                            width: 17px;
+                            height: 17px;
+                            colorize: #0B0B0E;
+                        }
                     }
 
                     HudIconBtn {
-                        icon: @image-url("../assets/icons/close.svg");
-                        size: 28px;
-                        clicked => { AppState.player.active-drawer = 0; }
+                        icon: @image-url("../assets/icons/skip-back.svg");
+                        clicked => {
+                            key-scope.focus();
+                            Actions.player-skip(-1.0 * AppState.skip-seconds);
+                        }
                     }
-                }
 
-                Text { text: "Aspect Ratio & 3D → 2D"; color: #A1A1AA; font-size: 11px; font-weight: 600; }
+                    HudIconBtn {
+                        icon: @image-url("../assets/icons/skip-fwd.svg");
+                        clicked => {
+                            key-scope.focus();
+                            Actions.player-skip(1.0 * AppState.skip-seconds);
+                        }
+                    }
 
-                FlexboxLayout {
-                    spacing: 6px;
-                    AppButton {
-                        label: "Aspect: \{AppState.player.aspect-label}";
+                    if AppState.player.has-next-episode : HudIconBtn {
+                        icon: @image-url("../assets/icons/next.svg");
+                        clicked => {
+                            key-scope.focus();
+                            Actions.player-next-episode();
+                        }
+                    }
+
+                    Rectangle { width: 6px; height: 1px; }
+
+                    HudIconBtn {
+                        icon: @image-url("../assets/icons/volume.svg");
+                        tint: AppState.player.muted ? Theme.danger
+                            : AppState.player.volume > 1.05 ? Theme.warning
+                            : #FFFFFF;
+                        clicked => {
+                            key-scope.focus();
+                            Actions.player-toggle-mute();
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        width: root.width < 660px ? 74px : 104px;
+
+                        StyledSlider {
+                            width: 100%;
+                            minimum: 0.0;
+                            maximum: 1.5;
+                            value: AppState.player.muted ? 0.0 : AppState.player.volume;
+                            track-bg: #FFFFFF30;
+                            track-fill: AppState.player.volume > 1.05 ? Theme.warning : #FFFFFF;
+                            show-thumb-always: true;
+                            changed(v) => {
+                                key-scope.focus();
+                                Actions.player-set-volume(v);
+                            }
+                        }
+                    }
+
+                    if root.width >= 700px : Text {
+                        text: AppState.player.muted ? "0%" : "\{Math.round(AppState.player.volume * 100)}%";
+                        color: AppState.player.volume > 1.05 ? Theme.warning : #FFFFFFCC;
+                        font-size: 11px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    HudIconBtn {
+                        icon: @image-url("../assets/icons/lock.svg");
+                        clicked => {
+                            AppState.player.active-drawer = 0;
+                            AppState.player.locked = true;
+                        }
+                    }
+
+                    if root.width >= 620px : HudIconBtn {
                         icon: @image-url("../assets/icons/aspect.svg");
-                        has-icon: true;
-                        variant: "secondary";
-                        btn-height: 32px;
-                        clicked => { Actions.player-cycle-aspect(); }
-                    }
-                    AppButton {
-                        label: "Video: \{AppState.player.stereo-label}";
-                        icon: @image-url("../assets/icons/stereo3d.svg");
-                        has-icon: true;
-                        variant: AppState.player.stereo-mode != 0 ? "primary" : "secondary";
-                        btn-height: 32px;
-                        clicked => { Actions.player-cycle-stereo(); }
-                    }
-                }
-
-                Text { text: "Screen Dimmer (\{Math.round(AppState.player.brightness * 100)}%)"; color: #A1A1AA; font-size: 11px; font-weight: 600; }
-
-                StyledSlider {
-                    minimum: 0.3;
-                    maximum: 1.0;
-                    value: AppState.player.brightness;
-                    track-fill: #FFFFFF;
-                    show-thumb-always: true;
-                    changed(b) => { Actions.player-set-brightness(b); }
-                }
-
-                Text { text: "Skip Interval"; color: #A1A1AA; font-size: 11px; font-weight: 600; }
-
-                FlexboxLayout {
-                    spacing: 6px;
-                    for sec in [5, 10, 15, 30] : ChoicePill {
-                        label: "\{sec}s";
-                        active: AppState.skip-seconds == sec;
+                        label: root.width >= 820px ? AppState.player.aspect-label : "";
                         clicked => {
-                            AppState.skip-seconds = sec;
-                            Actions.save-all-settings();
+                            key-scope.focus();
+                            Actions.player-cycle-aspect();
+                        }
+                    }
+
+                    HudIconBtn {
+                        icon: @image-url("../assets/icons/fullscreen.svg");
+                        clicked => {
+                            key-scope.focus();
+                            Actions.player-toggle-fullscreen();
                         }
                     }
                 }
+            }
+        }
 
-                StyledToggle {
-                    label: "Loop Video";
-                    checked: AppState.player.loop-enabled;
-                    toggled => { Actions.player-toggle-loop(); }
+        // =========================================================
+        // CLEAN FROSTED RIGHT DRAWERS (Fixed Width & Top-Aligned!)
+        // =========================================================
+        if !AppState.player.locked && AppState.player.active-drawer != 0 : drawer := Rectangle {
+            x: parent.width - self.width - 16px;
+            y: 72px;
+            width: Math.min(368px, parent.width - 32px);
+            height: parent.height - 194px;
+            border-radius: 16px;
+            background: #101018F5;
+            border-width: 1px;
+            border-color: #FFFFFF1A;
+            clip: true;
+
+            TouchArea {}
+
+            // Drawer 1: Subtitles Studio
+            if AppState.player.active-drawer == 1 : ScrollView {
+                width: 100%;
+                height: 100%;
+                content-width: drawer.width - 12px;
+
+                VerticalLayout {
+                    alignment: start;
+                    padding: 16px;
+                    spacing: 14px;
+
+                    HorizontalLayout {
+                        Text {
+                            text: "Subtitles";
+                            color: #FFFFFF;
+                            font-size: 15.5px;
+                            font-weight: 700;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+
+                        HudIconBtn {
+                            icon: @image-url("../assets/icons/close.svg");
+                            size: 28px;
+                            clicked => {
+                                AppState.player.active-drawer = 0;
+                                key-scope.focus();
+                            }
+                        }
+                    }
+
+                    // Tracks list
+                    VerticalLayout {
+                        spacing: 6px;
+                        for trk in AppState.player.subtitle-tracks : Rectangle {
+                            height: 36px;
+                            border-radius: 8px;
+                            background: AppState.player.selected-sub-id == trk.id ? #FFFFFF22 : #FFFFFF0A;
+
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    Actions.player-select-subtitle(trk.id);
+                                    key-scope.focus();
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                Text {
+                                    text: trk.label;
+                                    color: AppState.player.selected-sub-id == trk.id ? #FFFFFF : #A1A1AA;
+                                    font-size: 12.5px;
+                                    font-weight: AppState.player.selected-sub-id == trk.id ? 700 : 500;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: #FFFFFF14; }
+
+                    // External Subtitle Browser + Manual Path
+                    VerticalLayout {
+                        spacing: 8px;
+
+                        Text { text: "External Subtitle (.SRT / .VTT / .ASS)"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
+
+                        AppButton {
+                            label: "Browse Subtitle File...";
+                            icon: @image-url("../assets/icons/subtitles.svg");
+                            has-icon: true;
+                            variant: "primary";
+                            btn-height: 36px;
+                            clicked => { Actions.player-browse-subtitle(); }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            StyledInput {
+                                horizontal-stretch: 1;
+                                input-height: 34px;
+                                placeholder: "Or paste .srt file path...";
+                                text <=> root.external-sub-path;
+                            }
+                            AppButton {
+                                label: "Load";
+                                variant: "secondary";
+                                btn-height: 34px;
+                                clicked => {
+                                    Actions.player-load-subtitle-file(root.external-sub-path);
+                                    root.external-sub-path = "";
+                                    key-scope.focus();
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: #FFFFFF14; }
+
+                    // Sync Delay
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "Sync Delay (\{AppState.player.sub-delay-text})"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
+
+                        FlexboxLayout {
+                            spacing: 6px;
+                            AppButton { label: "-0.5s"; variant: "secondary"; btn-height: 30px; clicked => { Actions.player-adjust-sub-delay(-0.5); } }
+                            AppButton { label: "-0.1s"; variant: "secondary"; btn-height: 30px; clicked => { Actions.player-adjust-sub-delay(-0.1); } }
+                            AppButton { label: "+0.1s"; variant: "secondary"; btn-height: 30px; clicked => { Actions.player-adjust-sub-delay(0.1); } }
+                            AppButton { label: "+0.5s"; variant: "secondary"; btn-height: 30px; clicked => { Actions.player-adjust-sub-delay(0.5); } }
+                        }
+                    }
+
+                    // Font Size
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "Font Size (\{AppState.sub-font-size}px)"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
+
+                        FlexboxLayout {
+                            spacing: 6px;
+                            for sz in [16, 20, 24, 28, 34] : ChoicePill {
+                                label: "\{sz}px";
+                                active: AppState.sub-font-size == sz;
+                                clicked => {
+                                    AppState.sub-font-size = sz;
+                                    Actions.save-all-settings();
+                                }
+                            }
+                        }
+                    }
+
+                    // Color
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "Color"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
+
+                        FlexboxLayout {
+                            spacing: 6px;
+                            for col in ["White", "Yellow", "Cyan", "Green"] : ChoicePill {
+                                label: col;
+                                active: AppState.sub-color == col;
+                                clicked => {
+                                    AppState.sub-color = col;
+                                    Actions.save-all-settings();
+                                }
+                            }
+                        }
+                    }
+
+                    // Background
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "Background"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
+
+                        FlexboxLayout {
+                            spacing: 6px;
+                            for bg in ["Translucent Box", "Solid Black", "None"] : ChoicePill {
+                                label: bg;
+                                active: AppState.sub-bg-style == bg;
+                                clicked => {
+                                    AppState.sub-bg-style = bg;
+                                    Actions.save-all-settings();
+                                }
+                            }
+                        }
+                    }
                 }
+            }
 
-                StyledToggle {
-                    label: "Auto-Play Next Episode";
-                    checked <=> AppState.autoplay-next;
-                    toggled => { Actions.save-all-settings(); }
+            // Drawer 2: Audio Track & Playback Speed
+            if AppState.player.active-drawer == 2 : ScrollView {
+                width: 100%;
+                height: 100%;
+                content-width: drawer.width - 12px;
+
+                VerticalLayout {
+                    alignment: start;
+                    padding: 16px;
+                    spacing: 14px;
+
+                    HorizontalLayout {
+                        Text {
+                            text: "Audio & Speed";
+                            color: #FFFFFF;
+                            font-size: 15.5px;
+                            font-weight: 700;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+
+                        HudIconBtn {
+                            icon: @image-url("../assets/icons/close.svg");
+                            size: 28px;
+                            clicked => {
+                                AppState.player.active-drawer = 0;
+                                key-scope.focus();
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "Playback Speed"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
+
+                        FlexboxLayout {
+                            spacing: 6px;
+                            ChoicePill { label: "0.5x"; active: AppState.player.speed-label == "0.50x"; clicked => { Actions.player-set-speed(0.5); } }
+                            ChoicePill { label: "0.75x"; active: AppState.player.speed-label == "0.75x"; clicked => { Actions.player-set-speed(0.75); } }
+                            ChoicePill { label: "1.0x"; active: AppState.player.speed-label == "1.00x"; clicked => { Actions.player-set-speed(1.0); } }
+                            ChoicePill { label: "1.25x"; active: AppState.player.speed-label == "1.25x"; clicked => { Actions.player-set-speed(1.25); } }
+                            ChoicePill { label: "1.5x"; active: AppState.player.speed-label == "1.50x"; clicked => { Actions.player-set-speed(1.5); } }
+                            ChoicePill { label: "2.0x"; active: AppState.player.speed-label == "2.00x"; clicked => { Actions.player-set-speed(2.0); } }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "Audio Tracks"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
+
+                        VerticalLayout {
+                            spacing: 5px;
+                            for trk[idx] in AppState.player.audio-tracks : Rectangle {
+                                height: 36px;
+                                border-radius: 8px;
+                                background: AppState.player.selected-audio-idx == idx ? #FFFFFF22 : #FFFFFF0A;
+
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        Actions.player-select-audio(idx);
+                                        key-scope.focus();
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    Text {
+                                        text: trk.label;
+                                        color: AppState.player.selected-audio-idx == idx ? #FFFFFF : #A1A1AA;
+                                        font-size: 12.5px;
+                                        font-weight: AppState.player.selected-audio-idx == idx ? 700 : 500;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+            }
 
-                Text {
-                    text: "Space: Play/Pause · ←/→: Seek · ↑/↓: Volume · C: Subtitles · A: Aspect · M: Mute · F: Fullscreen";
-                    color: #686873;
-                    font-size: 11px;
-                    wrap: word-wrap;
+            // Drawer 3: Player Settings
+            if AppState.player.active-drawer == 3 : ScrollView {
+                width: 100%;
+                height: 100%;
+                content-width: drawer.width - 12px;
+
+                VerticalLayout {
+                    alignment: start;
+                    padding: 16px;
+                    spacing: 14px;
+
+                    HorizontalLayout {
+                        Text {
+                            text: "Player Settings";
+                            color: #FFFFFF;
+                            font-size: 15.5px;
+                            font-weight: 700;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+
+                        HudIconBtn {
+                            icon: @image-url("../assets/icons/close.svg");
+                            size: 28px;
+                            clicked => {
+                                AppState.player.active-drawer = 0;
+                                key-scope.focus();
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "Aspect Ratio & 3D → 2D"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
+
+                        FlexboxLayout {
+                            spacing: 6px;
+                            AppButton {
+                                label: "Aspect: \{AppState.player.aspect-label}";
+                                icon: @image-url("../assets/icons/aspect.svg");
+                                has-icon: true;
+                                variant: "secondary";
+                                btn-height: 32px;
+                                clicked => { Actions.player-cycle-aspect(); }
+                            }
+                            AppButton {
+                                label: "Video: \{AppState.player.stereo-label}";
+                                icon: @image-url("../assets/icons/stereo3d.svg");
+                                has-icon: true;
+                                variant: AppState.player.stereo-mode != 0 ? "primary" : "secondary";
+                                btn-height: 32px;
+                                clicked => { Actions.player-cycle-stereo(); }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "Screen Dimmer (\{Math.round(AppState.player.brightness * 100)}%)"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
+
+                        StyledSlider {
+                            minimum: 0.3;
+                            maximum: 1.0;
+                            value: AppState.player.brightness;
+                            track-fill: #FFFFFF;
+                            show-thumb-always: true;
+                            changed(b) => { Actions.player-set-brightness(b); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "Skip Interval"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
+
+                        FlexboxLayout {
+                            spacing: 6px;
+                            for sec in [5, 10, 15, 30] : ChoicePill {
+                                label: "\{sec}s";
+                                active: AppState.skip-seconds == sec;
+                                clicked => {
+                                    AppState.skip-seconds = sec;
+                                    Actions.save-all-settings();
+                                }
+                            }
+                        }
+                    }
+
+                    StyledToggle {
+                        label: "Loop Video";
+                        checked: AppState.player.loop-enabled;
+                        toggled => { Actions.player-toggle-loop(); }
+                    }
+
+                    StyledToggle {
+                        label: "Auto-Play Next Episode";
+                        checked <=> AppState.autoplay-next;
+                        toggled => { Actions.save-all-settings(); }
+                    }
+
+                    Text {
+                        text: "Space/K: Play · ←/→ or J/L: Seek · ↑/↓: Volume · C: Subtitles · A: Aspect · M: Mute · F: Fullscreen · Esc: Back";
+                        color: #686873;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
                 }
             }
         }
