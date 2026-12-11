@@ -15,8 +15,10 @@ component HudIconBtn inherits Rectangle {
     width: root.label == "" ? root.size : row.preferred-width + 18px;
     border-radius: root.size / 2;
     background: root.active ? #FFFFFF28 : (ta.has-hover ? #FFFFFF1A : transparent);
+    opacity: ta.pressed ? 0.76 : 1.0;
 
-    animate background { duration: 100ms; }
+    animate background { duration: 120ms; easing: ease-out; }
+    animate opacity { duration: 80ms; easing: ease-out; }
 
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -343,12 +345,18 @@ export component PlayerView inherits Rectangle {
         // =========================================================
         // SEAMLESS TOP GRADIENT SCRIM HUD
         // =========================================================
-        if !AppState.player.locked && AppState.player.hud-visible : Rectangle {
+        Rectangle {
+            private property <bool> show-hud: !AppState.player.locked && AppState.player.hud-visible;
             x: 0px;
-            y: 0px;
+            y: show-hud ? 0px : -14px;
             width: 100%;
             height: 92px;
             background: @linear-gradient(180deg, #000000D8 0%, #00000066 60%, transparent 100%);
+            opacity: show-hud ? 1.0 : 0.0;
+            visible: self.opacity > 0.01;
+
+            animate opacity { duration: 220ms; easing: ease-out; }
+            animate y { duration: 220ms; easing: ease-out; }
 
             TouchArea {
                 pointer-event(event) => {
@@ -471,12 +479,18 @@ export component PlayerView inherits Rectangle {
         // =========================================================
         // SEAMLESS BOTTOM GRADIENT SCRIM HUD
         // =========================================================
-        if !AppState.player.locked && AppState.player.hud-visible : Rectangle {
+        Rectangle {
+            private property <bool> show-hud: !AppState.player.locked && AppState.player.hud-visible;
             x: 0px;
-            y: parent.height - self.height;
+            y: parent.height - self.height + (show-hud ? 0px : 14px);
             width: 100%;
             height: 116px;
             background: @linear-gradient(0deg, #000000EA 0%, #00000099 58%, transparent 100%);
+            opacity: show-hud ? 1.0 : 0.0;
+            visible: self.opacity > 0.01;
+
+            animate opacity { duration: 220ms; easing: ease-out; }
+            animate y { duration: 220ms; easing: ease-out; }
 
             TouchArea {
                 pointer-event(event) => {
@@ -569,6 +583,10 @@ export component PlayerView inherits Rectangle {
                         height: 40px;
                         border-radius: 20px;
                         background: play-ta.has-hover ? #FFFFFF : #FFFFFFEA;
+                        opacity: play-ta.pressed ? 0.82 : 1.0;
+
+                        animate background { duration: 120ms; easing: ease-out; }
+                        animate opacity { duration: 80ms; easing: ease-out; }
 
                         play-ta := TouchArea {
                             mouse-cursor: pointer;
@@ -623,7 +641,7 @@ export component PlayerView inherits Rectangle {
 
                     if AppState.player.has-chapters && root.width >= 880px : HudIconBtn {
                         icon: @image-url("../assets/icons/next.svg");
-                        label: "Ch";
+                        label: "Skip Intro";
                         clicked => {
                             key-scope.focus();
                             Actions.player-next-chapter();
@@ -701,10 +719,11 @@ export component PlayerView inherits Rectangle {
         }
 
         // =========================================================
-        // CLEAN FROSTED RIGHT DRAWERS (Fixed Width & Top-Aligned!)
+        // CLEAN FROSTED RIGHT DRAWERS (Smooth Slide-In & Fade)
         // =========================================================
-        if !AppState.player.locked && AppState.player.active-drawer != 0 : drawer := Rectangle {
-            x: parent.width - self.width - 16px;
+        drawer := Rectangle {
+            private property <bool> drawer-open: !AppState.player.locked && AppState.player.active-drawer != 0;
+            x: drawer-open ? (parent.width - self.width - 16px) : (parent.width + 16px);
             y: 72px;
             width: Math.min(368px, parent.width - 32px);
             height: parent.height - 194px;
@@ -713,6 +732,11 @@ export component PlayerView inherits Rectangle {
             border-width: 1px;
             border-color: #FFFFFF1A;
             clip: true;
+            opacity: drawer-open ? 1.0 : 0.0;
+            visible: self.opacity > 0.01;
+
+            animate x { duration: 220ms; easing: ease-out; }
+            animate opacity { duration: 180ms; easing: ease-out; }
 
             TouchArea {}
 

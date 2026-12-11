@@ -17,8 +17,8 @@ export component StyledInput inherits Rectangle {
     border-color: ti.has-focus ? Theme.border-strong : Theme.border;
     clip: true;
 
-    animate border-color { duration: 120ms; }
-    animate background { duration: 120ms; }
+    animate border-color { duration: 140ms; easing: ease-out; }
+    animate background { duration: 140ms; easing: ease-out; }
 
     TouchArea {
         mouse-cursor: MouseCursor.text;
@@ -102,7 +102,8 @@ export component StyledToggle inherits Rectangle {
                 border-width: 1px;
                 border-color: root.checked ? Theme.accent : Theme.border-strong;
 
-                animate background { duration: 140ms; }
+                animate background { duration: 160ms; easing: ease-out; }
+                animate border-color { duration: 160ms; easing: ease-out; }
 
                 Rectangle {
                     x: root.checked ? 20px : 2px;
@@ -112,7 +113,8 @@ export component StyledToggle inherits Rectangle {
                     border-radius: 8px;
                     background: root.checked ? Theme.accent-text : #FFFFFF;
 
-                    animate x { duration: 140ms; }
+                    animate x { duration: 160ms; easing: ease-out; }
+                    animate background { duration: 160ms; easing: ease-out; }
                 }
             }
         }
@@ -153,7 +155,7 @@ export component StyledSlider inherits Rectangle {
         border-radius: 3px;
         background: root.track-bg;
 
-        animate height { duration: 100ms; }
+        animate height { duration: 120ms; easing: ease-out; }
 
         Rectangle {
             x: 0px;
@@ -164,7 +166,7 @@ export component StyledSlider inherits Rectangle {
             background: root.track-fill;
         }
 
-        if root.show-thumb-always || ta.has-hover || ta.pressed : Rectangle {
+        Rectangle {
             x: Math.clamp(parent.width * root.ratio - 6px, 0px, parent.width - 12px);
             y: (parent.height - self.height) / 2;
             width: 12px;
@@ -173,6 +175,9 @@ export component StyledSlider inherits Rectangle {
             background: #FFFFFF;
             border-width: 1.5px;
             border-color: #00000044;
+            opacity: root.show-thumb-always || ta.has-hover || ta.pressed ? 1.0 : 0.0;
+
+            animate opacity { duration: 120ms; easing: ease-out; }
         }
     }
 
@@ -208,8 +213,11 @@ export component ChoicePill inherits Rectangle {
     background: root.active ? Theme.accent : (ta.has-hover ? Theme.surface-hover : transparent);
     border-width: root.active ? 0px : 1px;
     border-color: ta.has-hover ? Theme.border-strong : Theme.border;
+    opacity: ta.pressed ? 0.84 : 1.0;
 
-    animate background { duration: 110ms; }
+    animate background { duration: 130ms; easing: ease-out; }
+    animate border-color { duration: 130ms; easing: ease-out; }
+    animate opacity { duration: 80ms; easing: ease-out; }
 
     ta := TouchArea {
         mouse-cursor: pointer;

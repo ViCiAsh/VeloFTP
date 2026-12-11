@@ -12,7 +12,7 @@ export component AppButton inherits Rectangle {
     height: root.btn-height;
     min-width: content-row.preferred-width + (root.label == "" ? 16px : 26px);
     border-radius: Theme.radius-sm;
-    opacity: root.enabled ? 1.0 : 0.4;
+    opacity: !root.enabled ? 0.4 : (ta.pressed ? 0.82 : 1.0);
 
     background: !root.enabled ? Theme.surface-elevated
         : root.variant == "primary"
@@ -24,9 +24,11 @@ export component AppButton inherits Rectangle {
         : (ta.has-hover ? Theme.surface-hover : Theme.surface-elevated);
 
     border-width: root.variant == "primary" || root.variant == "ghost" ? 0px : 1px;
-    border-color: root.variant == "danger" ? #EF444444 : Theme.border;
+    border-color: root.variant == "danger" ? #EF444444 : (ta.has-hover ? Theme.border-strong : Theme.border);
 
-    animate background { duration: 110ms; }
+    animate background { duration: 120ms; easing: ease-out; }
+    animate border-color { duration: 120ms; easing: ease-out; }
+    animate opacity { duration: 80ms; easing: ease-out; }
 
     ta := TouchArea {
         enabled: root.enabled;

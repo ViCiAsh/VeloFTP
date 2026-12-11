@@ -3,15 +3,22 @@ import { Theme, AppState, Actions } from "../globals.slint";
 import { AppButton } from "app-button.slint";
 
 export component DetailModal inherits Rectangle {
+    in property <bool> open: false;
+
     background: #000000B8;
+    opacity: root.open ? 1.0 : 0.0;
+    visible: self.opacity > 0.01;
+
+    animate opacity { duration: 180ms; easing: ease-out; }
 
     TouchArea {
+        enabled: root.open;
         clicked => { Actions.close-detail(); }
     }
 
     Rectangle {
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
+        y: (parent.height - self.height) / 2 + (root.open ? 0px : 18px);
         width: Math.min(parent.width - 28px, 860px);
         height: Math.min(parent.height - 28px, 640px);
         border-radius: Theme.radius-lg;
@@ -19,6 +26,8 @@ export component DetailModal inherits Rectangle {
         border-width: 1px;
         border-color: Theme.border;
         clip: true;
+
+        animate y { duration: 220ms; easing: ease-out; }
 
         TouchArea {}
 

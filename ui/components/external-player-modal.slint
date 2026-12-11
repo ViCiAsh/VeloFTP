@@ -4,18 +4,25 @@ import { AppButton } from "app-button.slint";
 import { StyledInput, StyledToggle } from "controls.slint";
 
 export component ExternalPlayerModal inherits Rectangle {
+    in property <bool> open: false;
+
     background: #000000B8;
+    opacity: root.open ? 1.0 : 0.0;
+    visible: self.opacity > 0.01;
+
+    animate opacity { duration: 180ms; easing: ease-out; }
 
     private property <string> custom-name: "";
     private property <string> custom-path: "";
 
     TouchArea {
+        enabled: root.open;
         clicked => { Actions.close-external-picker(); }
     }
 
     Rectangle {
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
+        y: (parent.height - self.height) / 2 + (root.open ? 0px : 18px);
         width: Math.min(parent.width - 32px, 560px);
         height: Math.min(parent.height - 32px, 530px);
         border-radius: Theme.radius-lg;
@@ -23,6 +30,8 @@ export component ExternalPlayerModal inherits Rectangle {
         border-width: 1px;
         border-color: Theme.border-strong;
         clip: true;
+
+        animate y { duration: 220ms; easing: ease-out; }
 
         TouchArea {}
 

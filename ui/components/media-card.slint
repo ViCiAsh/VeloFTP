@@ -27,6 +27,10 @@ export component MediaCard inherits Rectangle {
             clip: true;
             border-width: touch.has-hover ? 1.5px : 1px;
             border-color: touch.has-hover ? Theme.accent : (Theme.is-light ? #0000001A : #FFFFFF1A);
+            opacity: touch.pressed ? 0.88 : 1.0;
+
+            animate border-color { duration: 160ms; easing: ease-out; }
+            animate opacity { duration: 80ms; easing: ease-out; }
 
             if root.item.has-poster : Image {
                 width: 100%;
@@ -66,11 +70,14 @@ export component MediaCard inherits Rectangle {
                 }
             }
 
-            // Subtle dark scrim on hover
-            if touch.has-hover : Rectangle {
+            // Smooth dark scrim on hover
+            Rectangle {
                 width: 100%;
                 height: 100%;
                 background: #00000055;
+                opacity: touch.has-hover ? 1.0 : 0.0;
+
+                animate opacity { duration: 160ms; easing: ease-out; }
             }
 
             // Minimal corner quality tag
@@ -163,14 +170,18 @@ export component MediaCard inherits Rectangle {
                 }
             }
 
-            // Clean centered play glyph on hover
-            if touch.has-hover : Rectangle {
+            // Smooth centered play glyph on hover
+            Rectangle {
                 x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
+                y: (parent.height - self.height) / 2 + (touch.has-hover ? 0px : 8px);
                 width: 44px;
                 height: 44px;
                 border-radius: 22px;
                 background: #FFFFFFEE;
+                opacity: touch.has-hover ? 1.0 : 0.0;
+
+                animate opacity { duration: 160ms; easing: ease-out; }
+                animate y { duration: 180ms; easing: ease-out; }
 
                 Image {
                     source: @image-url("../assets/icons/play.svg");
@@ -193,6 +204,8 @@ export component MediaCard inherits Rectangle {
                 font-size: 13px;
                 font-weight: 600;
                 overflow: elide;
+
+                animate color { duration: 140ms; easing: ease-out; }
             }
 
             Text {

@@ -20,8 +20,22 @@ component NavButton inherits Rectangle {
     height: 38px;
     border-radius: Theme.radius-sm;
     background: root.active ? Theme.surface-elevated : (ta.has-hover ? Theme.surface-hover : transparent);
+    opacity: ta.pressed ? 0.84 : 1.0;
 
-    animate background { duration: 110ms; }
+    animate background { duration: 130ms; easing: ease-out; }
+    animate opacity { duration: 80ms; easing: ease-out; }
+
+    // Active left accent indicator pill
+    Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: root.active ? 18px : 0px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+
+        animate height { duration: 180ms; easing: ease-out; }
+    }
 
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -41,6 +55,8 @@ component NavButton inherits Rectangle {
                 width: 17px;
                 height: 17px;
                 colorize: root.active ? Theme.text-primary : Theme.text-muted;
+
+                animate colorize { duration: 130ms; easing: ease-out; }
             }
         }
 
@@ -52,6 +68,8 @@ component NavButton inherits Rectangle {
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
+
+            animate color { duration: 130ms; easing: ease-out; }
         }
 
         if !root.compact && root.badge != "" && root.badge != "0" : Text {
@@ -162,7 +180,12 @@ component ThemePresetCard inherits Rectangle {
     border-radius: Theme.radius-md;
     background: ta.has-hover ? Theme.surface-hover : Theme.surface-elevated;
     border-width: root.selected ? 1.5px : 1px;
-    border-color: root.selected ? Theme.accent : Theme.border;
+    border-color: root.selected ? Theme.accent : (ta.has-hover ? Theme.border-strong : Theme.border);
+    opacity: ta.pressed ? 0.86 : 1.0;
+
+    animate background { duration: 140ms; easing: ease-out; }
+    animate border-color { duration: 140ms; easing: ease-out; }
+    animate opacity { duration: 80ms; easing: ease-out; }
 
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -301,7 +324,7 @@ export component AppWindow inherits Window {
             width: root.compact-nav ? 64px : 216px;
             background: Theme.surface;
 
-            animate width { duration: 150ms; }
+            animate width { duration: 200ms; easing: ease-out; }
 
             // Single subtle right divider hairline
             Rectangle {
@@ -1413,6 +1436,8 @@ export component AppWindow inherits Window {
                                         width: parent.width * Math.clamp(dl.progress, 0.0, 1.0);
                                         border-radius: 2.5px;
                                         background: dl.is-completed ? Theme.success : Theme.accent;
+
+                                        animate width { duration: 180ms; easing: ease-out; }
                                     }
                                 }
                             }
@@ -1708,7 +1733,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    if AppState.detail.open : DetailModal {
+    DetailModal {
+        open: AppState.detail.open;
         x: 0px;
         y: 0px;
         width: 100%;
@@ -1722,7 +1748,8 @@ export component AppWindow inherits Window {
         height: 100%;
     }
 
-    if AppState.external-picker.open : ExternalPlayerModal {
+    ExternalPlayerModal {
+        open: AppState.external-picker.open;
         x: 0px;
         y: 0px;
         width: 100%;
