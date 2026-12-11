@@ -82,6 +82,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_sub_font_size(settings.sub_font_size);
         state.set_sub_color(settings.sub_color.clone().into());
         state.set_sub_bg_style(settings.sub_bg_style.clone().into());
+        state.set_sub_bold(settings.sub_bold);
+        state.set_sub_italic(settings.sub_italic);
         state.set_skip_seconds(settings.skip_seconds);
         state.set_autoplay_next(settings.autoplay_next);
         state.set_detected_player("Detecting...".into());
@@ -1528,6 +1530,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             let sub_font_size = state.get_sub_font_size();
             let sub_color = state.get_sub_color().to_string();
             let sub_bg_style = state.get_sub_bg_style().to_string();
+            let sub_bold = state.get_sub_bold();
+            let sub_italic = state.get_sub_italic();
             let skip_seconds = state.get_skip_seconds();
             let autoplay_next = state.get_autoplay_next();
 
@@ -1556,6 +1560,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                     sub_font_size,
                     sub_color,
                     sub_bg_style,
+                    sub_bold,
+                    sub_italic,
                     skip_seconds,
                     autoplay_next,
                 };
@@ -2066,7 +2072,14 @@ fn make_playback_callbacks(
                         .collect();
                     let default_sub = stracks
                         .iter()
-                        .find(|t| t.id.as_str() != "off")
+                        .find(|t| {
+                            if t.id.as_str() == "off" {
+                                return false;
+                            }
+                            let low = t.label.as_str().to_lowercase();
+                            !low.contains("sign") && !low.contains("song") && !low.contains("forced")
+                        })
+                        .or_else(|| stracks.iter().find(|t| t.id.as_str() != "off"))
                         .map(|t| t.id.clone())
                         .unwrap_or_else(|| "off".into());
 

@@ -133,40 +133,113 @@ fn html_tag_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"<[^>]+>|\{\\[^}]+\}").unwrap())
 }
 
+fn clean_subtitle_text(raw: &str) -> String {
+    let with_newlines = raw.replace("\\N", "\n").replace("\\n", "\n");
+    let stripped = html_tag_re().replace_all(&with_newlines, "");
+    stripped
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub fn parse_subtitles(raw: &str) -> Vec<SubtitleCue> {
-    let cleaned = raw.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let cleaned = raw
+        .trim_start_matches('\u{feff}')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+
+    // Check for native ASS/SSA format first
+    if cleaned.contains("\nDialogue:") || cleaned.starts_with("Dialogue:") {
+        let ass_cues = parse_ass_subtitles(&cleaned);
+        if !ass_cues.is_empty() {
+            return ass_cues;
+        }
+    }
+
+    let lines: Vec<&str> = cleaned.lines().collect();
     let mut cues = Vec::new();
+    let mut i = 0;
 
-    for block in cleaned.split("\n\n") {
-        let lines: Vec<&str> = block.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
-        if lines.is_empty() {
+    while i < lines.len() {
+        let line = lines[i].trim();
+        if let Some((start_secs, end_secs)) = parse_timing_line(line) {
+            i += 1;
+            let mut text_lines = Vec::new();
+            while i < lines.len() {
+                let cur = lines[i].trim();
+                if cur.is_empty() {
+                    break;
+                }
+                // Stop if this line is a new timing line
+                if parse_timing_line(cur).is_some() {
+                    break;
+                }
+                // Stop if this line is a numeric cue index immediately followed by a timing line
+                if cur.chars().all(|c| c.is_ascii_digit())
+                    && i + 1 < lines.len()
+                    && parse_timing_line(lines[i + 1].trim()).is_some()
+                {
+                    break;
+                }
+                text_lines.push(cur);
+                i += 1;
+            }
+            let plain = clean_subtitle_text(&text_lines.join("\n"));
+            if !plain.is_empty() && end_secs > start_secs {
+                cues.push(SubtitleCue {
+                    start_secs,
+                    end_secs,
+                    text: plain,
+                });
+            }
+        } else {
+            i += 1;
+        }
+    }
+
+    cues.sort_by(|a, b| {
+        a.start_secs
+            .partial_cmp(&b.start_secs)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    cues
+}
+
+fn parse_timing_line(line: &str) -> Option<(f64, f64)> {
+    let (start_s, end_s) = line.split_once("-->")?;
+    let end_clean = end_s.split_whitespace().next().unwrap_or(end_s);
+    let start_secs = parse_timestamp(start_s.trim())?;
+    let end_secs = parse_timestamp(end_clean.trim())?;
+    Some((start_secs, end_secs))
+}
+
+fn parse_ass_subtitles(cleaned: &str) -> Vec<SubtitleCue> {
+    let mut cues = Vec::new();
+    for line in cleaned.lines() {
+        let Some(rest) = line.trim().strip_prefix("Dialogue:") else {
+            continue;
+        };
+        // Standard ASS Dialogue: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+        let parts: Vec<&str> = rest.splitn(10, ',').collect();
+        if parts.len() < 10 {
             continue;
         }
-
-        // Find line containing "-->"
-        let Some(arrow_idx) = lines.iter().position(|l| l.contains("-->")) else {
+        let (Some(start_secs), Some(end_secs)) = (
+            parse_timestamp(parts[1].trim()),
+            parse_timestamp(parts[2].trim()),
+        ) else {
             continue;
         };
-
-        let timing_line = lines[arrow_idx];
-        let Some((start_s, end_s)) = timing_line.split_once("-->") else {
-            continue;
-        };
-
-        let end_clean = end_s.split_whitespace().next().unwrap_or(end_s);
-        let (Some(start_secs), Some(end_secs)) =
-            (parse_timestamp(start_s.trim()), parse_timestamp(end_clean.trim()))
-        else {
-            continue;
-        };
-
-        let text_lines = &lines[arrow_idx + 1..];
-        if text_lines.is_empty() {
-            continue;
-        }
-        let joined = text_lines.join("\n");
-        let plain = html_tag_re().replace_all(&joined, "").trim().to_string();
-        if !plain.is_empty() {
+        let plain = clean_subtitle_text(parts[9]);
+        if !plain.is_empty() && end_secs > start_secs {
             cues.push(SubtitleCue {
                 start_secs,
                 end_secs,
@@ -174,7 +247,6 @@ pub fn parse_subtitles(raw: &str) -> Vec<SubtitleCue> {
             });
         }
     }
-
     cues.sort_by(|a, b| {
         a.start_secs
             .partial_cmp(&b.start_secs)
@@ -194,12 +266,14 @@ pub fn active_subtitle_at(cues: &[SubtitleCue], time_secs: f64) -> String {
         return String::new();
     }
 
-    // Check a small window backwards in case of overlapping cues
-    let start_check = idx.saturating_sub(4);
-    let mut active = Vec::new();
+    // Generous backwards window so long/overlapping dialogue & signs are never dropped
+    let start_check = idx.saturating_sub(64);
+    let mut active: Vec<&str> = Vec::new();
     for cue in &cues[start_check..idx] {
         if time_secs >= cue.start_secs && time_secs <= cue.end_secs {
-            active.push(cue.text.as_str());
+            if !active.contains(&cue.text.as_str()) {
+                active.push(cue.text.as_str());
+            }
         }
     }
     active.join("\n")
@@ -230,11 +304,20 @@ mod tests {
 
     #[test]
     fn parses_srt_and_looks_up_active_cue() {
-        let srt = "1\n00:00:01,500 --> 00:00:04,000\n<i>Hello world!</i>\n\n2\n00:00:05,000 --> 00:00:07,200\nLine one\nLine two\n";
+        let srt = "1\n00:00:01,500 --> 00:00:04,000\n<i>Hello &amp; world!</i>\n   \n2\n00:00:05,000 --> 00:00:07,200\nLine one\nLine two\n3\n00:00:08,000 --> 00:00:10,000\nNo blank line before me\n";
         let cues = parse_subtitles(srt);
-        assert_eq!(cues.len(), 2);
-        assert_eq!(active_subtitle_at(&cues, 2.0), "Hello world!");
+        assert_eq!(cues.len(), 3);
+        assert_eq!(active_subtitle_at(&cues, 2.0), "Hello & world!");
         assert_eq!(active_subtitle_at(&cues, 4.5), "");
         assert_eq!(active_subtitle_at(&cues, 6.0), "Line one\nLine two");
+        assert_eq!(active_subtitle_at(&cues, 9.0), "No blank line before me");
+    }
+
+    #[test]
+    fn parses_ass_dialogue_lines() {
+        let ass = "[Events]\nDialogue: 0,0:00:10.00,0:00:14.50,Default,,0,0,0,,{\\i1}Hello\\NWorld{\\i0}\n";
+        let cues = parse_subtitles(ass);
+        assert_eq!(cues.len(), 1);
+        assert_eq!(active_subtitle_at(&cues, 12.0), "Hello\nWorld");
     }
 }

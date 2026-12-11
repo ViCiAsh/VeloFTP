@@ -152,6 +152,8 @@ pub struct AppSettings {
     pub sub_font_size: i32,
     pub sub_color: String,
     pub sub_bg_style: String,
+    pub sub_bold: bool,
+    pub sub_italic: bool,
     pub skip_seconds: i32,
     pub autoplay_next: bool,
 }
@@ -177,6 +179,8 @@ impl Default for AppSettings {
             sub_font_size: 22,
             sub_color: "White".to_string(),
             sub_bg_style: "Translucent Box".to_string(),
+            sub_bold: true,
+            sub_italic: false,
             skip_seconds: 10,
             autoplay_next: true,
         }

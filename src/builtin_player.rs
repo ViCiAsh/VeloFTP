@@ -5,7 +5,7 @@ use rodio::{ChannelCount, DeviceSinkBuilder, Player as AudioPlayer, Sample, Samp
 use serde::Deserialize;
 use slint::{Rgb8Pixel, SharedPixelBuffer};
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::num::{NonZeroU16, NonZeroU32};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -69,6 +69,7 @@ struct SessionState {
     selected_sub_id: String,
     sub_delay_secs: f64,
     sub_cues: Arc<Mutex<Vec<SubtitleCue>>>,
+    sub_generation: Arc<AtomicU64>,
     chapters: Vec<ChapterMarker>,
     last_frame: Arc<Mutex<Option<(Vec<u8>, u32, u32)>>>,
     audio_samples_played: Arc<AtomicU64>,
@@ -107,6 +108,7 @@ impl BuiltinPlayer {
                 selected_sub_id: "off".to_string(),
                 sub_delay_secs: 0.0,
                 sub_cues: Arc::new(Mutex::new(Vec::new())),
+                sub_generation: Arc::new(AtomicU64::new(0)),
                 chapters: Vec::new(),
                 last_frame: Arc::new(Mutex::new(None)),
                 audio_samples_played: Arc::new(AtomicU64::new(0)),
@@ -166,11 +168,18 @@ impl BuiltinPlayer {
             let default_sub = probe
                 .subtitle_tracks
                 .iter()
-                .find(|t| t.id != "off")
+                .find(|t| {
+                    if t.id == "off" {
+                        return false;
+                    }
+                    let low = t.label.to_lowercase();
+                    !low.contains("sign") && !low.contains("song") && !low.contains("forced")
+                })
+                .or_else(|| probe.subtitle_tracks.iter().find(|t| t.id != "off"))
                 .map(|t| t.id.clone())
                 .unwrap_or_else(|| "off".to_string());
 
-            let cues_ref = {
+            let (cues_ref, sub_gen, my_sub_gen) = {
                 let mut st = state_arc.lock().unwrap();
                 if st.generation != generation {
                     return;
@@ -183,7 +192,8 @@ impl BuiltinPlayer {
                 st.chapters = probe.chapters.clone();
                 st.selected_sub_id = default_sub.clone();
                 st.sub_enabled = default_sub != "off";
-                st.sub_cues.clone()
+                let g = st.sub_generation.fetch_add(1, Ordering::Relaxed) + 1;
+                (st.sub_cues.clone(), st.sub_generation.clone(), g)
             };
 
             (callbacks.on_tracks)(MediaTechInfo {
@@ -194,7 +204,14 @@ impl BuiltinPlayer {
             });
 
             if default_sub != "off" {
-                spawn_subtitle_loader(url.clone(), sidecar_sub_url, default_sub, cues_ref);
+                spawn_subtitle_loader(
+                    url.clone(),
+                    sidecar_sub_url,
+                    default_sub,
+                    cues_ref,
+                    sub_gen,
+                    my_sub_gen,
+                );
             }
 
             let start_pos = if probe.duration_secs > 10.0 && start_at_secs < probe.duration_secs - 15.0 {
@@ -277,15 +294,29 @@ impl BuiltinPlayer {
     }
 
     pub fn select_subtitle_track(&self, sub_id: &str) {
-        let (url, sidecar, cues_ref) = {
+        let (url, sidecar, cues_ref, sub_gen, my_sub_gen) = {
             let mut st = self.state.lock().unwrap();
             st.selected_sub_id = sub_id.to_string();
             st.sub_enabled = sub_id != "off";
             st.sub_cues.lock().unwrap().clear();
-            (st.url.clone(), st.sidecar_sub_url.clone(), st.sub_cues.clone())
+            let g = st.sub_generation.fetch_add(1, Ordering::Relaxed) + 1;
+            (
+                st.url.clone(),
+                st.sidecar_sub_url.clone(),
+                st.sub_cues.clone(),
+                st.sub_generation.clone(),
+                g,
+            )
         };
         if sub_id != "off" && !url.is_empty() {
-            spawn_subtitle_loader(url, sidecar, sub_id.to_string(), cues_ref);
+            spawn_subtitle_loader(
+                url,
+                sidecar,
+                sub_id.to_string(),
+                cues_ref,
+                sub_gen,
+                my_sub_gen,
+            );
         }
     }
 
@@ -300,14 +331,15 @@ impl BuiltinPlayer {
             .unwrap_or("External Subtitle")
             .to_string();
         let id = format!("file:{}", p.display());
-        let cues_ref = {
+        let (cues_ref, sub_gen, my_sub_gen) = {
             let mut st = self.state.lock().unwrap();
             st.selected_sub_id = id.clone();
             st.sub_enabled = true;
             st.sub_cues.lock().unwrap().clear();
-            st.sub_cues.clone()
+            let g = st.sub_generation.fetch_add(1, Ordering::Relaxed) + 1;
+            (st.sub_cues.clone(), st.sub_generation.clone(), g)
         };
-        spawn_subtitle_loader(String::new(), None, id, cues_ref);
+        spawn_subtitle_loader(String::new(), None, id, cues_ref, sub_gen, my_sub_gen);
         Ok(label)
     }
 
@@ -389,6 +421,7 @@ impl BuiltinPlayer {
     pub fn stop(&self) {
         let mut st = self.state.lock().unwrap();
         st.generation += 1;
+        st.sub_generation.fetch_add(1, Ordering::Relaxed);
         kill_children(&mut st);
     }
 }
@@ -408,11 +441,32 @@ fn kill_children(st: &mut SessionState) {
     }
 }
 
+fn insert_cues_sorted(cues_ref: &Arc<Mutex<Vec<SubtitleCue>>>, new_cues: Vec<SubtitleCue>) {
+    if new_cues.is_empty() {
+        return;
+    }
+    let mut guard = cues_ref.lock().unwrap();
+    let needs_sort = guard
+        .last()
+        .map(|last| new_cues.iter().any(|c| c.start_secs < last.start_secs))
+        .unwrap_or(false);
+    guard.extend(new_cues);
+    if needs_sort {
+        guard.sort_by(|a, b| {
+            a.start_secs
+                .partial_cmp(&b.start_secs)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
+}
+
 fn spawn_subtitle_loader(
     media_url: String,
     sidecar_url: Option<String>,
     sub_id: String,
     cues_ref: Arc<Mutex<Vec<SubtitleCue>>>,
+    sub_gen: Arc<AtomicU64>,
+    my_sub_gen: u64,
 ) {
     std::thread::spawn(move || {
         let mut cmd = Command::new("ffmpeg");
@@ -420,14 +474,27 @@ fn spawn_subtitle_loader(
 
         if let Some(idx_str) = sub_id.strip_prefix("emb:") {
             let map_spec = format!("0:s:{idx_str}");
-            cmd.args(["-loglevel", "error", "-i", &media_url, "-map", &map_spec, "-f", "srt", "-"]);
+            cmd.args([
+                "-loglevel",
+                "error",
+                "-i",
+                &media_url,
+                "-vn",
+                "-an",
+                "-dn",
+                "-map",
+                &map_spec,
+                "-f",
+                "srt",
+                "-",
+            ]);
         } else if sub_id == "sidecar" {
             let Some(s_url) = sidecar_url else { return };
             cmd.args(["-loglevel", "error", "-i", &s_url, "-f", "srt", "-"]);
         } else if let Some(path) = sub_id.strip_prefix("file:") {
             if let Ok(raw) = std::fs::read_to_string(path) {
                 let parsed = parse_subtitles(&raw);
-                if !parsed.is_empty() {
+                if !parsed.is_empty() && sub_gen.load(Ordering::Relaxed) == my_sub_gen {
                     *cues_ref.lock().unwrap() = parsed;
                     return;
                 }
@@ -437,13 +504,51 @@ fn spawn_subtitle_loader(
             return;
         }
 
-        if let Ok(out) = cmd.output() {
-            if out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout);
-                let parsed = parse_subtitles(&text);
-                *cues_ref.lock().unwrap() = parsed;
+        cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+        let Ok(mut child) = cmd.spawn() else {
+            return;
+        };
+        let Some(stdout) = child.stdout.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return;
+        };
+
+        let mut reader = BufReader::new(stdout);
+        let mut block = String::new();
+        let mut line = String::new();
+
+        loop {
+            if sub_gen.load(Ordering::Relaxed) != my_sub_gen {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if line.trim().is_empty() {
+                        if !block.is_empty() {
+                            let parsed = parse_subtitles(&block);
+                            if sub_gen.load(Ordering::Relaxed) == my_sub_gen {
+                                insert_cues_sorted(&cues_ref, parsed);
+                            }
+                            block.clear();
+                        }
+                    } else {
+                        block.push_str(&line);
+                    }
+                }
+                Err(_) => break,
             }
         }
+
+        if !block.is_empty() && sub_gen.load(Ordering::Relaxed) == my_sub_gen {
+            let parsed = parse_subtitles(&block);
+            insert_cues_sorted(&cues_ref, parsed);
+        }
+        let _ = child.wait();
     });
 }
 

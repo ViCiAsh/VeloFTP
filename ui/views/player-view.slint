@@ -284,7 +284,8 @@ export component PlayerView inherits Rectangle {
                     width: parent.width - 20px;
                     text: AppState.player.subtitle-text;
                     font-size: AppState.sub-font-size * 1px;
-                    font-weight: 600;
+                    font-weight: AppState.sub-bold ? 700 : 400;
+                    font-italic: AppState.sub-italic;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     wrap: word-wrap;
@@ -908,6 +909,32 @@ export component PlayerView inherits Rectangle {
                                 active: AppState.sub-font-size == sz;
                                 clicked => {
                                     AppState.sub-font-size = sz;
+                                    Actions.save-all-settings();
+                                }
+                            }
+                        }
+                    }
+
+                    // Text Style (Bold / Italic)
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "Text Style"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
+
+                        FlexboxLayout {
+                            spacing: 6px;
+                            ChoicePill {
+                                label: "Bold";
+                                active: AppState.sub-bold;
+                                clicked => {
+                                    AppState.sub-bold = !AppState.sub-bold;
+                                    Actions.save-all-settings();
+                                }
+                            }
+                            ChoicePill {
+                                label: "Italic";
+                                active: AppState.sub-italic;
+                                clicked => {
+                                    AppState.sub-italic = !AppState.sub-italic;
                                     Actions.save-all-settings();
                                 }
                             }
