@@ -11,34 +11,26 @@ export { Theme, AppState, Actions }
 
 component NavButton inherits Rectangle {
     in property <string> label;
+    in property <string> badge: "";
     in property <image> icon;
     in property <bool> active;
     in property <bool> compact: false;
     callback clicked();
 
-    height: 40px;
+    height: 38px;
     border-radius: Theme.radius-sm;
-    background: root.active ? Theme.accent-soft : (ta.has-hover ? Theme.surface-hover : transparent);
+    background: root.active ? Theme.surface-elevated : (ta.has-hover ? Theme.surface-hover : transparent);
 
-    animate background { duration: 120ms; }
+    animate background { duration: 110ms; }
 
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 
-    if root.active : Rectangle {
-        x: 0px;
-        y: 9px;
-        width: 3px;
-        height: 22px;
-        border-radius: 2px;
-        background: Theme.accent;
-    }
-
     HorizontalLayout {
-        padding-left: root.compact ? 0px : 13px;
-        padding-right: root.compact ? 0px : 12px;
+        padding-left: root.compact ? 0px : 12px;
+        padding-right: root.compact ? 0px : 10px;
         spacing: 11px;
         alignment: root.compact ? center : start;
 
@@ -48,7 +40,7 @@ component NavButton inherits Rectangle {
                 source: root.icon;
                 width: 17px;
                 height: 17px;
-                colorize: root.active ? Theme.accent-hover : Theme.text-secondary;
+                colorize: root.active ? Theme.text-primary : Theme.text-muted;
             }
         }
 
@@ -56,48 +48,53 @@ component NavButton inherits Rectangle {
             text: root.label;
             color: root.active ? Theme.text-primary : Theme.text-secondary;
             font-size: 13px;
-            font-weight: root.active ? 700 : 500;
+            font-weight: root.active ? 600 : 500;
             vertical-alignment: center;
+            horizontal-stretch: 1;
             overflow: elide;
         }
-    }
-}
 
-component FilterToolbar inherits VerticalLayout {
-    spacing: 8px;
-
-    FlexboxLayout {
-        spacing: 6px;
-
-        for srv in AppState.server-filter-options : ChoicePill {
-            label: srv;
-            active: AppState.selected-server-filter == srv;
-            clicked => {
-                AppState.selected-server-filter = srv;
-                Actions.filter-changed(srv, AppState.sort-mode);
-            }
-        }
-
-        Rectangle { width: 12px; height: 1px; }
-
-        for srt in ["Title A-Z", "Newest", "Year", "Rating"] : ChoicePill {
-            label: srt;
-            active: AppState.sort-mode == srt;
-            clicked => {
-                AppState.sort-mode = srt;
-                Actions.filter-changed(AppState.selected-server-filter, srt);
-            }
+        if !root.compact && root.badge != "" && root.badge != "0" : Text {
+            text: root.badge;
+            color: Theme.text-muted;
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: center;
         }
     }
 }
 
-component MediaGrid inherits ScrollView {
+component FilterToolbar inherits FlexboxLayout {
+    spacing: 6px;
+
+    for srv in AppState.server-filter-options : ChoicePill {
+        label: srv;
+        active: AppState.selected-server-filter == srv;
+        clicked => {
+            AppState.selected-server-filter = srv;
+            Actions.filter-changed(srv, AppState.sort-mode);
+        }
+    }
+
+    Rectangle { width: 8px; height: 1px; }
+
+    for srt in ["Title A-Z", "Newest", "Year", "Rating"] : ChoicePill {
+        label: srt;
+        active: AppState.sort-mode == srt;
+        clicked => {
+            AppState.sort-mode = srt;
+            Actions.filter-changed(AppState.selected-server-filter, srt);
+        }
+    }
+}
+
+component MediaGridContent inherits VerticalLayout {
     in property <[MediaCardData]> items;
     in property <string> empty-text: "No items found.";
 
     if root.items.length == 0 : Rectangle {
         width: 100%;
-        height: 220px;
+        height: 200px;
 
         Text {
             width: parent.width - 32px;
@@ -110,18 +107,14 @@ component MediaGrid inherits ScrollView {
         }
     }
 
-    if root.items.length > 0 : VerticalLayout {
-        padding: 4px;
+    if root.items.length > 0 : FlexboxLayout {
+        spacing: 18px;
+        flex-wrap: wrap;
 
-        FlexboxLayout {
-            spacing: 16px;
-            flex-wrap: wrap;
-
-            for item in root.items : MediaCard {
-                item: item;
-                clicked => {
-                    Actions.open-detail(item.id, item.kind);
-                }
+        for item in root.items : MediaCard {
+            item: item;
+            clicked => {
+                Actions.open-detail(item.id, item.kind);
             }
         }
     }
@@ -136,11 +129,11 @@ component ThemePresetCard inherits Rectangle {
     in property <bool> selected;
     callback clicked();
 
-    width: 176px;
-    height: 86px;
+    width: 172px;
+    height: 82px;
     border-radius: Theme.radius-md;
     background: ta.has-hover ? Theme.surface-hover : Theme.surface-elevated;
-    border-width: root.selected ? 2px : 1px;
+    border-width: root.selected ? 1.5px : 1px;
     border-color: root.selected ? Theme.accent : Theme.border;
 
     ta := TouchArea {
@@ -155,16 +148,16 @@ component ThemePresetCard inherits Rectangle {
         HorizontalLayout {
             spacing: 6px;
 
-            Rectangle { width: 18px; height: 18px; border-radius: 9px; background: root.bg-swatch; border-width: 1px; border-color: #FFFFFF33; }
-            Rectangle { width: 18px; height: 18px; border-radius: 9px; background: root.card-swatch; border-width: 1px; border-color: #FFFFFF33; }
-            Rectangle { width: 18px; height: 18px; border-radius: 9px; background: root.accent-swatch; }
+            Rectangle { width: 16px; height: 16px; border-radius: 8px; background: root.bg-swatch; border-width: 1px; border-color: #FFFFFF30; }
+            Rectangle { width: 16px; height: 16px; border-radius: 8px; background: root.card-swatch; border-width: 1px; border-color: #FFFFFF30; }
+            Rectangle { width: 16px; height: 16px; border-radius: 8px; background: root.accent-swatch; }
 
             Rectangle { horizontal-stretch: 1; }
 
             if root.selected : Text {
-                text: "ACTIVE";
-                color: Theme.accent-hover;
-                font-size: 9.5px;
+                text: "✓";
+                color: Theme.accent;
+                font-size: 13px;
                 font-weight: 800;
                 vertical-alignment: center;
             }
@@ -190,15 +183,14 @@ component ThemePresetCard inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "FTPConnect";
-    preferred-width: 1260px;
+    preferred-width: 1280px;
     preferred-height: 820px;
-    min-width: 640px;
-    min-height: 520px;
+    min-width: 560px;
+    min-height: 480px;
     background: Theme.bg;
     full-screen: AppState.player.open && AppState.player.fullscreen;
 
-    // Responsive breakpoint: auto-compact sidebar below 940px or when manually collapsed
-    private property <bool> compact-nav: root.width < 940px || AppState.sidebar-collapsed;
+    private property <bool> compact-nav: root.width < 900px || AppState.sidebar-collapsed;
 
     // Server form state
     private property <string> srv-name: "";
@@ -220,29 +212,36 @@ export component AppWindow inherits Window {
         height: 100%;
         spacing: 0px;
 
-        // Responsive Collapsible Sidebar
+        // Clean Minimal Sidebar
         Rectangle {
-            width: root.compact-nav ? 68px : 228px;
+            width: root.compact-nav ? 64px : 216px;
             background: Theme.surface;
-            border-width: 1px;
-            border-color: Theme.border;
 
-            animate width { duration: 160ms; }
+            animate width { duration: 150ms; }
+
+            // Single subtle right divider hairline
+            Rectangle {
+                x: parent.width - 1px;
+                y: 0px;
+                width: 1px;
+                height: 100%;
+                background: Theme.border;
+            }
 
             VerticalLayout {
-                padding: root.compact-nav ? 12px : 16px;
-                spacing: 5px;
+                padding: root.compact-nav ? 10px : 16px;
+                spacing: 4px;
 
-                // Brand + Collapse Toggle Header
+                // Brand Row
                 HorizontalLayout {
                     spacing: 10px;
                     alignment: root.compact-nav ? center : start;
 
                     Rectangle {
-                        width: 34px;
-                        height: 34px;
-                        border-radius: Theme.radius-sm;
-                        background: @linear-gradient(135deg, Theme.accent 0%, Theme.accent.darker(0.25) 100%);
+                        width: 32px;
+                        height: 32px;
+                        border-radius: 8px;
+                        background: Theme.accent;
 
                         TouchArea {
                             mouse-cursor: pointer;
@@ -251,106 +250,105 @@ export component AppWindow inherits Window {
 
                         Image {
                             source: @image-url("assets/icons/play.svg");
-                            width: 15px;
-                            height: 15px;
-                            colorize: #FFFFFF;
+                            width: 14px;
+                            height: 14px;
+                            colorize: Theme.accent-text;
                         }
                     }
 
-                    if !root.compact-nav : VerticalLayout {
-                        alignment: center;
+                    if !root.compact-nav : Text {
+                        text: "FTPConnect";
+                        color: Theme.text-primary;
+                        font-size: 16px;
+                        font-weight: 800;
+                        vertical-alignment: center;
                         horizontal-stretch: 1;
-
-                        Text {
-                            text: "FTPConnect";
-                            color: Theme.text-primary;
-                            font-size: 16.5px;
-                            font-weight: 800;
-                        }
-
-                        Text {
-                            text: "Cinema & Streamer";
-                            color: Theme.text-muted;
-                            font-size: 10.5px;
-                        }
                     }
 
-                    if !root.compact-nav && root.width >= 940px : AppButton {
+                    if !root.compact-nav && root.width >= 900px : AppButton {
                         icon: @image-url("assets/icons/sidebar.svg");
                         has-icon: true;
                         variant: "ghost";
-                        btn-height: 30px;
+                        btn-height: 28px;
                         clicked => { AppState.sidebar-collapsed = !AppState.sidebar-collapsed; }
                     }
                 }
 
-                Rectangle { height: 10px; }
+                Rectangle { height: 14px; }
 
                 NavButton { label: "Home"; compact: root.compact-nav; icon: @image-url("assets/icons/home.svg"); active: AppState.active-tab == 0; clicked => { AppState.active-tab = 0; } }
-                NavButton { label: "Movies (\{AppState.movies-list.length})"; compact: root.compact-nav; icon: @image-url("assets/icons/film.svg"); active: AppState.active-tab == 1; clicked => { AppState.active-tab = 1; } }
-                NavButton { label: "TV Shows (\{AppState.shows-list.length})"; compact: root.compact-nav; icon: @image-url("assets/icons/tv.svg"); active: AppState.active-tab == 2; clicked => { AppState.active-tab = 2; } }
-                NavButton { label: "Anime (\{AppState.anime-list.length})"; compact: root.compact-nav; icon: @image-url("assets/icons/anime.svg"); active: AppState.active-tab == 7; clicked => { AppState.active-tab = 7; } }
-                NavButton { label: "Docs & Others (\{AppState.others-list.length})"; compact: root.compact-nav; icon: @image-url("assets/icons/other.svg"); active: AppState.active-tab == 8; clicked => { AppState.active-tab = 8; } }
+                NavButton { label: "Movies"; badge: "\{AppState.movies-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/film.svg"); active: AppState.active-tab == 1; clicked => { AppState.active-tab = 1; } }
+                NavButton { label: "TV Shows"; badge: "\{AppState.shows-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/tv.svg"); active: AppState.active-tab == 2; clicked => { AppState.active-tab = 2; } }
+                NavButton { label: "Anime"; badge: "\{AppState.anime-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/anime.svg"); active: AppState.active-tab == 7; clicked => { AppState.active-tab = 7; } }
+                NavButton { label: "Docs & Others"; badge: "\{AppState.others-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/other.svg"); active: AppState.active-tab == 8; clicked => { AppState.active-tab = 8; } }
                 NavButton { label: "Search"; compact: root.compact-nav; icon: @image-url("assets/icons/search.svg"); active: AppState.active-tab == 3; clicked => { AppState.active-tab = 3; } }
 
-                Rectangle { height: 8px; }
+                Rectangle { height: 10px; }
 
-                NavButton { label: "Servers"; compact: root.compact-nav; icon: @image-url("assets/icons/server.svg"); active: AppState.active-tab == 4; clicked => { AppState.active-tab = 4; } }
-                NavButton { label: "Downloads (\{AppState.downloads-list.length})"; compact: root.compact-nav; icon: @image-url("assets/icons/download.svg"); active: AppState.active-tab == 6; clicked => { AppState.active-tab = 6; } }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                Rectangle { height: 10px; }
+
+                NavButton { label: "Servers"; badge: "\{AppState.servers-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/server.svg"); active: AppState.active-tab == 4; clicked => { AppState.active-tab = 4; } }
+                NavButton { label: "Downloads"; badge: "\{AppState.downloads-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/download.svg"); active: AppState.active-tab == 6; clicked => { AppState.active-tab = 6; } }
                 NavButton { label: "Settings"; compact: root.compact-nav; icon: @image-url("assets/icons/settings.svg"); active: AppState.active-tab == 5; clicked => { AppState.active-tab = 5; } }
 
                 Rectangle { vertical-stretch: 1; }
 
                 AppButton {
-                    label: root.compact-nav ? "" : (AppState.is-crawling ? "Indexing..." : "Sync Servers");
+                    label: root.compact-nav ? "" : (AppState.is-crawling ? "Syncing..." : "Sync Library");
                     icon: @image-url("assets/icons/sync.svg");
                     has-icon: true;
-                    variant: "primary";
+                    variant: "secondary";
                     enabled: !AppState.is-crawling;
                     clicked => { Actions.index-all-servers(); }
                 }
             }
         }
 
-        // Main Responsive Content Area
+        // Main Responsive Viewport
         VerticalLayout {
             horizontal-stretch: 1;
-            padding: root.width < 760px ? 14px : 22px;
-            spacing: 16px;
+            padding: 0px;
+            spacing: 0px;
 
-            // Top Search & Status Header
-            HorizontalLayout {
-                spacing: 10px;
+            // Minimal Top Bar (Search + Subtle Status Text)
+            Rectangle {
+                height: 60px;
+                background: Theme.bg;
 
-                StyledInput {
-                    horizontal-stretch: 1;
-                    input-height: 40px;
-                    icon: @image-url("assets/icons/search.svg");
-                    has-icon: true;
-                    placeholder: "Search movies, series, anime, or filenames across all servers...";
-                    text <=> AppState.search-query;
-                    edited(txt) => {
-                        AppState.active-tab = 3;
-                        Actions.search-changed(txt);
+                HorizontalLayout {
+                    padding-left: root.width < 720px ? 14px : 28px;
+                    padding-right: root.width < 720px ? 14px : 28px;
+                    spacing: 14px;
+                    alignment: stretch;
+
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+
+                        StyledInput {
+                            max-width: 460px;
+                            input-height: 36px;
+                            icon: @image-url("assets/icons/search.svg");
+                            has-icon: true;
+                            placeholder: "Search library...";
+                            text <=> AppState.search-query;
+                            edited(txt) => {
+                                AppState.active-tab = 3;
+                                Actions.search-changed(txt);
+                            }
+                        }
                     }
-                }
 
-                if root.width >= 700px : Rectangle {
-                    height: 40px;
-                    width: Math.min(status-lbl.preferred-width + 24px, 280px);
-                    border-radius: Theme.radius-sm;
-                    background: Theme.surface;
-                    border-width: 1px;
-                    border-color: Theme.border;
-                    clip: true;
-
-                    status-lbl := Text {
-                        width: parent.width - 16px;
+                    if root.width >= 680px : Text {
                         text: AppState.status-banner;
-                        color: Theme.text-secondary;
+                        color: Theme.text-muted;
                         font-size: 12px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
+                        font-weight: 500;
                         vertical-alignment: center;
                         overflow: elide;
                     }
@@ -358,433 +356,407 @@ export component AppWindow inherits Window {
             }
 
             // =====================================================
-            // Tab 0: Home (Hero + Quick Category Chips + History + Recent)
+            // Tab 0: Home (Single Smooth Full-Page ScrollView!)
             // =====================================================
-            if AppState.active-tab == 0 : VerticalLayout {
+            if AppState.active-tab == 0 : ScrollView {
                 vertical-stretch: 1;
-                spacing: 14px;
 
-                // Quick Category Strip
-                FlexboxLayout {
-                    spacing: 8px;
-                    ChoicePill { label: "Movies (\{AppState.movies-list.length})"; clicked => { AppState.active-tab = 1; } }
-                    ChoicePill { label: "TV Shows (\{AppState.shows-list.length})"; clicked => { AppState.active-tab = 2; } }
-                    ChoicePill { label: "Anime (\{AppState.anime-list.length})"; clicked => { AppState.active-tab = 7; } }
-                    ChoicePill { label: "Docs & Others (\{AppState.others-list.length})"; clicked => { AppState.active-tab = 8; } }
-                    ChoicePill { label: "Theme: \{Theme.preset}"; clicked => { AppState.active-tab = 5; } }
-                }
+                VerticalLayout {
+                    padding-left: root.width < 720px ? 14px : 28px;
+                    padding-right: root.width < 720px ? 14px : 28px;
+                    padding-bottom: 32px;
+                    spacing: 24px;
 
-                // Featured Hero Banner
-                if AppState.hero.visible : Rectangle {
-                    height: root.width < 760px ? 185px : 214px;
-                    border-radius: Theme.radius-lg;
-                    background: Theme.surface;
-                    border-width: 1px;
-                    border-color: Theme.border-strong;
-                    clip: true;
+                    // Seamless Borderless Hero Showcase
+                    if AppState.hero.visible : Rectangle {
+                        height: root.width < 720px ? 210px : 276px;
+                        border-radius: Theme.radius-lg;
+                        background: Theme.surface;
+                        clip: true;
 
-                    if AppState.hero.has-backdrop : Image {
-                        width: 100%;
-                        height: 100%;
-                        source: AppState.hero.backdrop;
-                        image-fit: cover;
-                        opacity: 0.42;
-                    }
-
-                    Rectangle {
-                        width: 100%;
-                        height: 100%;
-                        background: @linear-gradient(90deg, Theme.bg 0%, Theme.bg.with-alpha(0.82) 55%, Theme.bg.with-alpha(0.25) 100%);
-                    }
-
-                    VerticalLayout {
-                        padding: root.width < 760px ? 16px : 24px;
-                        spacing: 8px;
-                        alignment: center;
-
-                        Text {
-                            text: "FEATURED  •  \{AppState.hero.category-badge}";
-                            color: Theme.accent-hover;
-                            font-size: 10.5px;
-                            font-weight: 800;
-                            letter-spacing: 1.6px;
+                        if AppState.hero.has-backdrop : Image {
+                            width: 100%;
+                            height: 100%;
+                            source: AppState.hero.backdrop;
+                            image-fit: cover;
+                            opacity: 0.55;
                         }
 
-                        Text {
-                            text: AppState.hero.title;
-                            color: Theme.text-primary;
-                            font-size: root.width < 760px ? 20px : 26px;
-                            font-weight: 800;
-                            overflow: elide;
+                        // Seamless atmospheric gradient scrim
+                        Rectangle {
+                            width: 100%;
+                            height: 100%;
+                            background: @linear-gradient(90deg, Theme.bg 0%, Theme.bg.with-alpha(0.75) 52%, transparent 100%);
                         }
 
-                        Text {
-                            text: AppState.hero.meta-line;
-                            color: Theme.text-secondary;
-                            font-size: 12px;
-                            font-weight: 600;
+                        Rectangle {
+                            width: 100%;
+                            height: 100%;
+                            background: @linear-gradient(0deg, Theme.bg 0%, transparent 55%);
                         }
 
-                        if AppState.hero.overview != "" && root.width >= 760px : Text {
-                            text: AppState.hero.overview;
-                            color: Theme.text-secondary;
-                            font-size: 12px;
-                            max-width: 580px;
-                            overflow: elide;
-                        }
-
-                        HorizontalLayout {
+                        VerticalLayout {
+                            padding: root.width < 720px ? 18px : 32px;
                             spacing: 10px;
-                            padding-top: 4px;
+                            alignment: end;
 
-                            if AppState.hero.primary-media-id != "" : AppButton {
-                                label: "Watch Now";
-                                icon: @image-url("assets/icons/play.svg");
-                                has-icon: true;
-                                variant: "primary";
-                                clicked => { Actions.play-media(AppState.hero.primary-media-id); }
+                            Text {
+                                text: AppState.hero.category-badge;
+                                color: Theme.text-secondary;
+                                font-size: 11px;
+                                font-weight: 700;
+                                letter-spacing: 2px;
                             }
 
-                            AppButton {
-                                label: "Details";
-                                variant: "secondary";
-                                clicked => { Actions.open-detail(AppState.hero.id, AppState.hero.kind); }
+                            Text {
+                                text: AppState.hero.title;
+                                color: Theme.text-primary;
+                                font-size: root.width < 720px ? 22px : 32px;
+                                font-weight: 800;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: AppState.hero.meta-line;
+                                color: Theme.text-secondary;
+                                font-size: 12.5px;
+                                font-weight: 500;
+                            }
+
+                            if AppState.hero.overview != "" && root.width >= 760px : Text {
+                                text: AppState.hero.overview;
+                                color: Theme.text-secondary;
+                                font-size: 13px;
+                                max-width: 560px;
+                                overflow: elide;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                padding-top: 6px;
+
+                                if AppState.hero.primary-media-id != "" : AppButton {
+                                    label: "Play";
+                                    icon: @image-url("assets/icons/play.svg");
+                                    has-icon: true;
+                                    variant: "primary";
+                                    btn-height: 38px;
+                                    clicked => { Actions.play-media(AppState.hero.primary-media-id); }
+                                }
+
+                                AppButton {
+                                    label: "More Info";
+                                    variant: "secondary";
+                                    btn-height: 38px;
+                                    clicked => { Actions.open-detail(AppState.hero.id, AppState.hero.kind); }
+                                }
                             }
                         }
                     }
-                }
 
-                // Continue Watching / History
-                if AppState.history-list.length > 0 : VerticalLayout {
-                    spacing: 8px;
+                    // Continue Watching Shelf
+                    if AppState.history-list.length > 0 : VerticalLayout {
+                        spacing: 12px;
 
-                    Text {
-                        text: "Continue Watching";
-                        color: Theme.text-primary;
-                        font-size: 15px;
-                        font-weight: 800;
-                    }
+                        Text {
+                            text: "Continue Watching";
+                            color: Theme.text-primary;
+                            font-size: 17px;
+                            font-weight: 700;
+                        }
 
-                    FlexboxLayout {
-                        spacing: 10px;
+                        FlexboxLayout {
+                            spacing: 12px;
 
-                        for h in AppState.history-list : Rectangle {
-                            width: 214px;
-                            height: 62px;
-                            border-radius: Theme.radius-md;
-                            background: h-ta.has-hover ? Theme.surface-hover : Theme.surface;
-                            border-width: 1px;
-                            border-color: h-ta.has-hover ? Theme.accent : Theme.border;
-                            clip: true;
+                            for h in AppState.history-list : Rectangle {
+                                width: 224px;
+                                height: 64px;
+                                border-radius: Theme.radius-md;
+                                background: h-ta.has-hover ? Theme.surface-hover : Theme.surface;
+                                clip: true;
 
-                            h-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { Actions.play-media(h.media-id); }
-                            }
-
-                            VerticalLayout {
-                                padding: 10px;
-                                spacing: 3px;
-
-                                Text {
-                                    text: h.title;
-                                    color: Theme.text-primary;
-                                    font-size: 12.5px;
-                                    font-weight: 700;
-                                    overflow: elide;
+                                h-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { Actions.play-media(h.media-id); }
                                 }
 
-                                Text {
-                                    text: "▶  \{h.subtitle}";
-                                    color: Theme.accent-hover;
-                                    font-size: 11px;
-                                    font-weight: 600;
-                                    overflow: elide;
-                                }
-                            }
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 3px;
 
-                            if h.progress > 0.01 : Rectangle {
-                                x: 0px;
-                                y: parent.height - 3px;
-                                height: 3px;
-                                width: parent.width * Math.clamp(h.progress, 0.0, 1.0);
-                                background: Theme.accent;
+                                    Text {
+                                        text: h.title;
+                                        color: Theme.text-primary;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+
+                                    Text {
+                                        text: "▶  \{h.subtitle}";
+                                        color: Theme.text-secondary;
+                                        font-size: 11px;
+                                        overflow: elide;
+                                    }
+                                }
+
+                                if h.progress > 0.01 : Rectangle {
+                                    x: 0px;
+                                    y: parent.height - 3px;
+                                    height: 3px;
+                                    width: parent.width * Math.clamp(h.progress, 0.0, 1.0);
+                                    background: Theme.accent;
+                                }
                             }
                         }
                     }
-                }
 
-                Text {
-                    text: "Recently Added";
-                    color: Theme.text-primary;
-                    font-size: 16px;
-                    font-weight: 800;
-                }
+                    // Recently Added Grid
+                    VerticalLayout {
+                        spacing: 14px;
 
-                MediaGrid {
-                    vertical-stretch: 1;
-                    items: AppState.recent-items;
-                    empty-text: "No media indexed yet. Add an FTP or HTTP server in the Servers tab and click Sync Servers.";
+                        Text {
+                            text: "Recently Added";
+                            color: Theme.text-primary;
+                            font-size: 17px;
+                            font-weight: 700;
+                        }
+
+                        MediaGridContent {
+                            items: AppState.recent-items;
+                            empty-text: "No media indexed yet. Open Servers to add an FTP or HTTP directory server.";
+                        }
+                    }
                 }
             }
 
             // Tab 1: Movies
-            if AppState.active-tab == 1 : VerticalLayout {
+            if AppState.active-tab == 1 : ScrollView {
                 vertical-stretch: 1;
-                spacing: 12px;
+                VerticalLayout {
+                    padding-left: root.width < 720px ? 14px : 28px;
+                    padding-right: root.width < 720px ? 14px : 28px;
+                    padding-bottom: 28px;
+                    spacing: 14px;
 
-                Text {
-                    text: "Movies (\{AppState.movies-list.length})";
-                    color: Theme.text-primary;
-                    font-size: 20px;
-                    font-weight: 800;
-                }
-
-                FilterToolbar {}
-
-                MediaGrid {
-                    vertical-stretch: 1;
-                    items: AppState.movies-list;
-                    empty-text: "No movies found matching the current filter.";
+                    Text { text: "Movies"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
+                    FilterToolbar {}
+                    MediaGridContent { items: AppState.movies-list; empty-text: "No movies found matching the current filter."; }
                 }
             }
 
             // Tab 2: TV Shows
-            if AppState.active-tab == 2 : VerticalLayout {
+            if AppState.active-tab == 2 : ScrollView {
                 vertical-stretch: 1;
-                spacing: 12px;
+                VerticalLayout {
+                    padding-left: root.width < 720px ? 14px : 28px;
+                    padding-right: root.width < 720px ? 14px : 28px;
+                    padding-bottom: 28px;
+                    spacing: 14px;
 
-                Text {
-                    text: "TV Shows (\{AppState.shows-list.length})";
-                    color: Theme.text-primary;
-                    font-size: 20px;
-                    font-weight: 800;
-                }
-
-                FilterToolbar {}
-
-                MediaGrid {
-                    vertical-stretch: 1;
-                    items: AppState.shows-list;
-                    empty-text: "No TV series found matching the current filter.";
+                    Text { text: "TV Shows"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
+                    FilterToolbar {}
+                    MediaGridContent { items: AppState.shows-list; empty-text: "No TV series found matching the current filter."; }
                 }
             }
 
             // Tab 7: Anime
-            if AppState.active-tab == 7 : VerticalLayout {
+            if AppState.active-tab == 7 : ScrollView {
                 vertical-stretch: 1;
-                spacing: 12px;
+                VerticalLayout {
+                    padding-left: root.width < 720px ? 14px : 28px;
+                    padding-right: root.width < 720px ? 14px : 28px;
+                    padding-bottom: 28px;
+                    spacing: 14px;
 
-                Text {
-                    text: "Anime (\{AppState.anime-list.length})";
-                    color: Theme.text-primary;
-                    font-size: 20px;
-                    font-weight: 800;
-                }
-
-                FilterToolbar {}
-
-                MediaGrid {
-                    vertical-stretch: 1;
-                    items: AppState.anime-list;
-                    empty-text: "No Anime titles indexed yet. Folders named 'Anime' or fansub releases (e.g. [SubsPlease]) appear here automatically.";
+                    Text { text: "Anime"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
+                    FilterToolbar {}
+                    MediaGridContent { items: AppState.anime-list; empty-text: "No Anime titles indexed yet. Folders named 'Anime' or fansub releases appear here automatically."; }
                 }
             }
 
             // Tab 8: Docs & Others
-            if AppState.active-tab == 8 : VerticalLayout {
+            if AppState.active-tab == 8 : ScrollView {
                 vertical-stretch: 1;
-                spacing: 12px;
+                VerticalLayout {
+                    padding-left: root.width < 720px ? 14px : 28px;
+                    padding-right: root.width < 720px ? 14px : 28px;
+                    padding-bottom: 28px;
+                    spacing: 14px;
 
-                Text {
-                    text: "Documentaries & Others (\{AppState.others-list.length})";
-                    color: Theme.text-primary;
-                    font-size: 20px;
-                    font-weight: 800;
-                }
-
-                FilterToolbar {}
-
-                MediaGrid {
-                    vertical-stretch: 1;
-                    items: AppState.others-list;
-                    empty-text: "No documentaries, sports, tutorials, or misc videos indexed yet.";
+                    Text { text: "Documentaries & Others"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
+                    FilterToolbar {}
+                    MediaGridContent { items: AppState.others-list; empty-text: "No documentaries, sports, tutorials, or misc videos indexed yet."; }
                 }
             }
 
             // Tab 3: Search
-            if AppState.active-tab == 3 : VerticalLayout {
+            if AppState.active-tab == 3 : ScrollView {
                 vertical-stretch: 1;
-                spacing: 12px;
+                VerticalLayout {
+                    padding-left: root.width < 720px ? 14px : 28px;
+                    padding-right: root.width < 720px ? 14px : 28px;
+                    padding-bottom: 28px;
+                    spacing: 14px;
 
-                Text {
-                    text: "Search Results (\{AppState.search-results.length})";
-                    color: Theme.text-primary;
-                    font-size: 20px;
-                    font-weight: 800;
-                }
-
-                MediaGrid {
-                    vertical-stretch: 1;
-                    items: AppState.search-results;
-                    empty-text: "Type in the search bar above to find movies, shows, anime, or files.";
+                    Text { text: "Search Results (\{AppState.search-results.length})"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
+                    MediaGridContent { items: AppState.search-results; empty-text: "Type in the search bar above to find movies, shows, anime, or files."; }
                 }
             }
 
-            // Tab 4: Servers
-            if AppState.active-tab == 4 : VerticalLayout {
+            // Tab 4: Servers (Responsive Flexbox Form)
+            if AppState.active-tab == 4 : ScrollView {
                 vertical-stretch: 1;
-                spacing: 14px;
+                VerticalLayout {
+                    padding-left: root.width < 720px ? 14px : 28px;
+                    padding-right: root.width < 720px ? 14px : 28px;
+                    padding-bottom: 28px;
+                    spacing: 18px;
 
-                Text {
-                    text: "FTP & HTTP Media Servers";
-                    color: Theme.text-primary;
-                    font-size: 20px;
-                    font-weight: 800;
-                }
+                    Text { text: "Media Servers"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
 
-                Rectangle {
-                    border-radius: Theme.radius-md;
-                    background: Theme.surface;
-                    border-width: 1px;
-                    border-color: Theme.border;
+                    Rectangle {
+                        border-radius: Theme.radius-md;
+                        background: Theme.surface;
 
-                    VerticalLayout {
-                        padding: 16px;
-                        spacing: 10px;
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 12px;
 
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text {
-                                text: "Add Media Server";
-                                color: Theme.text-primary;
-                                font-size: 14px;
-                                font-weight: 700;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: "Add Server";
+                                    color: Theme.text-primary;
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+
+                                ChoicePill { label: "FTP"; active: root.srv-kind == "FTP"; clicked => { root.srv-kind = "FTP"; } }
+                                ChoicePill { label: "HTTP Index"; active: root.srv-kind == "HTTP Index"; clicked => { root.srv-kind = "HTTP Index"; } }
                             }
 
-                            ChoicePill { label: "FTP"; active: root.srv-kind == "FTP"; clicked => { root.srv-kind = "FTP"; } }
-                            ChoicePill { label: "HTTP Index"; active: root.srv-kind == "HTTP Index"; clicked => { root.srv-kind = "HTTP Index"; } }
-                        }
+                            FlexboxLayout {
+                                spacing: 10px;
 
-                        HorizontalLayout {
-                            spacing: 8px;
+                                StyledInput {
+                                    min-width: 170px;
+                                    horizontal-stretch: 1;
+                                    placeholder: "Display Name (e.g. BDIX)";
+                                    text <=> root.srv-name;
+                                }
 
-                            StyledInput {
-                                placeholder: "Display Name (e.g. BDIX Server)";
-                                text <=> root.srv-name;
-                                horizontal-stretch: 1;
-                            }
+                                StyledInput {
+                                    min-width: 220px;
+                                    horizontal-stretch: 2;
+                                    placeholder: "Host or URL (e.g. 172.16.50.4 or http://...)";
+                                    text <=> root.srv-host;
+                                }
 
-                            StyledInput {
-                                placeholder: "Host or URL (e.g. 172.16.50.4 or http://...)";
-                                text <=> root.srv-host;
-                                horizontal-stretch: 2;
-                            }
+                                StyledInput {
+                                    width: 90px;
+                                    placeholder: "Port";
+                                    text <=> root.srv-port;
+                                }
 
-                            StyledInput {
-                                width: 84px;
-                                placeholder: "Port";
-                                text <=> root.srv-port;
-                            }
-                        }
+                                StyledInput {
+                                    min-width: 140px;
+                                    horizontal-stretch: 1;
+                                    placeholder: "Username (optional)";
+                                    text <=> root.srv-user;
+                                }
 
-                        HorizontalLayout {
-                            spacing: 8px;
+                                StyledInput {
+                                    min-width: 140px;
+                                    horizontal-stretch: 1;
+                                    placeholder: "Password (optional)";
+                                    is-password: true;
+                                    text <=> root.srv-pass;
+                                }
 
-                            StyledInput {
-                                placeholder: "Username (optional)";
-                                text <=> root.srv-user;
-                                horizontal-stretch: 1;
-                            }
+                                StyledInput {
+                                    min-width: 140px;
+                                    horizontal-stretch: 1;
+                                    placeholder: "Root path (e.g. /)";
+                                    text <=> root.srv-root;
+                                }
 
-                            StyledInput {
-                                placeholder: "Password (optional)";
-                                is-password: true;
-                                text <=> root.srv-pass;
-                                horizontal-stretch: 1;
-                            }
-
-                            StyledInput {
-                                placeholder: "Root path (e.g. / or /Movies)";
-                                text <=> root.srv-root;
-                                horizontal-stretch: 1;
-                            }
-
-                            AppButton {
-                                label: "Add Server";
-                                variant: "primary";
-                                btn-height: 38px;
-                                clicked => {
-                                    Actions.add-server(
-                                        root.srv-name,
-                                        root.srv-kind,
-                                        root.srv-host,
-                                        root.srv-port,
-                                        root.srv-user,
-                                        root.srv-pass,
-                                        root.srv-root
-                                    );
-                                    root.srv-name = "";
-                                    root.srv-host = "";
-                                    root.srv-port = "";
-                                    root.srv-user = "";
-                                    root.srv-pass = "";
+                                AppButton {
+                                    label: "Add Server";
+                                    variant: "primary";
+                                    btn-height: 38px;
+                                    clicked => {
+                                        Actions.add-server(
+                                            root.srv-name,
+                                            root.srv-kind,
+                                            root.srv-host,
+                                            root.srv-port,
+                                            root.srv-user,
+                                            root.srv-pass,
+                                            root.srv-root
+                                        );
+                                        root.srv-name = "";
+                                        root.srv-host = "";
+                                        root.srv-port = "";
+                                        root.srv-user = "";
+                                        root.srv-pass = "";
+                                    }
                                 }
                             }
                         }
                     }
-                }
-
-                ScrollView {
-                    vertical-stretch: 1;
 
                     VerticalLayout {
                         spacing: 8px;
 
                         for srv in AppState.servers-list : Rectangle {
-                            height: 66px;
                             border-radius: Theme.radius-md;
                             background: Theme.surface;
-                            border-width: 1px;
-                            border-color: Theme.border;
 
-                            HorizontalLayout {
+                            VerticalLayout {
                                 padding: 14px;
-                                spacing: 8px;
+                                spacing: 10px;
 
-                                VerticalLayout {
-                                    alignment: center;
-                                    horizontal-stretch: 1;
-                                    spacing: 3px;
+                                FlexboxLayout {
+                                    spacing: 10px;
 
-                                    Text {
-                                        text: "\{srv.name}  •  \{srv.kind}";
-                                        color: Theme.text-primary;
-                                        font-size: 13.5px;
-                                        font-weight: 700;
+                                    VerticalLayout {
+                                        min-width: 220px;
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: "\{srv.name}  ·  \{srv.kind}";
+                                            color: Theme.text-primary;
+                                            font-size: 14px;
+                                            font-weight: 700;
+                                        }
+
+                                        Text {
+                                            text: "\{srv.host-or-url} (root: \{srv.root-path}) · \{srv.item-count} videos";
+                                            color: Theme.text-secondary;
+                                            font-size: 12px;
+                                            overflow: elide;
+                                        }
                                     }
 
-                                    Text {
-                                        text: "\{srv.host-or-url} (root: \{srv.root-path}) • \{srv.item-count} videos";
-                                        color: Theme.text-secondary;
-                                        font-size: 11.5px;
-                                        overflow: elide;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        AppButton { label: "Test"; variant: "secondary"; btn-height: 32px; clicked => { Actions.test-server(srv.id); } }
+                                        AppButton {
+                                            label: "Index";
+                                            icon: @image-url("assets/icons/sync.svg");
+                                            has-icon: true;
+                                            variant: "primary";
+                                            btn-height: 32px;
+                                            enabled: !AppState.is-crawling;
+                                            clicked => { Actions.index-server(srv.id); }
+                                        }
+                                        AppButton { label: "Remove"; variant: "danger"; btn-height: 32px; clicked => { Actions.delete-server(srv.id); } }
                                     }
                                 }
-
-                                AppButton { label: "Test"; variant: "secondary"; btn-height: 32px; clicked => { Actions.test-server(srv.id); } }
-                                AppButton {
-                                    label: "Index";
-                                    icon: @image-url("assets/icons/sync.svg");
-                                    has-icon: true;
-                                    variant: "primary";
-                                    btn-height: 32px;
-                                    enabled: !AppState.is-crawling;
-                                    clicked => { Actions.index-server(srv.id); }
-                                }
-                                AppButton { label: "Remove"; variant: "danger"; btn-height: 32px; clicked => { Actions.delete-server(srv.id); } }
                             }
                         }
                     }
@@ -792,181 +764,142 @@ export component AppWindow inherits Window {
             }
 
             // Tab 6: Downloads
-            if AppState.active-tab == 6 : VerticalLayout {
+            if AppState.active-tab == 6 : ScrollView {
                 vertical-stretch: 1;
-                spacing: 14px;
+                VerticalLayout {
+                    padding-left: root.width < 720px ? 14px : 28px;
+                    padding-right: root.width < 720px ? 14px : 28px;
+                    padding-bottom: 28px;
+                    spacing: 14px;
 
-                Text {
-                    text: "Downloads (\{AppState.downloads-list.length})";
-                    color: Theme.text-primary;
-                    font-size: 20px;
-                    font-weight: 800;
-                }
+                    Text { text: "Downloads"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
 
-                if AppState.downloads-list.length == 0 : Rectangle {
-                    height: 180px;
-                    Text {
-                        text: "No downloads yet. Click Download on any movie, episode, or anime.";
-                        color: Theme.text-muted;
-                        font-size: 13.5px;
+                    if AppState.downloads-list.length == 0 : Rectangle {
+                        height: 180px;
+                        Text {
+                            text: "No downloads yet. Click Download on any movie, episode, or anime.";
+                            color: Theme.text-muted;
+                            font-size: 13.5px;
+                        }
                     }
-                }
 
-                if AppState.downloads-list.length > 0 : ScrollView {
-                    vertical-stretch: 1;
+                    for dl in AppState.downloads-list : Rectangle {
+                        border-radius: Theme.radius-md;
+                        background: Theme.surface;
 
-                    VerticalLayout {
-                        spacing: 8px;
+                        HorizontalLayout {
+                            padding: 14px;
+                            spacing: 12px;
 
-                        for dl in AppState.downloads-list : Rectangle {
-                            height: 76px;
-                            border-radius: Theme.radius-md;
-                            background: Theme.surface;
-                            border-width: 1px;
-                            border-color: Theme.border;
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                spacing: 6px;
 
-                            HorizontalLayout {
-                                padding: 14px;
-                                spacing: 12px;
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    horizontal-stretch: 1;
-                                    spacing: 6px;
-
-                                    HorizontalLayout {
-                                        Text {
-                                            text: dl.title;
-                                            color: Theme.text-primary;
-                                            font-size: 13px;
-                                            font-weight: 700;
-                                            horizontal-stretch: 1;
-                                            overflow: elide;
-                                        }
-
-                                        Text {
-                                            text: "\{dl.status} • \{dl.size-text}";
-                                            color: Theme.text-secondary;
-                                            font-size: 12px;
-                                        }
+                                HorizontalLayout {
+                                    Text {
+                                        text: dl.title;
+                                        color: Theme.text-primary;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
                                     }
+
+                                    Text {
+                                        text: "\{dl.status} · \{dl.size-text}";
+                                        color: Theme.text-secondary;
+                                        font-size: 12px;
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 5px;
+                                    border-radius: 2.5px;
+                                    background: Theme.surface-elevated;
 
                                     Rectangle {
-                                        height: 6px;
-                                        border-radius: 3px;
-                                        background: Theme.surface-elevated;
-
-                                        Rectangle {
-                                            x: 0px;
-                                            y: 0px;
-                                            height: 100%;
-                                            width: parent.width * Math.clamp(dl.progress, 0.0, 1.0);
-                                            border-radius: 3px;
-                                            background: dl.is-completed ? Theme.success : Theme.accent;
-                                        }
+                                        x: 0px;
+                                        y: 0px;
+                                        height: 100%;
+                                        width: parent.width * Math.clamp(dl.progress, 0.0, 1.0);
+                                        border-radius: 2.5px;
+                                        background: dl.is-completed ? Theme.success : Theme.accent;
                                     }
                                 }
+                            }
 
-                                if dl.is-downloading : AppButton {
-                                    label: "Cancel";
-                                    variant: "danger";
-                                    btn-height: 32px;
-                                    clicked => { Actions.cancel-download(dl.id); }
-                                }
+                            if dl.is-downloading : AppButton {
+                                label: "Cancel";
+                                variant: "danger";
+                                btn-height: 32px;
+                                clicked => { Actions.cancel-download(dl.id); }
+                            }
 
-                                if dl.is-completed : AppButton {
-                                    label: "Play";
-                                    icon: @image-url("assets/icons/play.svg");
-                                    has-icon: true;
-                                    variant: "primary";
-                                    btn-height: 32px;
-                                    clicked => { Actions.play-local-file(dl.dest-path); }
-                                }
+                            if dl.is-completed : AppButton {
+                                label: "Play";
+                                icon: @image-url("assets/icons/play.svg");
+                                has-icon: true;
+                                variant: "primary";
+                                btn-height: 32px;
+                                clicked => { Actions.play-local-file(dl.dest-path); }
                             }
                         }
                     }
                 }
             }
 
-            // =====================================================
-            // Tab 5: Settings & Detailed Theme Studio
-            // =====================================================
+            // Tab 5: Appearance & Settings
             if AppState.active-tab == 5 : ScrollView {
                 vertical-stretch: 1;
 
                 VerticalLayout {
-                    spacing: 16px;
+                    padding-left: root.width < 720px ? 14px : 28px;
+                    padding-right: root.width < 720px ? 14px : 28px;
+                    padding-bottom: 32px;
+                    spacing: 20px;
 
-                    Text {
-                        text: "Appearance & Settings";
-                        color: Theme.text-primary;
-                        font-size: 20px;
-                        font-weight: 800;
-                    }
+                    Text { text: "Settings"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
 
-                    // 1. Detailed Theme Studio Card
+                    // Theme Studio
                     Rectangle {
                         border-radius: Theme.radius-md;
                         background: Theme.surface;
-                        border-width: 1px;
-                        border-color: Theme.border;
 
                         VerticalLayout {
                             padding: 20px;
                             spacing: 14px;
 
-                            HorizontalLayout {
-                                spacing: 8px;
-                                Image {
-                                    source: @image-url("assets/icons/palette.svg");
-                                    width: 18px;
-                                    height: 18px;
-                                    colorize: Theme.accent;
-                                }
-                                Text {
-                                    text: "Theme Studio";
-                                    color: Theme.text-primary;
-                                    font-size: 15px;
-                                    font-weight: 800;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            Text {
-                                text: "Color Theme Presets";
-                                color: Theme.text-secondary;
-                                font-size: 12px;
-                                font-weight: 700;
-                            }
+                            Text { text: "Theme & Appearance"; color: Theme.text-primary; font-size: 15px; font-weight: 700; }
 
                             FlexboxLayout {
                                 spacing: 10px;
 
                                 ThemePresetCard {
                                     name: "Midnight Cinema";
-                                    tagline: "Deep obsidian & indigo";
-                                    bg-swatch: #07090F;
-                                    card-swatch: #0F131D;
-                                    accent-swatch: #4F7CFF;
+                                    tagline: "Neutral obsidian & crisp white";
+                                    bg-swatch: #0B0B0E;
+                                    card-swatch: #131317;
+                                    accent-swatch: #FFFFFF;
                                     selected: Theme.preset == "Midnight Cinema";
                                     clicked => { Theme.preset = "Midnight Cinema"; Palette.color-scheme = ColorScheme.dark; Actions.save-all-settings(); }
                                 }
 
                                 ThemePresetCard {
                                     name: "AMOLED Pitch";
-                                    tagline: "True black & MX cyan";
+                                    tagline: "True OLED black & cyan";
                                     bg-swatch: #000000;
-                                    card-swatch: #0A0C11;
-                                    accent-swatch: #00B4D8;
+                                    card-swatch: #0A0A0D;
+                                    accent-swatch: #38BDF8;
                                     selected: Theme.preset == "AMOLED Pitch";
                                     clicked => { Theme.preset = "AMOLED Pitch"; Palette.color-scheme = ColorScheme.dark; Actions.save-all-settings(); }
                                 }
 
                                 ThemePresetCard {
                                     name: "Crimson Theater";
-                                    tagline: "Cinema charcoal & red";
-                                    bg-swatch: #0B0709;
-                                    card-swatch: #150D11;
+                                    tagline: "Warm charcoal & red";
+                                    bg-swatch: #0A0809;
+                                    card-swatch: #141012;
                                     accent-swatch: #E50914;
                                     selected: Theme.preset == "Crimson Theater";
                                     clicked => { Theme.preset = "Crimson Theater"; Palette.color-scheme = ColorScheme.dark; Actions.save-all-settings(); }
@@ -974,20 +907,20 @@ export component AppWindow inherits Window {
 
                                 ThemePresetCard {
                                     name: "Tokyo Sakura";
-                                    tagline: "Anime night & neon pink";
-                                    bg-swatch: #0A0813;
-                                    card-swatch: #130F23;
-                                    accent-swatch: #EC4899;
+                                    tagline: "Anime night & sakura pink";
+                                    bg-swatch: #0B0911;
+                                    card-swatch: #13101D;
+                                    accent-swatch: #F472B6;
                                     selected: Theme.preset == "Tokyo Sakura";
                                     clicked => { Theme.preset = "Tokyo Sakura"; Palette.color-scheme = ColorScheme.dark; Actions.save-all-settings(); }
                                 }
 
                                 ThemePresetCard {
                                     name: "Emerald Nord";
-                                    tagline: "Arctic slate & mint";
-                                    bg-swatch: #091014;
-                                    card-swatch: #101A21;
-                                    accent-swatch: #10B981;
+                                    tagline: "Nordic slate & mint";
+                                    bg-swatch: #0B1012;
+                                    card-swatch: #12191C;
+                                    accent-swatch: #34D399;
                                     selected: Theme.preset == "Emerald Nord";
                                     clicked => { Theme.preset = "Emerald Nord"; Palette.color-scheme = ColorScheme.dark; Actions.save-all-settings(); }
                                 }
@@ -995,31 +928,26 @@ export component AppWindow inherits Window {
                                 ThemePresetCard {
                                     name: "Daylight Frost";
                                     tagline: "Clean alabaster light";
-                                    bg-swatch: #F2F5FA;
+                                    bg-swatch: #F5F6F8;
                                     card-swatch: #FFFFFF;
-                                    accent-swatch: #3B63F5;
+                                    accent-swatch: #2563EB;
                                     selected: Theme.preset == "Daylight Frost";
                                     clicked => { Theme.preset = "Daylight Frost"; Palette.color-scheme = ColorScheme.light; Actions.save-all-settings(); }
                                 }
                             }
 
-                            Text {
-                                text: "Custom Accent Override";
-                                color: Theme.text-secondary;
-                                font-size: 12px;
-                                font-weight: 700;
-                            }
+                            Text { text: "Accent Color"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
 
                             FlexboxLayout {
                                 spacing: 8px;
                                 ChoicePill { label: "Theme Default"; active: Theme.accent-override == "Theme Default"; clicked => { Theme.accent-override = "Theme Default"; Actions.save-all-settings(); } }
-                                ChoicePill { label: "Indigo"; has-swatch: true; swatch: #4F7CFF; active: Theme.accent-override == "Indigo"; clicked => { Theme.accent-override = "Indigo"; Actions.save-all-settings(); } }
-                                ChoicePill { label: "Cyan"; has-swatch: true; swatch: #00B4D8; active: Theme.accent-override == "Cyan"; clicked => { Theme.accent-override = "Cyan"; Actions.save-all-settings(); } }
+                                ChoicePill { label: "Indigo"; has-swatch: true; swatch: #6366F1; active: Theme.accent-override == "Indigo"; clicked => { Theme.accent-override = "Indigo"; Actions.save-all-settings(); } }
+                                ChoicePill { label: "Cyan"; has-swatch: true; swatch: #38BDF8; active: Theme.accent-override == "Cyan"; clicked => { Theme.accent-override = "Cyan"; Actions.save-all-settings(); } }
                                 ChoicePill { label: "Crimson"; has-swatch: true; swatch: #E50914; active: Theme.accent-override == "Crimson"; clicked => { Theme.accent-override = "Crimson"; Actions.save-all-settings(); } }
-                                ChoicePill { label: "Sakura"; has-swatch: true; swatch: #EC4899; active: Theme.accent-override == "Sakura"; clicked => { Theme.accent-override = "Sakura"; Actions.save-all-settings(); } }
-                                ChoicePill { label: "Emerald"; has-swatch: true; swatch: #10B981; active: Theme.accent-override == "Emerald"; clicked => { Theme.accent-override = "Emerald"; Actions.save-all-settings(); } }
+                                ChoicePill { label: "Sakura"; has-swatch: true; swatch: #F472B6; active: Theme.accent-override == "Sakura"; clicked => { Theme.accent-override = "Sakura"; Actions.save-all-settings(); } }
+                                ChoicePill { label: "Emerald"; has-swatch: true; swatch: #34D399; active: Theme.accent-override == "Emerald"; clicked => { Theme.accent-override = "Emerald"; Actions.save-all-settings(); } }
                                 ChoicePill { label: "Amber"; has-swatch: true; swatch: #F59E0B; active: Theme.accent-override == "Amber"; clicked => { Theme.accent-override = "Amber"; Actions.save-all-settings(); } }
-                                ChoicePill { label: "Violet"; has-swatch: true; swatch: #8B5CF6; active: Theme.accent-override == "Violet"; clicked => { Theme.accent-override = "Violet"; Actions.save-all-settings(); } }
+                                ChoicePill { label: "Violet"; has-swatch: true; swatch: #A78BFA; active: Theme.accent-override == "Violet"; clicked => { Theme.accent-override = "Violet"; Actions.save-all-settings(); } }
                             }
 
                             FlexboxLayout {
@@ -1027,7 +955,7 @@ export component AppWindow inherits Window {
 
                                 VerticalLayout {
                                     spacing: 6px;
-                                    Text { text: "Poster Grid Density"; color: Theme.text-secondary; font-size: 12px; font-weight: 700; }
+                                    Text { text: "Poster Size"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
                                     HorizontalLayout {
                                         spacing: 6px;
                                         for d in ["Compact", "Comfortable", "Large"] : ChoicePill {
@@ -1040,7 +968,7 @@ export component AppWindow inherits Window {
 
                                 VerticalLayout {
                                     spacing: 6px;
-                                    Text { text: "Corner Geometry"; color: Theme.text-secondary; font-size: 12px; font-weight: 700; }
+                                    Text { text: "Corner Radius"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
                                     HorizontalLayout {
                                         spacing: 6px;
                                         for c in ["Sharp", "Modern", "Soft Pill"] : ChoicePill {
@@ -1054,31 +982,24 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    // 2. Player, Metadata & Crawler Settings Card
+                    // Playback, TMDB & Storage
                     Rectangle {
                         border-radius: Theme.radius-md;
                         background: Theme.surface;
-                        border-width: 1px;
-                        border-color: Theme.border;
 
                         VerticalLayout {
                             padding: 20px;
                             spacing: 13px;
 
-                            Text {
-                                text: "Player, Metadata & Storage";
-                                color: Theme.text-primary;
-                                font-size: 15px;
-                                font-weight: 800;
-                            }
+                            Text { text: "Playback, Metadata & Storage"; color: Theme.text-primary; font-size: 15px; font-weight: 700; }
 
                             Text {
                                 text: AppState.builtin-player-available
-                                    ? "Built-in MX Cinema Player: Active (FFmpeg + Rodio + Live SRT Engine)"
-                                    : "Built-in MX Cinema Player: FFmpeg not found on PATH";
+                                    ? "Built-in Player: Ready (FFmpeg + Rodio + SRT Subtitles)"
+                                    : "Built-in Player: FFmpeg not found on PATH";
                                 color: AppState.builtin-player-available ? Theme.success : Theme.warning;
                                 font-size: 12.5px;
-                                font-weight: 700;
+                                font-weight: 600;
                             }
 
                             StyledToggle {
@@ -1091,51 +1012,18 @@ export component AppWindow inherits Window {
                                 checked <=> AppState.autoplay-next;
                             }
 
-                            Text {
-                                text: "TMDB API Key (Optional — enables posters, backdrops, anime/doc classification & ratings)";
-                                color: Theme.text-secondary;
-                                font-size: 12px;
-                                font-weight: 700;
-                            }
+                            Text { text: "TMDB API Key (Optional — enables posters, backdrops & ratings)"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
+                            StyledInput { placeholder: "Enter TMDB v3 API key or v4 Read Access Token"; is-password: true; text <=> AppState.tmdb-api-key; }
 
-                            StyledInput {
-                                placeholder: "Enter TMDB v3 API key or v4 Read Access Token";
-                                is-password: true;
-                                text <=> AppState.tmdb-api-key;
-                            }
+                            Text { text: "Preferred External Player Override (Detected: \{AppState.detected-player})"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
+                            StyledInput { placeholder: "Leave empty for auto-discovery"; text <=> AppState.player-path; }
 
-                            Text {
-                                text: "Preferred External Player Executable (optional override — Detected: \{AppState.detected-player})";
-                                color: Theme.text-secondary;
-                                font-size: 12px;
-                                font-weight: 700;
-                            }
-
-                            StyledInput {
-                                placeholder: "Leave empty for auto-discovery";
-                                text <=> AppState.player-path;
-                            }
-
-                            Text {
-                                text: "Downloads Folder";
-                                color: Theme.text-secondary;
-                                font-size: 12px;
-                                font-weight: 700;
-                            }
-
-                            StyledInput {
-                                placeholder: "Folder for offline downloads";
-                                text <=> AppState.download-dir;
-                            }
+                            Text { text: "Downloads Folder"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
+                            StyledInput { placeholder: "Folder for offline downloads"; text <=> AppState.download-dir; }
 
                             VerticalLayout {
                                 spacing: 6px;
-                                Text {
-                                    text: "Max Folder Crawl Depth (\{AppState.max-crawl-depth} levels)";
-                                    color: Theme.text-secondary;
-                                    font-size: 12px;
-                                    font-weight: 700;
-                                }
+                                Text { text: "Max Folder Crawl Depth (\{AppState.max-crawl-depth} levels)"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
 
                                 FlexboxLayout {
                                     spacing: 6px;
@@ -1147,21 +1035,12 @@ export component AppWindow inherits Window {
                                 }
                             }
 
-                            HorizontalLayout {
+                            FlexboxLayout {
                                 spacing: 10px;
                                 padding-top: 4px;
 
-                                AppButton {
-                                    label: "Save Settings";
-                                    variant: "primary";
-                                    clicked => { Actions.save-all-settings(); }
-                                }
-
-                                AppButton {
-                                    label: "Fetch Missing Posters Now";
-                                    variant: "secondary";
-                                    clicked => { Actions.refresh-tmdb(); }
-                                }
+                                AppButton { label: "Save Settings"; variant: "primary"; clicked => { Actions.save-all-settings(); } }
+                                AppButton { label: "Fetch Missing Posters"; variant: "secondary"; clicked => { Actions.refresh-tmdb(); } }
                             }
                         }
                     }

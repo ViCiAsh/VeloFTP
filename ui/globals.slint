@@ -147,63 +147,67 @@ export global Theme {
 
     out property <color> bg:
         preset == "AMOLED Pitch" ? #000000
-        : preset == "Crimson Theater" ? #0B0709
-        : preset == "Tokyo Sakura" ? #0A0813
-        : preset == "Emerald Nord" ? #091014
-        : preset == "Daylight Frost" ? #F2F5FA
-        : #07090F;
+        : preset == "Crimson Theater" ? #0A0809
+        : preset == "Tokyo Sakura" ? #0B0911
+        : preset == "Emerald Nord" ? #0B1012
+        : preset == "Daylight Frost" ? #F5F6F8
+        : #0B0B0E;
 
     out property <color> surface:
-        preset == "AMOLED Pitch" ? #0A0C11
-        : preset == "Crimson Theater" ? #150D11
-        : preset == "Tokyo Sakura" ? #130F23
-        : preset == "Emerald Nord" ? #101A21
+        preset == "AMOLED Pitch" ? #0A0A0D
+        : preset == "Crimson Theater" ? #141012
+        : preset == "Tokyo Sakura" ? #13101D
+        : preset == "Emerald Nord" ? #12191C
         : preset == "Daylight Frost" ? #FFFFFF
-        : #0F131D;
+        : #131317;
 
     out property <color> surface-hover:
-        preset == "AMOLED Pitch" ? #131720
-        : preset == "Crimson Theater" ? #20141A
-        : preset == "Tokyo Sakura" ? #1D1734
-        : preset == "Emerald Nord" ? #17252F
-        : preset == "Daylight Frost" ? #EDF1F8
-        : #171D2C;
+        preset == "AMOLED Pitch" ? #16161B
+        : preset == "Crimson Theater" ? #1E181B
+        : preset == "Tokyo Sakura" ? #1C182B
+        : preset == "Emerald Nord" ? #1A2429
+        : preset == "Daylight Frost" ? #ECEEF2
+        : #1C1C22;
 
     out property <color> surface-elevated:
-        preset == "AMOLED Pitch" ? #171B26
-        : preset == "Crimson Theater" ? #271920
-        : preset == "Tokyo Sakura" ? #241D3F
-        : preset == "Emerald Nord" ? #1D2E3A
-        : preset == "Daylight Frost" ? #E5EAF4
-        : #1D2436;
+        preset == "AMOLED Pitch" ? #141418
+        : preset == "Crimson Theater" ? #1C1619
+        : preset == "Tokyo Sakura" ? #1B1729
+        : preset == "Emerald Nord" ? #182227
+        : preset == "Daylight Frost" ? #E8EBF0
+        : #1A1A20;
 
     out property <color> default-accent:
-        preset == "AMOLED Pitch" ? #00B4D8
+        preset == "AMOLED Pitch" ? #38BDF8
         : preset == "Crimson Theater" ? #E50914
-        : preset == "Tokyo Sakura" ? #EC4899
-        : preset == "Emerald Nord" ? #10B981
-        : preset == "Daylight Frost" ? #3B63F5
-        : #4F7CFF;
+        : preset == "Tokyo Sakura" ? #F472B6
+        : preset == "Emerald Nord" ? #34D399
+        : preset == "Daylight Frost" ? #2563EB
+        : #FFFFFF;
 
     out property <color> accent:
-        accent-override == "Indigo" ? #4F7CFF
-        : accent-override == "Cyan" ? #00B4D8
+        accent-override == "Indigo" ? #6366F1
+        : accent-override == "Cyan" ? #38BDF8
         : accent-override == "Crimson" ? #E50914
-        : accent-override == "Sakura" ? #EC4899
-        : accent-override == "Emerald" ? #10B981
+        : accent-override == "Sakura" ? #F472B6
+        : accent-override == "Emerald" ? #34D399
         : accent-override == "Amber" ? #F59E0B
-        : accent-override == "Violet" ? #8B5CF6
+        : accent-override == "Violet" ? #A78BFA
         : default-accent;
 
-    out property <color> accent-hover: accent.brighter(0.18);
-    out property <color> accent-soft: accent.with-alpha(0.18);
+    out property <color> accent-text:
+        accent == #FFFFFF ? #0B0B0E : #FFFFFF;
 
-    out property <color> border: is-light ? #0F172A18 : #FFFFFF14;
-    out property <color> border-strong: is-light ? #0F172A2E : #FFFFFF29;
+    out property <color> accent-hover:
+        accent == #FFFFFF ? #E4E4E7 : accent.brighter(0.14);
+    out property <color> accent-soft: accent.with-alpha(0.14);
 
-    out property <color> text-primary: is-light ? #0F172A : #F4F7FD;
-    out property <color> text-secondary: is-light ? #475569 : #9BA6BC;
-    out property <color> text-muted: is-light ? #64748B : #647087;
+    out property <color> border: is-light ? #0F172A12 : #FFFFFF0D;
+    out property <color> border-strong: is-light ? #0F172A24 : #FFFFFF1C;
+
+    out property <color> text-primary: is-light ? #111318 : #F5F5F7;
+    out property <color> text-secondary: is-light ? #525866 : #A1A1AA;
+    out property <color> text-muted: is-light ? #7C8494 : #686873;
 
     out property <color> success: #22C55E;
     out property <color> warning: #F5B942;

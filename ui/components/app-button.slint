@@ -10,25 +10,23 @@ export component AppButton inherits Rectangle {
     callback clicked();
 
     height: root.btn-height;
-    min-width: content-row.preferred-width + (root.label == "" ? 18px : 26px);
+    min-width: content-row.preferred-width + (root.label == "" ? 16px : 26px);
     border-radius: Theme.radius-sm;
-    opacity: root.enabled ? 1.0 : 0.45;
+    opacity: root.enabled ? 1.0 : 0.4;
 
     background: !root.enabled ? Theme.surface-elevated
         : root.variant == "primary"
             ? (ta.has-hover ? Theme.accent-hover : Theme.accent)
         : root.variant == "danger"
-            ? (ta.has-hover ? #EF444438 : #EF444420)
+            ? (ta.has-hover ? #EF444432 : #EF444418)
         : root.variant == "ghost"
             ? (ta.has-hover ? Theme.surface-hover : transparent)
         : (ta.has-hover ? Theme.surface-hover : Theme.surface-elevated);
 
-    border-width: root.variant == "primary" ? 0px : 1px;
-    border-color: root.variant == "danger" ? #EF444455
-        : (ta.has-hover ? Theme.border-strong : Theme.border);
+    border-width: root.variant == "primary" || root.variant == "ghost" ? 0px : 1px;
+    border-color: root.variant == "danger" ? #EF444444 : Theme.border;
 
-    animate background { duration: 120ms; }
-    animate border-color { duration: 120ms; }
+    animate background { duration: 110ms; }
 
     ta := TouchArea {
         enabled: root.enabled;
@@ -37,8 +35,8 @@ export component AppButton inherits Rectangle {
     }
 
     content-row := HorizontalLayout {
-        padding-left: root.label == "" ? 9px : 14px;
-        padding-right: root.label == "" ? 9px : 14px;
+        padding-left: root.label == "" ? 8px : 14px;
+        padding-right: root.label == "" ? 8px : 14px;
         spacing: 7px;
         alignment: center;
 
@@ -48,7 +46,7 @@ export component AppButton inherits Rectangle {
                 source: root.icon;
                 width: 15px;
                 height: 15px;
-                colorize: root.variant == "primary" ? #FFFFFF
+                colorize: root.variant == "primary" ? Theme.accent-text
                     : root.variant == "danger" ? Theme.danger
                     : Theme.text-primary;
             }
@@ -56,7 +54,7 @@ export component AppButton inherits Rectangle {
 
         if root.label != "" : Text {
             text: root.label;
-            color: root.variant == "primary" ? #FFFFFF
+            color: root.variant == "primary" ? Theme.accent-text
                 : root.variant == "danger" ? Theme.danger
                 : Theme.text-primary;
             font-size: 12.5px;

@@ -14,11 +14,11 @@ export component StyledInput inherits Rectangle {
     border-radius: Theme.radius-sm;
     background: ti.has-focus ? Theme.surface-hover : Theme.surface-elevated;
     border-width: 1px;
-    border-color: ti.has-focus ? Theme.accent : Theme.border;
+    border-color: ti.has-focus ? Theme.border-strong : Theme.border;
     clip: true;
 
-    animate border-color { duration: 130ms; }
-    animate background { duration: 130ms; }
+    animate border-color { duration: 120ms; }
+    animate background { duration: 120ms; }
 
     TouchArea {
         mouse-cursor: MouseCursor.text;
@@ -36,7 +36,7 @@ export component StyledInput inherits Rectangle {
                 source: root.icon;
                 width: 15px;
                 height: 15px;
-                colorize: ti.has-focus ? Theme.accent : Theme.text-muted;
+                colorize: ti.has-focus ? Theme.text-primary : Theme.text-muted;
             }
         }
 
@@ -50,7 +50,7 @@ export component StyledInput inherits Rectangle {
                 height: 100%;
                 text: root.placeholder;
                 color: Theme.text-muted;
-                font-size: 12.5px;
+                font-size: 13px;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -60,7 +60,7 @@ export component StyledInput inherits Rectangle {
                 height: 100%;
                 text <=> root.text;
                 color: Theme.text-primary;
-                font-size: 12.5px;
+                font-size: 13px;
                 vertical-alignment: center;
                 single-line: true;
                 input-type: root.is-password ? InputType.password : InputType.text;
@@ -95,24 +95,24 @@ export component StyledToggle inherits Rectangle {
             alignment: center;
 
             Rectangle {
-                width: 42px;
+                width: 40px;
                 height: 22px;
                 border-radius: 11px;
                 background: root.checked ? Theme.accent : Theme.surface-elevated;
                 border-width: 1px;
                 border-color: root.checked ? Theme.accent : Theme.border-strong;
 
-                animate background { duration: 150ms; }
+                animate background { duration: 140ms; }
 
                 Rectangle {
-                    x: root.checked ? 22px : 2px;
+                    x: root.checked ? 20px : 2px;
                     y: 2px;
                     width: 16px;
                     height: 16px;
                     border-radius: 8px;
-                    background: #FFFFFF;
+                    background: root.checked ? Theme.accent-text : #FFFFFF;
 
-                    animate x { duration: 150ms; }
+                    animate x { duration: 140ms; }
                 }
             }
         }
@@ -127,14 +127,18 @@ export component StyledToggle inherits Rectangle {
     }
 }
 
+// Smooth interactive slider: never overwrites an external one-way binding;
+// emits `changed(new_val)` on both click-down and drag-move!
 export component StyledSlider inherits Rectangle {
-    in-out property <float> value: 0.5;
+    in property <float> value: 0.5;
     in property <float> minimum: 0.0;
     in property <float> maximum: 1.0;
-    in property <color> track-fill: Theme.accent;
+    in property <color> track-bg: #FFFFFF28;
+    in property <color> track-fill: #FFFFFF;
+    in property <bool> show-thumb-always: false;
     callback changed(float);
 
-    height: 20px;
+    height: 24px;
     background: transparent;
 
     private property <float> ratio:
@@ -145,9 +149,11 @@ export component StyledSlider inherits Rectangle {
     Rectangle {
         y: (parent.height - self.height) / 2;
         width: 100%;
-        height: 6px;
+        height: ta.has-hover || ta.pressed ? 6px : 4px;
         border-radius: 3px;
-        background: #FFFFFF26;
+        background: root.track-bg;
+
+        animate height { duration: 100ms; }
 
         Rectangle {
             x: 0px;
@@ -158,30 +164,32 @@ export component StyledSlider inherits Rectangle {
             background: root.track-fill;
         }
 
-        Rectangle {
-            x: Math.clamp(parent.width * root.ratio - 7px, 0px, parent.width - 14px);
-            y: -4px;
-            width: 14px;
-            height: 14px;
-            border-radius: 7px;
+        if root.show-thumb-always || ta.has-hover || ta.pressed : Rectangle {
+            x: Math.clamp(parent.width * root.ratio - 6px, 0px, parent.width - 12px);
+            y: (parent.height - self.height) / 2;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
             background: #FFFFFF;
-            border-width: 2px;
-            border-color: root.track-fill;
+            border-width: 1.5px;
+            border-color: #00000044;
         }
     }
 
-    TouchArea {
+    ta := TouchArea {
         mouse-cursor: pointer;
         pointer-event(ev) => {
             if ev.kind == PointerEventKind.down && root.width > 0px {
-                root.value = root.minimum + Math.clamp(self.mouse-x / root.width, 0.0, 1.0) * (root.maximum - root.minimum);
-                root.changed(root.value);
+                root.changed(
+                    root.minimum + Math.clamp(self.mouse-x / root.width, 0.0, 1.0) * (root.maximum - root.minimum)
+                );
             }
         }
         moved => {
             if self.pressed && root.width > 0px {
-                root.value = root.minimum + Math.clamp(self.mouse-x / root.width, 0.0, 1.0) * (root.maximum - root.minimum);
-                root.changed(root.value);
+                root.changed(
+                    root.minimum + Math.clamp(self.mouse-x / root.width, 0.0, 1.0) * (root.maximum - root.minimum)
+                );
             }
         }
     }
@@ -194,15 +202,14 @@ export component ChoicePill inherits Rectangle {
     in property <bool> has-swatch: false;
     callback clicked();
 
-    height: 32px;
-    width: inner.preferred-width + 22px;
+    height: 30px;
+    width: inner.preferred-width + 20px;
     border-radius: Theme.radius-sm;
-    background: root.active ? Theme.accent-soft : (ta.has-hover ? Theme.surface-hover : Theme.surface-elevated);
-    border-width: 1px;
-    border-color: root.active ? Theme.accent : Theme.border;
+    background: root.active ? Theme.accent : (ta.has-hover ? Theme.surface-hover : transparent);
+    border-width: root.active ? 0px : 1px;
+    border-color: ta.has-hover ? Theme.border-strong : Theme.border;
 
-    animate background { duration: 120ms; }
-    animate border-color { duration: 120ms; }
+    animate background { duration: 110ms; }
 
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -210,24 +217,24 @@ export component ChoicePill inherits Rectangle {
     }
 
     inner := HorizontalLayout {
-        padding-left: 11px;
-        padding-right: 11px;
-        spacing: 7px;
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
         alignment: center;
 
         if root.has-swatch : VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 12px;
-                height: 12px;
-                border-radius: 6px;
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
                 background: root.swatch;
             }
         }
 
         Text {
             text: root.label;
-            color: root.active ? Theme.accent-hover : Theme.text-secondary;
+            color: root.active ? Theme.accent-text : Theme.text-secondary;
             font-size: 12px;
             font-weight: root.active ? 700 : 500;
             vertical-alignment: center;
