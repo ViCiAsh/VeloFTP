@@ -1,20 +1,6 @@
-export global Theme {
-    out property <color> bg: #080A0F;
-    out property <color> surface: #10141D;
-    out property <color> surface-hover: #181E2C;
-    out property <color> surface-elevated: #1D2434;
-    out property <color> glass: #0D1119E6;
-    out property <color> border: #FFFFFF14;
-    out property <color> border-strong: #FFFFFF26;
-    out property <color> accent: #4F7CFF;
-    out property <color> accent-hover: #6990FF;
-    out property <color> accent-soft: #4F7CFF24;
-    out property <color> text-primary: #F3F6FC;
-    out property <color> text-secondary: #9CA6BA;
-    out property <color> text-muted: #646F84;
-    out property <color> success: #22C55E;
-    out property <color> warning: #F5B942;
-    out property <color> danger: #EF4444;
+export struct TrackOptionData {
+    id: string,
+    label: string,
 }
 
 export struct MediaCardData {
@@ -22,6 +8,7 @@ export struct MediaCardData {
     title: string,
     subtitle: string,
     kind: string,
+    category-badge: string,
     quality: string,
     server-name: string,
     rating: string,
@@ -33,6 +20,7 @@ export struct HeroData {
     visible: bool,
     id: string,
     kind: string,
+    category-badge: string,
     title: string,
     meta-line: string,
     overview: string,
@@ -53,6 +41,7 @@ export struct EpisodeItemData {
 export struct DetailData {
     open: bool,
     is-show: bool,
+    category-badge: string,
     title: string,
     meta-line: string,
     overview: string,
@@ -80,6 +69,7 @@ export struct HistoryItemData {
     media-id: string,
     title: string,
     subtitle: string,
+    progress: float,
 }
 
 export struct DownloadItemData {
@@ -114,19 +104,140 @@ export struct PlayerState {
     media-id: string,
     title: string,
     subtitle: string,
+    tech-badge: string,
     paused: bool,
+    locked: bool,
+    hud-visible: bool,
+    active-drawer: int, // 0 = none, 1 = subtitles, 2 = audio & speed, 3 = display & settings
     position-secs: float,
     duration-secs: float,
-    time-text: string,
+    elapsed-text: string,
+    remaining-text: string,
+    total-text: string,
+    show-remaining: bool,
     volume: float,
+    muted: bool,
+    brightness: float, // 0.3 .. 1.0
+    speed: float,
+    speed-label: string,
+    aspect-mode: int, // 0 = Fit, 1 = Fill/Zoom, 2 = Stretch
+    aspect-label: string,
+    loop-enabled: bool,
     frame: image,
     has-next-episode: bool,
     status-text: string,
+    toast-text: string,
     fullscreen: bool,
+    // Tracks & Subtitles
+    audio-tracks: [TrackOptionData],
+    selected-audio-idx: int,
+    subtitle-tracks: [TrackOptionData],
+    selected-sub-id: string,
+    subtitle-text: string,
+    sub-delay-text: string,
+}
+
+export global Theme {
+    in-out property <string> preset: "Midnight Cinema";
+    in-out property <string> accent-override: "Theme Default";
+    in-out property <string> card-density: "Comfortable";
+    in-out property <string> corner-style: "Modern";
+
+    out property <bool> is-light: preset == "Daylight Frost";
+
+    out property <color> bg:
+        preset == "AMOLED Pitch" ? #000000
+        : preset == "Crimson Theater" ? #0B0709
+        : preset == "Tokyo Sakura" ? #0A0813
+        : preset == "Emerald Nord" ? #091014
+        : preset == "Daylight Frost" ? #F2F5FA
+        : #07090F;
+
+    out property <color> surface:
+        preset == "AMOLED Pitch" ? #0A0C11
+        : preset == "Crimson Theater" ? #150D11
+        : preset == "Tokyo Sakura" ? #130F23
+        : preset == "Emerald Nord" ? #101A21
+        : preset == "Daylight Frost" ? #FFFFFF
+        : #0F131D;
+
+    out property <color> surface-hover:
+        preset == "AMOLED Pitch" ? #131720
+        : preset == "Crimson Theater" ? #20141A
+        : preset == "Tokyo Sakura" ? #1D1734
+        : preset == "Emerald Nord" ? #17252F
+        : preset == "Daylight Frost" ? #EDF1F8
+        : #171D2C;
+
+    out property <color> surface-elevated:
+        preset == "AMOLED Pitch" ? #171B26
+        : preset == "Crimson Theater" ? #271920
+        : preset == "Tokyo Sakura" ? #241D3F
+        : preset == "Emerald Nord" ? #1D2E3A
+        : preset == "Daylight Frost" ? #E5EAF4
+        : #1D2436;
+
+    out property <color> default-accent:
+        preset == "AMOLED Pitch" ? #00B4D8
+        : preset == "Crimson Theater" ? #E50914
+        : preset == "Tokyo Sakura" ? #EC4899
+        : preset == "Emerald Nord" ? #10B981
+        : preset == "Daylight Frost" ? #3B63F5
+        : #4F7CFF;
+
+    out property <color> accent:
+        accent-override == "Indigo" ? #4F7CFF
+        : accent-override == "Cyan" ? #00B4D8
+        : accent-override == "Crimson" ? #E50914
+        : accent-override == "Sakura" ? #EC4899
+        : accent-override == "Emerald" ? #10B981
+        : accent-override == "Amber" ? #F59E0B
+        : accent-override == "Violet" ? #8B5CF6
+        : default-accent;
+
+    out property <color> accent-hover: accent.brighter(0.18);
+    out property <color> accent-soft: accent.with-alpha(0.18);
+
+    out property <color> border: is-light ? #0F172A18 : #FFFFFF14;
+    out property <color> border-strong: is-light ? #0F172A2E : #FFFFFF29;
+
+    out property <color> text-primary: is-light ? #0F172A : #F4F7FD;
+    out property <color> text-secondary: is-light ? #475569 : #9BA6BC;
+    out property <color> text-muted: is-light ? #64748B : #647087;
+
+    out property <color> success: #22C55E;
+    out property <color> warning: #F5B942;
+    out property <color> danger: #EF4444;
+
+    // Corner radius tokens
+    out property <length> radius-sm:
+        corner-style == "Sharp" ? 4px
+        : corner-style == "Soft Pill" ? 13px
+        : 8px;
+    out property <length> radius-md:
+        corner-style == "Sharp" ? 6px
+        : corner-style == "Soft Pill" ? 18px
+        : 12px;
+    out property <length> radius-lg:
+        corner-style == "Sharp" ? 8px
+        : corner-style == "Soft Pill" ? 24px
+        : 16px;
+
+    // Card density tokens
+    out property <length> card-width:
+        card-density == "Compact" ? 152px
+        : card-density == "Large" ? 214px
+        : 180px;
+    out property <length> poster-height:
+        card-density == "Compact" ? 196px
+        : card-density == "Large" ? 284px
+        : 234px;
+    out property <length> card-height: poster-height + 66px;
 }
 
 export global AppState {
     in-out property <int> active-tab: 0;
+    in-out property <bool> sidebar-collapsed: false;
     in-out property <string> search-query: "";
     in-out property <string> selected-server-filter: "All Servers";
     in-out property <string> sort-mode: "Title A-Z";
@@ -135,6 +246,8 @@ export global AppState {
     in property <[MediaCardData]> recent-items;
     in property <[MediaCardData]> movies-list;
     in property <[MediaCardData]> shows-list;
+    in property <[MediaCardData]> anime-list;
+    in property <[MediaCardData]> others-list;
     in property <[MediaCardData]> search-results;
     in property <[HistoryItemData]> history-list;
     in property <[ServerItemData]> servers-list;
@@ -144,6 +257,8 @@ export global AppState {
     in-out property <PlayerState> player;
     in property <string> status-banner: "Ready";
     in property <bool> is-crawling: false;
+
+    // Settings & player style preferences
     in-out property <string> tmdb-api-key: "";
     in-out property <string> player-path: "";
     in-out property <string> download-dir: "";
@@ -151,6 +266,12 @@ export global AppState {
     in property <string> detected-player: "Searching...";
     in property <bool> builtin-player-available: false;
     in-out property <int> max-crawl-depth: 5;
+
+    in-out property <int> sub-font-size: 22;
+    in-out property <string> sub-color: "White";
+    in-out property <string> sub-bg-style: "Translucent Box";
+    in-out property <int> skip-seconds: 10;
+    in-out property <bool> autoplay-next: true;
 }
 
 export global Actions {
@@ -166,13 +287,26 @@ export global Actions {
     callback add-custom-player(string, string);
     callback close-external-picker();
     callback set-auto-launch-default(bool);
+
+    // MX-Style Built-in Player actions
     callback player-toggle-pause();
     callback player-seek(float);
     callback player-skip(float);
     callback player-set-volume(float);
+    callback player-toggle-mute();
+    callback player-set-brightness(float);
+    callback player-set-speed(float);
+    callback player-cycle-aspect();
+    callback player-toggle-loop();
+    callback player-select-audio(int);
+    callback player-select-subtitle(string);
+    callback player-load-subtitle-file(string);
+    callback player-adjust-sub-delay(float);
     callback player-next-episode();
     callback player-toggle-fullscreen();
     callback player-close();
+
+    // Downloads & Servers
     callback download-media(string);
     callback cancel-download(string);
     callback play-local-file(string);
@@ -181,6 +315,8 @@ export global Actions {
     callback index-server(string);
     callback index-all-servers();
     callback delete-server(string);
-    callback save-settings(string, string, string, int, bool);
+
+    // Settings & Theme persistence
+    callback save-all-settings();
     callback refresh-tmdb();
 }

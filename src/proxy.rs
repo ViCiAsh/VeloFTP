@@ -32,6 +32,7 @@ pub async fn start_proxy(storage: Storage) -> Result<u16> {
 
     let app = Router::new()
         .route("/stream/{media_id}", get(stream_media))
+        .route("/subtitle/{media_id}", get(stream_subtitle))
         .with_state(state);
 
     tokio::spawn(async move {
@@ -72,6 +73,29 @@ async fn stream_media(
         ServerKind::Ftp => {
             stream_ftp(&server, &item.remote_path, item.size_bytes, range_header).await
         }
+    }
+}
+
+async fn stream_subtitle(
+    State(state): State<Arc<ProxyState>>,
+    Path(media_id): Path<String>,
+) -> Response {
+    let Ok(Some(item)) = state.storage.get_media(&media_id) else {
+        return (StatusCode::NOT_FOUND, "Media item not found").into_response();
+    };
+    let Some(sub_path) = item.sidecar_subtitle_path.as_deref() else {
+        return (StatusCode::NOT_FOUND, "No sidecar subtitle").into_response();
+    };
+    let Ok(servers) = state.storage.list_servers() else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Storage error").into_response();
+    };
+    let Some(server) = servers.into_iter().find(|s| s.id == item.server_id) else {
+        return (StatusCode::NOT_FOUND, "Server not found").into_response();
+    };
+
+    match server.kind {
+        ServerKind::HttpIndex => stream_http(&state.http_client, &server, sub_path, None).await,
+        ServerKind::Ftp => stream_ftp(&server, sub_path, 0, None).await,
     }
 }
 

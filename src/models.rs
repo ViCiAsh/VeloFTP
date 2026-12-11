@@ -20,12 +20,10 @@ pub struct ServerConfig {
     pub id: String,
     pub name: String,
     pub kind: ServerKind,
-    /// For FTP: hostname or IP. For HTTP Index: base URL (e.g. http://172.16.50.4/movies/)
     pub host_or_url: String,
     pub port: Option<u16>,
     pub username: Option<String>,
     pub password: Option<String>,
-    /// Starting directory path (e.g. "/" for FTP, or "" / "/Movies" for HTTP)
     pub root_path: String,
     pub enabled: bool,
     pub last_indexed_ts: Option<i64>,
@@ -39,6 +37,17 @@ pub enum MediaKind {
     Other,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum MediaCategory {
+    #[default]
+    Auto,
+    Movie,
+    Series,
+    Anime,
+    Documentary,
+    Other,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaItem {
     pub id: String,
@@ -49,13 +58,42 @@ pub struct MediaItem {
     pub size_bytes: u64,
     pub extension: String,
     pub kind: MediaKind,
+    #[serde(default)]
+    pub category: MediaCategory,
     pub title: String,
     pub year: Option<u16>,
     pub season: Option<u16>,
     pub episode: Option<u16>,
     pub quality: Option<String>,
     pub tmdb_key: Option<String>,
+    #[serde(default)]
+    pub sidecar_subtitle_path: Option<String>,
     pub added_ts: i64,
+}
+
+impl MediaItem {
+    pub fn effective_category(&self, tmdb: Option<&TmdbMetadata>) -> MediaCategory {
+        if let Some(meta) = tmdb {
+            let genres_lower: Vec<String> = meta.genres.iter().map(|g| g.to_lowercase()).collect();
+            if genres_lower.iter().any(|g| g.contains("documentary")) {
+                return MediaCategory::Documentary;
+            }
+            if genres_lower.iter().any(|g| g.contains("animation"))
+                && (self.category == MediaCategory::Anime
+                    || meta.original_language.as_deref() == Some("ja"))
+            {
+                return MediaCategory::Anime;
+            }
+        }
+        match self.category {
+            MediaCategory::Auto => match self.kind {
+                MediaKind::Episode => MediaCategory::Series,
+                MediaKind::Other => MediaCategory::Other,
+                MediaKind::Movie => MediaCategory::Movie,
+            },
+            c => c,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,6 +106,8 @@ pub struct TmdbMetadata {
     pub release_year: Option<String>,
     pub rating: Option<f32>,
     pub genres: Vec<String>,
+    #[serde(default)]
+    pub original_language: Option<String>,
     pub poster_local_path: Option<String>,
     pub backdrop_local_path: Option<String>,
     pub fetched_ts: i64,
@@ -78,6 +118,10 @@ pub struct WatchHistoryEntry {
     pub media_id: String,
     pub title: String,
     pub subtitle: String,
+    #[serde(default)]
+    pub position_secs: f64,
+    #[serde(default)]
+    pub duration_secs: f64,
     pub watched_ts: i64,
 }
 
@@ -96,6 +140,17 @@ pub struct AppSettings {
     pub download_dir: String,
     pub auto_launch_windows_default: bool,
     pub custom_players: Vec<CustomPlayer>,
+    // Theme settings
+    pub theme_preset: String,
+    pub accent_override: String,
+    pub card_density: String,
+    pub corner_style: String,
+    // MX Player preferences
+    pub sub_font_size: i32,
+    pub sub_color: String,
+    pub sub_bg_style: String,
+    pub skip_seconds: i32,
+    pub autoplay_next: bool,
 }
 
 impl Default for AppSettings {
@@ -111,6 +166,15 @@ impl Default for AppSettings {
             download_dir: default_dl.to_string_lossy().to_string(),
             auto_launch_windows_default: true,
             custom_players: Vec::new(),
+            theme_preset: "Midnight Cinema".to_string(),
+            accent_override: "Theme Default".to_string(),
+            card_density: "Comfortable".to_string(),
+            corner_style: "Modern".to_string(),
+            sub_font_size: 22,
+            sub_color: "White".to_string(),
+            sub_bg_style: "Translucent Box".to_string(),
+            skip_seconds: 10,
+            autoplay_next: true,
         }
     }
 }

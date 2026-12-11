@@ -10,9 +10,11 @@ export component DetailModal inherits Rectangle {
     }
 
     Rectangle {
-        width: Math.min(parent.width - 64px, 840px);
-        height: Math.min(parent.height - 64px, 620px);
-        border-radius: 16px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: Math.min(parent.width - 32px, 860px);
+        height: Math.min(parent.height - 32px, 640px);
+        border-radius: Theme.radius-lg;
         background: Theme.surface;
         border-width: 1px;
         border-color: Theme.border-strong;
@@ -20,7 +22,6 @@ export component DetailModal inherits Rectangle {
 
         TouchArea {}
 
-        // Backdrop header art
         if AppState.detail.has-backdrop : Rectangle {
             x: 0px;
             y: 0px;
@@ -33,7 +34,7 @@ export component DetailModal inherits Rectangle {
                 height: 100%;
                 source: AppState.detail.backdrop;
                 image-fit: cover;
-                opacity: 0.28;
+                opacity: 0.3;
             }
 
             Rectangle {
@@ -44,18 +45,18 @@ export component DetailModal inherits Rectangle {
         }
 
         VerticalLayout {
-            padding: 24px;
+            padding: parent.width < 680px ? 16px : 24px;
             spacing: 16px;
 
             HorizontalLayout {
-                spacing: 22px;
+                spacing: 20px;
 
-                // Poster
-                Rectangle {
-                    width: 152px;
-                    height: 224px;
-                    border-radius: 10px;
-                    background: #0D111A;
+                // Hide large side poster on ultra-narrow windows so layout stays responsive
+                if root.width >= 580px : Rectangle {
+                    width: 148px;
+                    height: 220px;
+                    border-radius: Theme.radius-md;
+                    background: Theme.bg;
                     border-width: 1px;
                     border-color: Theme.border-strong;
                     clip: true;
@@ -70,21 +71,20 @@ export component DetailModal inherits Rectangle {
                     if !AppState.detail.has-poster : Rectangle {
                         width: 100%;
                         height: 100%;
-                        background: @linear-gradient(155deg, #1A2338 0%, #0D111A 100%);
+                        background: @linear-gradient(155deg, Theme.surface-elevated 0%, Theme.bg 100%);
 
                         Text {
-                            text: AppState.detail.is-show ? "SERIES" : "MOVIE";
+                            text: AppState.detail.category-badge;
                             color: Theme.accent-hover;
-                            font-size: 13px;
-                            font-weight: 700;
+                            font-size: 12px;
+                            font-weight: 800;
                             letter-spacing: 1.5px;
                         }
                     }
                 }
 
-                // Details
                 VerticalLayout {
-                    spacing: 10px;
+                    spacing: 9px;
                     horizontal-stretch: 1;
 
                     HorizontalLayout {
@@ -93,7 +93,7 @@ export component DetailModal inherits Rectangle {
                         Text {
                             text: AppState.detail.title;
                             color: Theme.text-primary;
-                            font-size: 24px;
+                            font-size: root.width < 680px ? 19px : 24px;
                             font-weight: 800;
                             wrap: word-wrap;
                             horizontal-stretch: 1;
@@ -108,29 +108,29 @@ export component DetailModal inherits Rectangle {
                     }
 
                     Text {
-                        text: AppState.detail.meta-line;
+                        text: "\{AppState.detail.category-badge}  •  \{AppState.detail.meta-line}";
                         color: Theme.accent-hover;
-                        font-size: 13px;
-                        font-weight: 600;
+                        font-size: 12.5px;
+                        font-weight: 700;
                     }
 
                     Text {
-                        text: "Source: \{AppState.detail.server-name}";
+                        text: "Server: \{AppState.detail.server-name}";
                         color: Theme.text-secondary;
                         font-size: 12px;
                     }
 
                     Text {
-                        text: AppState.detail.overview != "" ? AppState.detail.overview : "No synopsis available. Add a TMDB API key in Settings to fetch rich metadata and posters.";
+                        text: AppState.detail.overview != "" ? AppState.detail.overview : "No synopsis cached yet. Add a TMDB API key in Settings to fetch posters, synopses, and ratings.";
                         color: Theme.text-secondary;
-                        font-size: 13px;
+                        font-size: 12.5px;
                         wrap: word-wrap;
                     }
 
                     Rectangle { vertical-stretch: 1; }
 
-                    if !AppState.detail.is-show : HorizontalLayout {
-                        spacing: 10px;
+                    if !AppState.detail.is-show : FlexboxLayout {
+                        spacing: 8px;
 
                         AppButton {
                             label: "Watch Now";
@@ -177,14 +177,14 @@ export component DetailModal inherits Rectangle {
                 spacing: 10px;
                 vertical-stretch: 1;
 
-                HorizontalLayout {
+                FlexboxLayout {
                     spacing: 8px;
 
                     Text {
                         text: "Episodes";
                         color: Theme.text-primary;
                         font-size: 15px;
-                        font-weight: 700;
+                        font-weight: 800;
                         vertical-alignment: center;
                     }
 
@@ -204,7 +204,7 @@ export component DetailModal inherits Rectangle {
 
                         for ep in AppState.detail.episodes : Rectangle {
                             height: 54px;
-                            border-radius: 10px;
+                            border-radius: Theme.radius-md;
                             background: Theme.surface-elevated;
                             border-width: 1px;
                             border-color: Theme.border;
@@ -223,7 +223,7 @@ export component DetailModal inherits Rectangle {
                                         text: ep.label;
                                         color: Theme.text-primary;
                                         font-size: 13px;
-                                        font-weight: 600;
+                                        font-weight: 700;
                                     }
 
                                     Text {
@@ -245,7 +245,7 @@ export component DetailModal inherits Rectangle {
                                 }
 
                                 AppButton {
-                                    label: "Ext";
+                                    label: root.width >= 640px ? "Ext" : "";
                                     icon: @image-url("../assets/icons/external.svg");
                                     has-icon: true;
                                     variant: "secondary";

@@ -34,6 +34,8 @@ struct SearchHit {
     poster_path: Option<String>,
     #[serde(default)]
     backdrop_path: Option<String>,
+    #[serde(default)]
+    original_language: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -160,6 +162,7 @@ async fn fetch_and_cache(
         release_year,
         rating: hit.vote_average,
         genres,
+        original_language: hit.original_language,
         poster_local_path,
         backdrop_local_path,
         fetched_ts: now_unix_ts(),

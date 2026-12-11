@@ -10,19 +10,17 @@ export component AppButton inherits Rectangle {
     callback clicked();
 
     height: root.btn-height;
-    min-width: content-row.preferred-width + 26px;
-    border-radius: 9px;
+    min-width: content-row.preferred-width + (root.label == "" ? 18px : 26px);
+    border-radius: Theme.radius-sm;
     opacity: root.enabled ? 1.0 : 0.45;
 
     background: !root.enabled ? Theme.surface-elevated
         : root.variant == "primary"
-            ? (ta.has-hover
-                ? @linear-gradient(135deg, #638CFF 0%, #446CF0 100%)
-                : @linear-gradient(135deg, #4F7CFF 0%, #375EE3 100%))
+            ? (ta.has-hover ? Theme.accent-hover : Theme.accent)
         : root.variant == "danger"
             ? (ta.has-hover ? #EF444438 : #EF444420)
         : root.variant == "ghost"
-            ? (ta.has-hover ? #FFFFFF14 : transparent)
+            ? (ta.has-hover ? Theme.surface-hover : transparent)
         : (ta.has-hover ? Theme.surface-hover : Theme.surface-elevated);
 
     border-width: root.variant == "primary" ? 0px : 1px;
@@ -39,8 +37,8 @@ export component AppButton inherits Rectangle {
     }
 
     content-row := HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
+        padding-left: root.label == "" ? 9px : 14px;
+        padding-right: root.label == "" ? 9px : 14px;
         spacing: 7px;
         alignment: center;
 
@@ -61,7 +59,7 @@ export component AppButton inherits Rectangle {
             color: root.variant == "primary" ? #FFFFFF
                 : root.variant == "danger" ? Theme.danger
                 : Theme.text-primary;
-            font-size: 13px;
+            font-size: 12.5px;
             font-weight: 600;
             vertical-alignment: center;
         }

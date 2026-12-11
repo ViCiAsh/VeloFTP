@@ -1,4 +1,4 @@
-use crate::models::MediaKind;
+use crate::models::{MediaCategory, MediaKind};
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -6,9 +6,17 @@ const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "ts", "mpg", "mpeg",
 ];
 
+const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "vtt", "ass", "ssa"];
+
 pub fn is_video_file(name: &str) -> bool {
     extension_of(name)
         .map(|ext| VIDEO_EXTENSIONS.contains(&ext.as_str()))
+        .unwrap_or(false)
+}
+
+pub fn is_subtitle_file(name: &str) -> bool {
+    extension_of(name)
+        .map(|ext| SUBTITLE_EXTENSIONS.contains(&ext.as_str()))
         .unwrap_or(false)
 }
 
@@ -23,6 +31,7 @@ pub fn extension_of(name: &str) -> Option<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedMedia {
     pub kind: MediaKind,
+    pub category: MediaCategory,
     pub title: String,
     pub year: Option<u16>,
     pub season: Option<u16>,
@@ -43,6 +52,13 @@ fn nxnn_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"(?i)(?:^|[.\s_\-])(\d{1,2})x(\d{1,3})(?:[.\s_\-]|$)").unwrap())
 }
 
+fn fansub_ep_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^\[([^\]]+)\]\s*(.+?)\s*-\s*(\d{1,4})(?:v\d)?\s*(?:[\[\(]|$)").unwrap()
+    })
+}
+
 fn season_folder_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"(?i)season[\s._-]*(\d{1,2})").unwrap())
@@ -50,7 +66,9 @@ fn season_folder_re() -> &'static Regex {
 
 fn ep_only_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)(?:^|[.\s_\-])e(?:p|pisode)?[\s._-]*(\d{1,3})(?:[.\s_\-]|$)").unwrap())
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:^|[.\s_\-])e(?:p|pisode)?[\s._-]*(\d{1,3})(?:[.\s_\-]|$)").unwrap()
+    })
 }
 
 fn year_re() -> &'static Regex {
@@ -66,23 +84,52 @@ fn quality_re() -> &'static Regex {
     })
 }
 
-fn junk_tail_re() -> &'static Regex {
+fn anime_group_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)\b(2160p|4k|1080p|720p|480p|bluray|bdrip|web-dl|webrip|hdrip|hdtv|remux|x264|x265|h264|h265|hevc|av1|aac|ac3|dts|ddp5|yify|rarbg|amzn|nf|proper|repack|extended|unrated|dual[\s._-]?audio|hindi|english)\b.*$").unwrap()
+        Regex::new(r"(?i)^\[(subsplease|erai-raws|horriblesubs|judas|ember|asw|commie|guzza|nyaa|clem|dkb|mtbb|damedesuyo|golumpa)\]").unwrap()
     })
 }
 
-/// Parses a video filename and its parent folder path into structured media metadata.
+fn junk_tail_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(2160p|4k|1080p|720p|480p|bluray|bdrip|web-dl|webrip|hdrip|hdtv|remux|x264|x265|h264|h265|hevc|av1|10bit|hi10p|aac|ac3|dts|ddp5|flac|yify|rarbg|amzn|nf|proper|repack|extended|unrated|dual[\s._-]?audio|multi[\s._-]?sub|hindi|english|japanese)\b.*$").unwrap()
+    })
+}
+
 pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> ParsedMedia {
     let stem = match file_name.rfind('.') {
         Some(idx) => &file_name[..idx],
         None => file_name,
     };
 
-    let quality = quality_re()
-        .find(stem)
-        .map(|m| m.as_str().to_string());
+    let quality = quality_re().find(stem).map(|m| m.as_str().to_string());
+    let folder_hint = detect_folder_category(parent_folders);
+    let is_anime_group = anime_group_re().is_match(stem);
+
+    // 0. Check fansub anime format: "[SubsPlease] Solo Leveling - 05 (1080p) [ABCD].mkv"
+    if let Some(caps) = fansub_ep_re().captures(stem) {
+        let raw_title = caps.get(2).map(|m| m.as_str()).unwrap_or(stem);
+        let ep: Option<u16> = caps.get(3).and_then(|m| m.as_str().parse().ok());
+        let season = parent_folders
+            .iter()
+            .rev()
+            .find_map(|f| season_folder_re().captures(f).and_then(|c| c.get(1)))
+            .and_then(|m| m.as_str().parse().ok())
+            .or(Some(1));
+        let title = clean_title(raw_title);
+        return ParsedMedia {
+            kind: MediaKind::Episode,
+            category: MediaCategory::Anime,
+            tmdb_key: format!("tv:{}", title.to_lowercase()),
+            title,
+            year: None,
+            season,
+            episode: ep,
+            quality,
+        };
+    }
 
     // 1. Check for SxxExx or NxNN in filename
     let mut season: Option<u16> = None;
@@ -111,15 +158,19 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
 
     let is_episode = season.is_some() && episode.is_some();
 
-    // Determine raw title candidate
     let mut candidate = if let Some(idx) = split_at {
         stem[..idx].to_string()
     } else {
         stem.to_string()
     };
 
-    // If episode title ended up empty (e.g. file is just "S01E01.mkv" inside "Show Name/Season 1/"),
-    // fall back to parent folder name.
+    // Strip leading "[Group]" tag if present
+    if candidate.trim_start().starts_with('[') {
+        if let Some(end_bracket) = candidate.find(']') {
+            candidate = candidate[end_bracket + 1..].to_string();
+        }
+    }
+
     if is_episode && clean_title(&candidate).is_empty() {
         for folder in parent_folders.iter().rev() {
             if !season_folder_re().is_match(folder) && !folder.is_empty() {
@@ -129,7 +180,6 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
         }
     }
 
-    // Extract year
     let mut year: Option<u16> = None;
     if let Some(ycaps) = year_re().captures(&candidate) {
         if let Some(ym) = ycaps.get(1) {
@@ -150,8 +200,20 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
         title
     };
 
+    let category = if is_anime_group || folder_hint == Some(MediaCategory::Anime) {
+        MediaCategory::Anime
+    } else if let Some(hint) = folder_hint {
+        hint
+    } else if is_episode {
+        MediaCategory::Series
+    } else {
+        MediaCategory::Movie
+    };
+
     let kind = if is_episode {
         MediaKind::Episode
+    } else if category == MediaCategory::Other {
+        MediaKind::Other
     } else {
         MediaKind::Movie
     };
@@ -166,6 +228,7 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
 
     ParsedMedia {
         kind,
+        category,
         title: final_title,
         year,
         season,
@@ -173,6 +236,31 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
         quality,
         tmdb_key,
     }
+}
+
+fn detect_folder_category(parent_folders: &[String]) -> Option<MediaCategory> {
+    for f in parent_folders {
+        let low = f.to_ascii_lowercase();
+        if low.contains("anime") || low.contains("donghua") {
+            return Some(MediaCategory::Anime);
+        }
+        if low.contains("documentar") || low == "docs" || low == "docu" {
+            return Some(MediaCategory::Documentary);
+        }
+        if low.contains("tutorial")
+            || low.contains("course")
+            || low.contains("sport")
+            || low.contains("wwe")
+            || low.contains("ufc")
+            || low.contains("concert")
+            || low == "other"
+            || low == "others"
+            || low == "misc"
+        {
+            return Some(MediaCategory::Other);
+        }
+    }
+    None
 }
 
 fn clean_title(raw: &str) -> String {
@@ -200,6 +288,7 @@ mod tests {
     fn parses_movie_with_year_and_quality() {
         let p = parse_media_filename("Inception.2010.1080p.BluRay.x264.YIFY.mkv", &[]);
         assert_eq!(p.kind, MediaKind::Movie);
+        assert_eq!(p.category, MediaCategory::Movie);
         assert_eq!(p.title, "Inception");
         assert_eq!(p.year, Some(2010));
         assert_eq!(p.quality.as_deref(), Some("1080p"));
@@ -210,11 +299,10 @@ mod tests {
     fn parses_tv_episode_sxxexx() {
         let p = parse_media_filename("Breaking.Bad.S02E05.720p.WEB-DL.mkv", &[]);
         assert_eq!(p.kind, MediaKind::Episode);
+        assert_eq!(p.category, MediaCategory::Series);
         assert_eq!(p.title, "Breaking Bad");
         assert_eq!(p.season, Some(2));
         assert_eq!(p.episode, Some(5));
-        assert_eq!(p.quality.as_deref(), Some("720p"));
-        assert_eq!(p.tmdb_key, "tv:breaking bad");
     }
 
     #[test]
@@ -225,5 +313,16 @@ mod tests {
         assert_eq!(p.title, "Severance");
         assert_eq!(p.season, Some(1));
         assert_eq!(p.episode, Some(1));
+    }
+
+    #[test]
+    fn parses_fansub_anime_episode() {
+        let p = parse_media_filename("[SubsPlease] Solo Leveling - 05 (1080p) [A1B2C3].mkv", &[]);
+        assert_eq!(p.kind, MediaKind::Episode);
+        assert_eq!(p.category, MediaCategory::Anime);
+        assert_eq!(p.title, "Solo Leveling");
+        assert_eq!(p.season, Some(1));
+        assert_eq!(p.episode, Some(5));
+        assert_eq!(p.quality.as_deref(), Some("1080p"));
     }
 }

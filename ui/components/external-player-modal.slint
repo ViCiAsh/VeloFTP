@@ -1,6 +1,7 @@
-import { CheckBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Theme, AppState, Actions } from "../globals.slint";
 import { AppButton } from "app-button.slint";
+import { StyledInput, StyledToggle } from "controls.slint";
 
 export component ExternalPlayerModal inherits Rectangle {
     background: #000000B8;
@@ -13,9 +14,11 @@ export component ExternalPlayerModal inherits Rectangle {
     }
 
     Rectangle {
-        width: Math.min(parent.width - 64px, 560px);
-        height: Math.min(parent.height - 64px, 520px);
-        border-radius: 16px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: Math.min(parent.width - 32px, 560px);
+        height: Math.min(parent.height - 32px, 530px);
+        border-radius: Theme.radius-lg;
         background: Theme.surface;
         border-width: 1px;
         border-color: Theme.border-strong;
@@ -27,7 +30,6 @@ export component ExternalPlayerModal inherits Rectangle {
             padding: 22px;
             spacing: 14px;
 
-            // Header
             HorizontalLayout {
                 spacing: 12px;
 
@@ -39,7 +41,7 @@ export component ExternalPlayerModal inherits Rectangle {
                         text: "Play in External App";
                         color: Theme.text-primary;
                         font-size: 18px;
-                        font-weight: 700;
+                        font-weight: 800;
                     }
 
                     Text {
@@ -58,38 +60,37 @@ export component ExternalPlayerModal inherits Rectangle {
                 }
             }
 
-            // Windows default auto-launch toggle
             Rectangle {
-                height: 40px;
-                border-radius: 9px;
+                height: 42px;
+                border-radius: Theme.radius-sm;
                 background: Theme.surface-elevated;
                 border-width: 1px;
                 border-color: Theme.border;
 
                 HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    alignment: start;
 
-                    CheckBox {
-                        text: "Auto-open Windows default player when supported";
-                        checked: AppState.auto-launch-windows-default;
-                        toggled => {
-                            Actions.set-auto-launch-default(self.checked);
+                    StyledToggle {
+                        label: "Auto-open Windows default player when supported";
+                        checked <=> AppState.auto-launch-windows-default;
+                        toggled(val) => {
+                            Actions.set-auto-launch-default(val);
                         }
                     }
                 }
             }
 
-            // Detected video apps list
             if AppState.external-picker.apps.length == 0 : Rectangle {
-                height: 120px;
-                border-radius: 10px;
+                height: 110px;
+                border-radius: Theme.radius-md;
                 background: Theme.surface-elevated;
 
                 Text {
                     text: "No supported external video players detected.\nAdd a player .exe below (e.g. VLC, MPV, PotPlayer).";
                     color: Theme.text-secondary;
-                    font-size: 13px;
+                    font-size: 12.5px;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -103,7 +104,7 @@ export component ExternalPlayerModal inherits Rectangle {
 
                     for app in AppState.external-picker.apps : Rectangle {
                         height: 60px;
-                        border-radius: 10px;
+                        border-radius: Theme.radius-md;
                         background: app-ta.has-hover && app.supports-stream ? Theme.surface-hover : Theme.surface-elevated;
                         border-width: 1px;
                         border-color: app.is-windows-default ? Theme.accent : Theme.border;
@@ -191,9 +192,8 @@ export component ExternalPlayerModal inherits Rectangle {
                 }
             }
 
-            // Add custom player inline
             Rectangle {
-                border-radius: 10px;
+                border-radius: Theme.radius-md;
                 background: Theme.surface-elevated;
                 border-width: 1px;
                 border-color: Theme.border;
@@ -206,28 +206,30 @@ export component ExternalPlayerModal inherits Rectangle {
                         text: "Add Custom Player";
                         color: Theme.text-primary;
                         font-size: 12px;
-                        font-weight: 600;
+                        font-weight: 700;
                     }
 
                     HorizontalLayout {
                         spacing: 8px;
 
-                        LineEdit {
+                        StyledInput {
                             width: 130px;
-                            placeholder-text: "Name (e.g. MPV)";
+                            input-height: 34px;
+                            placeholder: "Name (e.g. MPV)";
                             text <=> root.custom-name;
                         }
 
-                        LineEdit {
+                        StyledInput {
                             horizontal-stretch: 1;
-                            placeholder-text: "Full path to player .exe";
+                            input-height: 34px;
+                            placeholder: "Full path to player .exe";
                             text <=> root.custom-path;
                         }
 
                         AppButton {
                             label: "Add";
                             variant: "primary";
-                            btn-height: 32px;
+                            btn-height: 34px;
                             clicked => {
                                 Actions.add-custom-player(root.custom-name, root.custom-path);
                                 root.custom-name = "";

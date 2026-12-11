@@ -1,8 +1,10 @@
+use crate::subtitles::{active_subtitle_at, parse_subtitles, SubtitleCue};
 use anyhow::{anyhow, Context, Result};
 use rodio::source::Source;
 use rodio::{ChannelCount, DeviceSinkBuilder, Player as AudioPlayer, Sample, SampleRate};
 use serde::Deserialize;
 use slint::{Rgb8Pixel, SharedPixelBuffer};
+use std::collections::HashMap;
 use std::io::Read;
 use std::num::{NonZeroU16, NonZeroU32};
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -17,10 +19,24 @@ const SAMPLE_RATE: u32 = 44_100;
 const CHANNELS: u16 = 2;
 const TARGET_FPS: f64 = 24.0;
 
+#[derive(Debug, Clone)]
+pub struct TrackChoice {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MediaTechInfo {
+    pub badge: String,
+    pub audio_tracks: Vec<TrackChoice>,
+    pub subtitle_tracks: Vec<TrackChoice>,
+}
+
 #[derive(Clone)]
 pub struct PlaybackCallbacks {
     pub on_frame: Arc<dyn Fn(SharedPixelBuffer<Rgb8Pixel>) + Send + Sync>,
-    pub on_progress: Arc<dyn Fn(f64, f64) + Send + Sync>,
+    pub on_progress: Arc<dyn Fn(f64, f64, String) + Send + Sync>,
+    pub on_tracks: Arc<dyn Fn(MediaTechInfo) + Send + Sync>,
     pub on_state: Arc<dyn Fn(bool, String) + Send + Sync>,
     pub on_ended: Arc<dyn Fn() + Send + Sync>,
 }
@@ -28,12 +44,22 @@ pub struct PlaybackCallbacks {
 struct SessionState {
     generation: u64,
     url: String,
-    title: String,
+    sidecar_sub_url: Option<String>,
     duration_secs: f64,
     width: u32,
     height: u32,
+    has_audio: bool,
+    audio_track_count: usize,
+    selected_audio_idx: usize,
+    speed: f64,
     paused: Arc<AtomicBool>,
+    loop_playback: bool,
     volume: f32,
+    muted: bool,
+    sub_enabled: bool,
+    selected_sub_id: String,
+    sub_delay_secs: f64,
+    sub_cues: Arc<Mutex<Vec<SubtitleCue>>>,
     audio_samples_played: Arc<AtomicU64>,
     base_seek_secs: f64,
     audio_child: Option<Child>,
@@ -53,12 +79,22 @@ impl BuiltinPlayer {
             state: Arc::new(Mutex::new(SessionState {
                 generation: 0,
                 url: String::new(),
-                title: String::new(),
+                sidecar_sub_url: None,
                 duration_secs: 0.0,
                 width: 960,
                 height: 540,
+                has_audio: true,
+                audio_track_count: 0,
+                selected_audio_idx: 0,
+                speed: 1.0,
                 paused: Arc::new(AtomicBool::new(false)),
+                loop_playback: false,
                 volume: 1.0,
+                muted: false,
+                sub_enabled: true,
+                selected_sub_id: "off".to_string(),
+                sub_delay_secs: 0.0,
+                sub_cues: Arc::new(Mutex::new(Vec::new())),
                 audio_samples_played: Arc::new(AtomicU64::new(0)),
                 base_seek_secs: 0.0,
                 audio_child: None,
@@ -70,8 +106,9 @@ impl BuiltinPlayer {
     }
 
     pub fn is_available() -> bool {
-        Command::new("ffmpeg")
-            .arg("-version")
+        let mut cmd = Command::new("ffmpeg");
+        configure_no_window(&mut cmd);
+        cmd.arg("-version")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
@@ -79,15 +116,26 @@ impl BuiltinPlayer {
             .unwrap_or(false)
     }
 
-    pub fn open(&self, url: String, title: String, callbacks: PlaybackCallbacks) {
+    pub fn open(
+        &self,
+        url: String,
+        title: String,
+        sidecar_sub_url: Option<String>,
+        start_at_secs: f64,
+        callbacks: PlaybackCallbacks,
+    ) {
         self.stop();
 
         let generation = {
             let mut st = self.state.lock().unwrap();
             st.generation += 1;
             st.url = url.clone();
-            st.title = title.clone();
-            st.base_seek_secs = 0.0;
+            st.sidecar_sub_url = sidecar_sub_url.clone();
+            st.base_seek_secs = start_at_secs.max(0.0);
+            st.selected_audio_idx = 0;
+            st.speed = 1.0;
+            st.sub_delay_secs = 0.0;
+            st.sub_cues.lock().unwrap().clear();
             st.paused.store(false, Ordering::Relaxed);
             st.generation
         };
@@ -95,14 +143,18 @@ impl BuiltinPlayer {
         let state_arc = self.state.clone();
         std::thread::spawn(move || {
             (callbacks.on_state)(true, format!("Loading {title}..."));
-            let probe = probe_media(&url).unwrap_or(ProbeInfo {
-                duration_secs: 0.0,
-                width: 960,
-                height: 540,
-                has_audio: true,
+            let probe = probe_media(&url, sidecar_sub_url.as_deref()).unwrap_or_else(|_| {
+                ProbeInfo::fallback(sidecar_sub_url.as_deref())
             });
 
-            {
+            let default_sub = probe
+                .subtitle_tracks
+                .iter()
+                .find(|t| t.id != "off")
+                .map(|t| t.id.clone())
+                .unwrap_or_else(|| "off".to_string());
+
+            let cues_ref = {
                 let mut st = state_arc.lock().unwrap();
                 if st.generation != generation {
                     return;
@@ -110,9 +162,30 @@ impl BuiltinPlayer {
                 st.duration_secs = probe.duration_secs;
                 st.width = probe.width;
                 st.height = probe.height;
+                st.has_audio = probe.has_audio;
+                st.audio_track_count = probe.audio_tracks.len();
+                st.selected_sub_id = default_sub.clone();
+                st.sub_enabled = default_sub != "off";
+                st.sub_cues.clone()
+            };
+
+            (callbacks.on_tracks)(MediaTechInfo {
+                badge: probe.tech_badge.clone(),
+                audio_tracks: probe.audio_tracks,
+                subtitle_tracks: probe.subtitle_tracks,
+            });
+
+            if default_sub != "off" {
+                spawn_subtitle_loader(url.clone(), sidecar_sub_url, default_sub, cues_ref);
             }
 
-            if let Err(e) = start_streams(state_arc, generation, 0.0, probe.has_audio, &callbacks) {
+            let start_pos = if probe.duration_secs > 10.0 && start_at_secs < probe.duration_secs - 15.0 {
+                start_at_secs.max(0.0)
+            } else {
+                0.0
+            };
+
+            if let Err(e) = start_streams(state_arc, generation, start_pos, &callbacks) {
                 (callbacks.on_state)(false, format!("Playback error: {e}"));
             }
         });
@@ -136,13 +209,89 @@ impl BuiltinPlayer {
         let clamped = vol.clamp(0.0, 1.5);
         let mut st = self.state.lock().unwrap();
         st.volume = clamped;
+        let effective = if st.muted { 0.0 } else { clamped };
         if let Some(ap) = st.audio_player.as_ref() {
-            ap.set_volume(clamped);
+            ap.set_volume(effective);
         }
     }
 
+    pub fn set_muted(&self, muted: bool) {
+        let mut st = self.state.lock().unwrap();
+        st.muted = muted;
+        let effective = if muted { 0.0 } else { st.volume };
+        if let Some(ap) = st.audio_player.as_ref() {
+            ap.set_volume(effective);
+        }
+    }
+
+    pub fn set_loop(&self, enabled: bool) {
+        self.state.lock().unwrap().loop_playback = enabled;
+    }
+
+    pub fn set_speed(&self, speed: f64, callbacks: PlaybackCallbacks) {
+        let clamped = speed.clamp(0.5, 2.0);
+        let pos = self.current_position_secs();
+        {
+            let mut st = self.state.lock().unwrap();
+            st.speed = clamped;
+        }
+        self.seek(pos, callbacks);
+    }
+
+    pub fn select_audio_track(&self, idx: usize, callbacks: PlaybackCallbacks) {
+        let pos = self.current_position_secs();
+        {
+            let mut st = self.state.lock().unwrap();
+            if idx < st.audio_track_count {
+                st.selected_audio_idx = idx;
+            }
+        }
+        self.seek(pos, callbacks);
+    }
+
+    pub fn select_subtitle_track(&self, sub_id: &str) {
+        let (url, sidecar, cues_ref) = {
+            let mut st = self.state.lock().unwrap();
+            st.selected_sub_id = sub_id.to_string();
+            st.sub_enabled = sub_id != "off";
+            st.sub_cues.lock().unwrap().clear();
+            (st.url.clone(), st.sidecar_sub_url.clone(), st.sub_cues.clone())
+        };
+        if sub_id != "off" && !url.is_empty() {
+            spawn_subtitle_loader(url, sidecar, sub_id.to_string(), cues_ref);
+        }
+    }
+
+    pub fn load_external_subtitle_file(&self, file_path: &str) -> Result<String> {
+        let p = std::path::Path::new(file_path.trim().trim_matches('"'));
+        if !p.is_file() {
+            return Err(anyhow!("Subtitle file not found: {}", p.display()));
+        }
+        let label = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("External Subtitle")
+            .to_string();
+        let id = format!("file:{}", p.display());
+        let cues_ref = {
+            let mut st = self.state.lock().unwrap();
+            st.selected_sub_id = id.clone();
+            st.sub_enabled = true;
+            st.sub_cues.lock().unwrap().clear();
+            st.sub_cues.clone()
+        };
+        spawn_subtitle_loader(String::new(), None, id, cues_ref);
+        Ok(label)
+    }
+
+    pub fn adjust_subtitle_delay(&self, delta_secs: f64) -> f64 {
+        let mut st = self.state.lock().unwrap();
+        st.sub_delay_secs = ((st.sub_delay_secs + delta_secs) * 10.0).round() / 10.0;
+        st.sub_delay_secs
+    }
+
     pub fn seek(&self, target_secs: f64, callbacks: PlaybackCallbacks) {
-        let (url, duration, generation) = {
+        let (seek_to, generation) = {
             let mut st = self.state.lock().unwrap();
             if st.url.is_empty() {
                 return;
@@ -150,19 +299,18 @@ impl BuiltinPlayer {
             kill_children(&mut st);
             st.generation += 1;
             let clamped = if st.duration_secs > 0.0 {
-                target_secs.clamp(0.0, (st.duration_secs - 1.0).max(0.0))
+                target_secs.clamp(0.0, (st.duration_secs - 0.5).max(0.0))
             } else {
                 target_secs.max(0.0)
             };
             st.base_seek_secs = clamped;
             st.paused.store(false, Ordering::Relaxed);
-            (st.url.clone(), clamped, st.generation)
+            (clamped, st.generation)
         };
 
         let state_arc = self.state.clone();
         std::thread::spawn(move || {
-            let has_audio = probe_media(&url).map(|p| p.has_audio).unwrap_or(true);
-            if let Err(e) = start_streams(state_arc, generation, duration, has_audio, &callbacks) {
+            if let Err(e) = start_streams(state_arc, generation, seek_to, &callbacks) {
                 (callbacks.on_state)(false, format!("Seek error: {e}"));
             }
         });
@@ -171,7 +319,8 @@ impl BuiltinPlayer {
     pub fn current_position_secs(&self) -> f64 {
         let st = self.state.lock().unwrap();
         let samples = st.audio_samples_played.load(Ordering::Relaxed);
-        st.base_seek_secs + (samples as f64 / (SAMPLE_RATE as f64 * CHANNELS as f64))
+        let raw_elapsed = samples as f64 / (SAMPLE_RATE as f64 * CHANNELS as f64);
+        st.base_seek_secs + raw_elapsed * st.speed
     }
 
     pub fn stop(&self) {
@@ -196,36 +345,92 @@ fn kill_children(st: &mut SessionState) {
     }
 }
 
+fn spawn_subtitle_loader(
+    media_url: String,
+    sidecar_url: Option<String>,
+    sub_id: String,
+    cues_ref: Arc<Mutex<Vec<SubtitleCue>>>,
+) {
+    std::thread::spawn(move || {
+        let mut cmd = Command::new("ffmpeg");
+        configure_no_window(&mut cmd);
+
+        if let Some(idx_str) = sub_id.strip_prefix("emb:") {
+            let map_spec = format!("0:s:{idx_str}");
+            cmd.args(["-loglevel", "error", "-i", &media_url, "-map", &map_spec, "-f", "srt", "-"]);
+        } else if sub_id == "sidecar" {
+            let Some(s_url) = sidecar_url else { return };
+            cmd.args(["-loglevel", "error", "-i", &s_url, "-f", "srt", "-"]);
+        } else if let Some(path) = sub_id.strip_prefix("file:") {
+            if let Ok(raw) = std::fs::read_to_string(path) {
+                let parsed = parse_subtitles(&raw);
+                if !parsed.is_empty() {
+                    *cues_ref.lock().unwrap() = parsed;
+                    return;
+                }
+            }
+            cmd.args(["-loglevel", "error", "-i", path, "-f", "srt", "-"]);
+        } else {
+            return;
+        }
+
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                let parsed = parse_subtitles(&text);
+                *cues_ref.lock().unwrap() = parsed;
+            }
+        }
+    });
+}
+
 fn start_streams(
     state_arc: Arc<Mutex<SessionState>>,
     generation: u64,
     seek_secs: f64,
-    has_audio: bool,
     callbacks: &PlaybackCallbacks,
 ) -> Result<()> {
-    let (url, width, height, duration_secs, volume, paused, samples_counter) = {
+    let (
+        url,
+        width,
+        height,
+        duration_secs,
+        has_audio,
+        audio_idx,
+        speed,
+        effective_vol,
+        paused,
+        samples_counter,
+        cues_ref,
+    ) = {
         let st = state_arc.lock().unwrap();
         if st.generation != generation {
             return Ok(());
         }
         st.audio_samples_played.store(0, Ordering::Relaxed);
+        let eff_vol = if st.muted { 0.0 } else { st.volume };
         (
             st.url.clone(),
             st.width,
             st.height,
             st.duration_secs,
-            st.volume,
+            st.has_audio,
+            st.selected_audio_idx,
+            st.speed,
+            eff_vol,
             st.paused.clone(),
             st.audio_samples_played.clone(),
+            st.sub_cues.clone(),
         )
     };
 
     let seek_arg = format!("{seek_secs:.3}");
 
-    // Spawn audio ffmpeg if stream has audio
     if has_audio {
         let mut acmd = Command::new("ffmpeg");
         configure_no_window(&mut acmd);
+        let map_arg = format!("0:a:{audio_idx}?");
+        let atempo_arg = format!("atempo={speed:.2}");
         acmd.args([
             "-loglevel",
             "error",
@@ -233,7 +438,11 @@ fn start_streams(
             &seek_arg,
             "-i",
             &url,
+            "-map",
+            &map_arg,
             "-vn",
+            "-filter:a",
+            &atempo_arg,
             "-f",
             "f32le",
             "-ac",
@@ -249,7 +458,7 @@ fn start_streams(
             if let Some(astdout) = achild.stdout.take() {
                 if let Ok(sink_handle) = DeviceSinkBuilder::open_default_sink() {
                     let player = AudioPlayer::connect_new(&sink_handle.mixer());
-                    player.set_volume(volume);
+                    player.set_volume(effective_vol);
                     let src = PcmStreamSource::new(astdout, samples_counter.clone());
                     player.append(src);
 
@@ -268,7 +477,6 @@ fn start_streams(
         }
     }
 
-    // Spawn video ffmpeg
     let mut vcmd = Command::new("ffmpeg");
     configure_no_window(&mut vcmd);
     let scale_filter = format!("scale={width}:{height}");
@@ -339,37 +547,58 @@ fn start_streams(
             break;
         }
 
-        let frame_pts = frame_idx as f64 / TARGET_FPS;
+        // Media seconds advanced since seek_secs
+        let frame_media_pts = frame_idx as f64 / TARGET_FPS;
         frame_idx += 1;
 
-        let clock_secs = if has_audio {
+        let media_clock = if has_audio {
             let samples = samples_counter.load(Ordering::Relaxed);
-            samples as f64 / (SAMPLE_RATE as f64 * CHANNELS as f64)
+            let wall_audio = samples as f64 / (SAMPLE_RATE as f64 * CHANNELS as f64);
+            wall_audio * speed
         } else {
             wall_start
                 .elapsed()
                 .saturating_sub(paused_accum)
                 .as_secs_f64()
+                * speed
         };
 
-        let ahead = frame_pts - clock_secs;
-        if ahead > 0.004 && ahead < 2.0 {
-            std::thread::sleep(Duration::from_secs_f64(ahead));
-        } else if ahead < -0.15 {
-            // Drop frame to catch up with audio
+        let ahead_media = frame_media_pts - media_clock;
+        let ahead_wall = ahead_media / speed;
+        if ahead_wall > 0.004 && ahead_wall < 2.0 {
+            std::thread::sleep(Duration::from_secs_f64(ahead_wall));
+        } else if ahead_wall < -0.15 {
             continue;
         }
 
         let pixel_buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(&buf, width, height);
         (callbacks.on_frame)(pixel_buf);
 
-        if last_progress.elapsed() >= Duration::from_millis(250) {
+        if last_progress.elapsed() >= Duration::from_millis(120) {
             last_progress = Instant::now();
-            (callbacks.on_progress)(seek_secs + clock_secs, duration_secs);
+            let current_pos = seek_secs + media_clock;
+            let (sub_on, sub_delay) = {
+                let st = state_arc.lock().unwrap();
+                (st.sub_enabled, st.sub_delay_secs)
+            };
+            let sub_line = if sub_on {
+                let cues = cues_ref.lock().unwrap();
+                active_subtitle_at(&cues, current_pos - sub_delay)
+            } else {
+                String::new()
+            };
+            (callbacks.on_progress)(current_pos, duration_secs, sub_line);
         }
     }
 
-    if state_arc.lock().unwrap().generation == generation {
+    let should_loop = {
+        let st = state_arc.lock().unwrap();
+        st.generation == generation && st.loop_playback
+    };
+
+    if should_loop {
+        let _ = start_streams(state_arc, generation, 0.0, callbacks);
+    } else if state_arc.lock().unwrap().generation == generation {
         (callbacks.on_ended)();
     }
 
@@ -381,6 +610,36 @@ struct ProbeInfo {
     width: u32,
     height: u32,
     has_audio: bool,
+    tech_badge: String,
+    audio_tracks: Vec<TrackChoice>,
+    subtitle_tracks: Vec<TrackChoice>,
+}
+
+impl ProbeInfo {
+    fn fallback(sidecar_url: Option<&str>) -> Self {
+        let mut subs = vec![TrackChoice {
+            id: "off".to_string(),
+            label: "Off".to_string(),
+        }];
+        if sidecar_url.is_some() {
+            subs.push(TrackChoice {
+                id: "sidecar".to_string(),
+                label: "Server Sidecar (.SRT)".to_string(),
+            });
+        }
+        Self {
+            duration_secs: 0.0,
+            width: 960,
+            height: 540,
+            has_audio: true,
+            tech_badge: "HD Stream".to_string(),
+            audio_tracks: vec![TrackChoice {
+                id: "0".to_string(),
+                label: "Track 1 (Default)".to_string(),
+            }],
+            subtitle_tracks: subs,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -402,12 +661,18 @@ struct FfprobeStream {
     #[serde(default)]
     codec_type: Option<String>,
     #[serde(default)]
+    codec_name: Option<String>,
+    #[serde(default)]
     width: Option<u32>,
     #[serde(default)]
     height: Option<u32>,
+    #[serde(default)]
+    channels: Option<u32>,
+    #[serde(default)]
+    tags: HashMap<String, String>,
 }
 
-fn probe_media(url: &str) -> Result<ProbeInfo> {
+fn probe_media(url: &str, sidecar_url: Option<&str>) -> Result<ProbeInfo> {
     let mut cmd = Command::new("ffprobe");
     configure_no_window(&mut cmd);
     let out = cmd
@@ -431,24 +696,88 @@ fn probe_media(url: &str) -> Result<ProbeInfo> {
 
     let mut src_w = 1280u32;
     let mut src_h = 720u32;
-    let mut has_audio = false;
+    let mut vcodec = String::from("VIDEO");
+    let mut audio_tracks = Vec::new();
+    let mut subtitle_tracks = vec![TrackChoice {
+        id: "off".to_string(),
+        label: "Off".to_string(),
+    }];
+
+    if sidecar_url.is_some() {
+        subtitle_tracks.push(TrackChoice {
+            id: "sidecar".to_string(),
+            label: "Server Subtitle (.SRT)".to_string(),
+        });
+    }
+
+    let mut audio_ord = 0usize;
+    let mut sub_ord = 0usize;
 
     for s in parsed.streams {
+        let lang = s
+            .tags
+            .get("language")
+            .or_else(|| s.tags.get("LANGUAGE"))
+            .map(|l| l.to_uppercase())
+            .unwrap_or_else(|| "UND".to_string());
+        let title_tag = s
+            .tags
+            .get("title")
+            .or_else(|| s.tags.get("TITLE"))
+            .cloned()
+            .unwrap_or_default();
+        let codec = s
+            .codec_name
+            .as_deref()
+            .unwrap_or("unknown")
+            .to_uppercase();
+
         match s.codec_type.as_deref() {
             Some("video") => {
                 if let (Some(w), Some(h)) = (s.width, s.height) {
                     if w > 0 && h > 0 {
                         src_w = w;
                         src_h = h;
+                        vcodec = codec;
                     }
                 }
             }
-            Some("audio") => has_audio = true,
+            Some("audio") => {
+                let ch = s.channels.map(|c| format!("{c}ch")).unwrap_or_default();
+                let label = if title_tag.is_empty() {
+                    format!("Audio {} • {lang} ({codec} {ch})", audio_ord + 1)
+                } else {
+                    format!("{} • {lang} ({codec})", title_tag)
+                };
+                audio_tracks.push(TrackChoice {
+                    id: audio_ord.to_string(),
+                    label: label.trim().to_string(),
+                });
+                audio_ord += 1;
+            }
+            Some("subtitle") => {
+                // Skip bitmap-only PGS/DVD subtitles that can't be converted to text SRT
+                let is_bitmap = codec.contains("PGS") || codec.contains("DVD_SUB");
+                if !is_bitmap {
+                    let label = if title_tag.is_empty() {
+                        format!("Sub {} • {lang} ({codec})", sub_ord + 1)
+                    } else {
+                        format!("{} • {lang}", title_tag)
+                    };
+                    subtitle_tracks.push(TrackChoice {
+                        id: format!("emb:{sub_ord}"),
+                        label,
+                    });
+                }
+                sub_ord += 1;
+            }
             _ => {}
         }
     }
 
-    // Cap to max 1280x720 keeping aspect ratio and even dimensions
+    let has_audio = !audio_tracks.is_empty();
+    let tech_badge = format!("{src_w}×{src_h} • {vcodec}");
+
     let scale = (1280.0 / src_w as f64).min(720.0 / src_h as f64).min(1.0);
     let mut w = ((src_w as f64 * scale).round() as u32).max(2);
     let mut h = ((src_h as f64 * scale).round() as u32).max(2);
@@ -464,6 +793,9 @@ fn probe_media(url: &str) -> Result<ProbeInfo> {
         width: w,
         height: h,
         has_audio,
+        tech_badge,
+        audio_tracks,
+        subtitle_tracks,
     })
 }
 

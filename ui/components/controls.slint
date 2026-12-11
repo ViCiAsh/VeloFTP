@@ -1,0 +1,236 @@
+import { Theme } from "../globals.slint";
+
+export component StyledInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "";
+    in property <bool> is-password: false;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <length> input-height: 38px;
+    callback edited(string);
+    callback accepted(string);
+
+    height: root.input-height;
+    border-radius: Theme.radius-sm;
+    background: ti.has-focus ? Theme.surface-hover : Theme.surface-elevated;
+    border-width: 1px;
+    border-color: ti.has-focus ? Theme.accent : Theme.border;
+    clip: true;
+
+    animate border-color { duration: 130ms; }
+    animate background { duration: 130ms; }
+
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { ti.focus(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+
+        if root.has-icon : VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 15px;
+                height: 15px;
+                colorize: ti.has-focus ? Theme.accent : Theme.text-muted;
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+
+            if root.text == "" : Text {
+                x: 0px;
+                width: 100%;
+                height: 100%;
+                text: root.placeholder;
+                color: Theme.text-muted;
+                font-size: 12.5px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            ti := TextInput {
+                width: 100%;
+                height: 100%;
+                text <=> root.text;
+                color: Theme.text-primary;
+                font-size: 12.5px;
+                vertical-alignment: center;
+                single-line: true;
+                input-type: root.is-password ? InputType.password : InputType.text;
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(self.text); }
+            }
+        }
+    }
+}
+
+export component StyledToggle inherits Rectangle {
+    in-out property <bool> checked: false;
+    in property <string> label: "";
+    callback toggled(bool);
+
+    height: 28px;
+    min-width: row.preferred-width;
+    background: transparent;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+
+    row := HorizontalLayout {
+        spacing: 10px;
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 42px;
+                height: 22px;
+                border-radius: 11px;
+                background: root.checked ? Theme.accent : Theme.surface-elevated;
+                border-width: 1px;
+                border-color: root.checked ? Theme.accent : Theme.border-strong;
+
+                animate background { duration: 150ms; }
+
+                Rectangle {
+                    x: root.checked ? 22px : 2px;
+                    y: 2px;
+                    width: 16px;
+                    height: 16px;
+                    border-radius: 8px;
+                    background: #FFFFFF;
+
+                    animate x { duration: 150ms; }
+                }
+            }
+        }
+
+        if root.label != "" : Text {
+            text: root.label;
+            color: Theme.text-primary;
+            font-size: 13px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component StyledSlider inherits Rectangle {
+    in-out property <float> value: 0.5;
+    in property <float> minimum: 0.0;
+    in property <float> maximum: 1.0;
+    in property <color> track-fill: Theme.accent;
+    callback changed(float);
+
+    height: 20px;
+    background: transparent;
+
+    private property <float> ratio:
+        root.maximum > root.minimum
+            ? Math.clamp((root.value - root.minimum) / (root.maximum - root.minimum), 0.0, 1.0)
+            : 0.0;
+
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        width: 100%;
+        height: 6px;
+        border-radius: 3px;
+        background: #FFFFFF26;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            height: 100%;
+            width: parent.width * root.ratio;
+            border-radius: 3px;
+            background: root.track-fill;
+        }
+
+        Rectangle {
+            x: Math.clamp(parent.width * root.ratio - 7px, 0px, parent.width - 14px);
+            y: -4px;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: #FFFFFF;
+            border-width: 2px;
+            border-color: root.track-fill;
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(ev) => {
+            if ev.kind == PointerEventKind.down && root.width > 0px {
+                root.value = root.minimum + Math.clamp(self.mouse-x / root.width, 0.0, 1.0) * (root.maximum - root.minimum);
+                root.changed(root.value);
+            }
+        }
+        moved => {
+            if self.pressed && root.width > 0px {
+                root.value = root.minimum + Math.clamp(self.mouse-x / root.width, 0.0, 1.0) * (root.maximum - root.minimum);
+                root.changed(root.value);
+            }
+        }
+    }
+}
+
+export component ChoicePill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <color> swatch: transparent;
+    in property <bool> has-swatch: false;
+    callback clicked();
+
+    height: 32px;
+    width: inner.preferred-width + 22px;
+    border-radius: Theme.radius-sm;
+    background: root.active ? Theme.accent-soft : (ta.has-hover ? Theme.surface-hover : Theme.surface-elevated);
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : Theme.border;
+
+    animate background { duration: 120ms; }
+    animate border-color { duration: 120ms; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    inner := HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        spacing: 7px;
+        alignment: center;
+
+        if root.has-swatch : VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: root.swatch;
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: root.active ? Theme.accent-hover : Theme.text-secondary;
+            font-size: 12px;
+            font-weight: root.active ? 700 : 500;
+            vertical-alignment: center;
+        }
+    }
+}

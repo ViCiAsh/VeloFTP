@@ -9,20 +9,22 @@ mod player;
 mod proxy;
 mod sources;
 mod storage;
+mod subtitles;
 mod tmdb;
 
-use crate::builtin_player::{BuiltinPlayer, PlaybackCallbacks};
+use crate::builtin_player::{BuiltinPlayer, MediaTechInfo, PlaybackCallbacks};
 use crate::crawler::{crawl_server, now_unix_ts};
 use crate::downloads::{DownloadManager, DownloadStatus};
 use crate::models::{
-    format_bytes, AppSettings, CustomPlayer, MediaItem, MediaKind, ServerConfig, ServerKind,
-    TmdbMetadata, WatchHistoryEntry,
+    format_bytes, AppSettings, CustomPlayer, MediaCategory, MediaItem, MediaKind, ServerConfig,
+    ServerKind, TmdbMetadata, WatchHistoryEntry,
 };
 use crate::storage::Storage;
-use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel, Weak};
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use tracing::error;
 use uuid::Uuid;
@@ -48,9 +50,15 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let ui = AppWindow::new()?;
 
-    // Initial settings & player state
+    // Initial settings, theme & player state
     {
         let settings = storage.get_settings().unwrap_or_default();
+        let theme = ui.global::<Theme>();
+        theme.set_preset(settings.theme_preset.clone().into());
+        theme.set_accent_override(settings.accent_override.clone().into());
+        theme.set_card_density(settings.card_density.clone().into());
+        theme.set_corner_style(settings.corner_style.clone().into());
+
         let state = ui.global::<AppState>();
         state.set_tmdb_api_key(settings.tmdb_api_key.clone().into());
         state.set_player_path(settings.player_path.clone().into());
@@ -58,15 +66,30 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_auto_launch_windows_default(settings.auto_launch_windows_default);
         state.set_max_crawl_depth(settings.max_crawl_depth as i32);
         state.set_builtin_player_available(builtin_available);
+        state.set_sub_font_size(settings.sub_font_size);
+        state.set_sub_color(settings.sub_color.clone().into());
+        state.set_sub_bg_style(settings.sub_bg_style.clone().into());
+        state.set_skip_seconds(settings.skip_seconds);
+        state.set_autoplay_next(settings.autoplay_next);
 
         let detected = player::detect_player(&settings.player_path)
             .map(|p| format!("{} ({})", p.name, p.path.display()))
-            .unwrap_or_else(|| "Not found (install MPV or VLC)".to_string());
+            .unwrap_or_else(|| "None detected".to_string());
         state.set_detected_player(detected.into());
 
         let mut pstate = state.get_player();
         pstate.volume = 1.0;
-        pstate.time_text = "00:00 / 00:00".into();
+        pstate.brightness = 1.0;
+        pstate.speed = 1.0;
+        pstate.speed_label = "1.00x".into();
+        pstate.aspect_mode = 0;
+        pstate.aspect_label = "Fit".into();
+        pstate.hud_visible = true;
+        pstate.show_remaining = true;
+        pstate.elapsed_text = "00:00".into();
+        pstate.remaining_text = "-00:00".into();
+        pstate.total_text = "00:00".into();
+        pstate.sub_delay_text = "+0.0s".into();
         state.set_player(pstate);
     }
 
@@ -135,7 +158,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
-    // Play Media (Built-in player is default if FFmpeg is available)
+    // Play Media (Built-in MX Player is default)
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
@@ -149,12 +172,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return;
             };
 
-            let stream_url = format!("http://127.0.0.1:{proxy_port}/stream/{}", item.id);
-            let display_title = format_item_title(&item);
-            record_item_watch(&ui, &storage_c, &item);
-
             if builtin_available {
-                start_builtin_playback(&ui, &ui_weak, &storage_c, &bp, &item, &stream_url, &display_title);
+                start_builtin_playback(&ui, &ui_weak, &storage_c, &bp, &item, proxy_port);
             } else {
                 open_external_picker_modal(&ui, &storage_c, &item);
             }
@@ -173,12 +192,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             let settings = storage_c.get_settings().unwrap_or_default();
 
             if settings.auto_launch_windows_default {
-                if let Some(def_app) = player::find_supported_windows_default(&settings.custom_players) {
+                if let Some(def_app) =
+                    player::find_supported_windows_default(&settings.custom_players)
+                {
                     bp.stop();
                     close_builtin_player_ui(&ui);
                     let stream_url = format!("http://127.0.0.1:{proxy_port}/stream/{}", item.id);
                     let title = format_item_title(&item);
-                    record_item_watch(&ui, &storage_c, &item);
+                    record_item_watch(&ui, &storage_c, &item, 0.0, 0.0);
                     match player::launch_with_path(&def_app.path, &stream_url, &title) {
                         Ok(name) => {
                             ui.global::<AppState>()
@@ -227,7 +248,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
             let stream_url = format!("http://127.0.0.1:{proxy_port}/stream/{}", item.id);
             let title = format_item_title(&item);
-            record_item_watch(&ui, &storage_c, &item);
+            record_item_watch(&ui, &storage_c, &item, 0.0, 0.0);
 
             match player::launch_with_path(exe_path.as_str(), &stream_url, &title) {
                 Ok(name) => {
@@ -330,22 +351,36 @@ fn main() -> Result<(), Box<dyn Error>> {
                 pstate.title = title.clone().into();
                 pstate.subtitle = "Offline Download".into();
                 pstate.paused = false;
+                pstate.locked = false;
+                pstate.hud_visible = true;
+                pstate.active_drawer = 0;
                 pstate.position_secs = 0.0;
                 pstate.duration_secs = 0.0;
-                pstate.time_text = "00:00 / 00:00".into();
+                pstate.elapsed_text = "00:00".into();
+                pstate.remaining_text = "-00:00".into();
+                pstate.total_text = "00:00".into();
+                pstate.subtitle_text = SharedString::default();
                 pstate.has_next_episode = false;
                 pstate.status_text = "Loading...".into();
                 ui.global::<AppState>().set_player(pstate);
 
-                let cbs = make_playback_callbacks(ui_weak.clone());
-                bp.open(path_str.to_string(), title, cbs);
+                let cbs = make_playback_callbacks(
+                    ui_weak.clone(),
+                    storage_c.clone(),
+                    bp.clone(),
+                    None,
+                    proxy_port,
+                );
+                bp.open(path_str.to_string(), title, None, 0.0, cbs);
             } else {
                 launch_external_for_item(&ui, &storage_c, path_str.as_str(), &title);
             }
         });
     }
 
-    // Built-in Player Controls
+    // =========================================================
+    // MX-STYLE BUILT-IN PLAYER CONTROLS
+    // =========================================================
     {
         let ui_weak = ui.as_weak();
         let bp = builtin_player.clone();
@@ -360,20 +395,38 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     {
         let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
         let bp = builtin_player.clone();
         actions.on_player_seek(move |target| {
-            let Some(_ui) = ui_weak.upgrade() else { return };
-            let cbs = make_playback_callbacks(ui_weak.clone());
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let cur_id = ui.global::<AppState>().get_player().media_id.to_string();
+            let item_opt = storage_c.get_media(&cur_id).ok().flatten();
+            let cbs = make_playback_callbacks(
+                ui_weak.clone(),
+                storage_c.clone(),
+                bp.clone(),
+                item_opt,
+                proxy_port,
+            );
             bp.seek(target as f64, cbs);
         });
     }
     {
         let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
         let bp = builtin_player.clone();
         actions.on_player_skip(move |delta| {
-            let Some(_ui) = ui_weak.upgrade() else { return };
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let cur_id = ui.global::<AppState>().get_player().media_id.to_string();
+            let item_opt = storage_c.get_media(&cur_id).ok().flatten();
             let cur = bp.current_position_secs();
-            let cbs = make_playback_callbacks(ui_weak.clone());
+            let cbs = make_playback_callbacks(
+                ui_weak.clone(),
+                storage_c.clone(),
+                bp.clone(),
+                item_opt,
+                proxy_port,
+            );
             bp.seek((cur + delta as f64).max(0.0), cbs);
         });
     }
@@ -385,8 +438,155 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut pstate = ui.global::<AppState>().get_player();
                 pstate.volume = vol;
+                if vol > 0.0 && pstate.muted {
+                    pstate.muted = false;
+                    bp.set_muted(false);
+                }
                 ui.global::<AppState>().set_player(pstate);
             }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let bp = builtin_player.clone();
+        actions.on_player_toggle_mute(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut pstate = ui.global::<AppState>().get_player();
+            pstate.muted = !pstate.muted;
+            bp.set_muted(pstate.muted);
+            ui.global::<AppState>().set_player(pstate);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        actions.on_player_set_brightness(move |b| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut pstate = ui.global::<AppState>().get_player();
+            pstate.brightness = b.clamp(0.3, 1.0);
+            ui.global::<AppState>().set_player(pstate);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let bp = builtin_player.clone();
+        actions.on_player_set_speed(move |spd| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut pstate = ui.global::<AppState>().get_player();
+            pstate.speed = spd;
+            pstate.speed_label = format!("{spd:.2}x").into();
+            let cur_id = pstate.media_id.to_string();
+            ui.global::<AppState>().set_player(pstate);
+
+            let item_opt = storage_c.get_media(&cur_id).ok().flatten();
+            let cbs = make_playback_callbacks(
+                ui_weak.clone(),
+                storage_c.clone(),
+                bp.clone(),
+                item_opt,
+                proxy_port,
+            );
+            bp.set_speed(spd as f64, cbs);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        actions.on_player_cycle_aspect(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut pstate = ui.global::<AppState>().get_player();
+            pstate.aspect_mode = (pstate.aspect_mode + 1) % 3;
+            pstate.aspect_label = match pstate.aspect_mode {
+                1 => "Zoom",
+                2 => "Stretch",
+                _ => "Fit",
+            }
+            .into();
+            ui.global::<AppState>().set_player(pstate);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let bp = builtin_player.clone();
+        actions.on_player_toggle_loop(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut pstate = ui.global::<AppState>().get_player();
+            pstate.loop_enabled = !pstate.loop_enabled;
+            bp.set_loop(pstate.loop_enabled);
+            ui.global::<AppState>().set_player(pstate);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let bp = builtin_player.clone();
+        actions.on_player_select_audio(move |idx| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut pstate = ui.global::<AppState>().get_player();
+            pstate.selected_audio_idx = idx;
+            let cur_id = pstate.media_id.to_string();
+            ui.global::<AppState>().set_player(pstate);
+
+            let item_opt = storage_c.get_media(&cur_id).ok().flatten();
+            let cbs = make_playback_callbacks(
+                ui_weak.clone(),
+                storage_c.clone(),
+                bp.clone(),
+                item_opt,
+                proxy_port,
+            );
+            bp.select_audio_track(idx.max(0) as usize, cbs);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let bp = builtin_player.clone();
+        actions.on_player_select_subtitle(move |sub_id| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            bp.select_subtitle_track(sub_id.as_str());
+            let mut pstate = ui.global::<AppState>().get_player();
+            pstate.selected_sub_id = sub_id;
+            pstate.subtitle_text = SharedString::default();
+            ui.global::<AppState>().set_player(pstate);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let bp = builtin_player.clone();
+        actions.on_player_load_subtitle_file(move |file_path| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            match bp.load_external_subtitle_file(file_path.as_str()) {
+                Ok(label) => {
+                    let mut pstate = ui.global::<AppState>().get_player();
+                    let id = format!("file:{}", file_path.trim().trim_matches('"'));
+                    let mut tracks: Vec<TrackOptionData> = (0..pstate.subtitle_tracks.row_count())
+                        .filter_map(|i| pstate.subtitle_tracks.row_data(i))
+                        .collect();
+                    tracks.push(TrackOptionData {
+                        id: id.clone().into(),
+                        label: format!("Local • {label}").into(),
+                    });
+                    pstate.subtitle_tracks = ModelRc::new(VecModel::from(tracks));
+                    pstate.selected_sub_id = id.into();
+                    pstate.status_text = format!("Loaded subtitle: {label}").into();
+                    ui.global::<AppState>().set_player(pstate);
+                }
+                Err(e) => {
+                    let mut pstate = ui.global::<AppState>().get_player();
+                    pstate.status_text = format!("Subtitle error: {e}").into();
+                    ui.global::<AppState>().set_player(pstate);
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let bp = builtin_player.clone();
+        actions.on_player_adjust_sub_delay(move |delta| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let delay = bp.adjust_subtitle_delay(delta as f64);
+            let mut pstate = ui.global::<AppState>().get_player();
+            pstate.sub_delay_text = format!("{delay:+.1}s").into();
+            ui.global::<AppState>().set_player(pstate);
         });
     }
     {
@@ -400,11 +600,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     {
         let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
         let bp = builtin_player.clone();
         actions.on_player_close(move || {
             bp.stop();
             if let Some(ui) = ui_weak.upgrade() {
                 close_builtin_player_ui(&ui);
+                refresh_history(&ui, &storage_c);
             }
         });
     }
@@ -416,18 +618,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Some(ui) = ui_weak.upgrade() else { return };
             let cur_id = ui.global::<AppState>().get_player().media_id.to_string();
             if let Some(next_ep) = find_next_episode(&storage_c, &cur_id) {
-                let stream_url = format!("http://127.0.0.1:{proxy_port}/stream/{}", next_ep.id);
-                let display_title = format_item_title(&next_ep);
-                record_item_watch(&ui, &storage_c, &next_ep);
-                start_builtin_playback(
-                    &ui,
-                    &ui_weak,
-                    &storage_c,
-                    &bp,
-                    &next_ep,
-                    &stream_url,
-                    &display_title,
-                );
+                start_builtin_playback(&ui, &ui_weak, &storage_c, &bp, &next_ep, proxy_port);
             }
         });
     }
@@ -620,39 +811,49 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
-    // Save Settings
+    // Save All Settings & Theme Tokens
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
-        actions.on_save_settings(
-            move |tmdb_key, player_path, download_dir, max_depth, auto_launch| {
-                let Some(ui) = ui_weak.upgrade() else { return };
-                let existing = storage_c.get_settings().unwrap_or_default();
-                let settings = AppSettings {
-                    tmdb_api_key: tmdb_key.trim().to_string(),
-                    player_path: player_path.trim().to_string(),
-                    download_dir: if download_dir.trim().is_empty() {
-                        AppSettings::default().download_dir
-                    } else {
-                        download_dir.trim().to_string()
-                    },
-                    max_crawl_depth: max_depth.clamp(1, 12) as usize,
-                    auto_launch_windows_default: auto_launch,
-                    custom_players: existing.custom_players,
-                };
-                if let Err(e) = storage_c.save_settings(&settings) {
-                    ui.global::<AppState>()
-                        .set_status_banner(format!("Failed to save settings: {e}").into());
-                    return;
-                }
-                let detected = player::detect_player(&settings.player_path)
-                    .map(|p| format!("{} ({})", p.name, p.path.display()))
-                    .unwrap_or_else(|| "Not found (install MPV or VLC)".to_string());
-                ui.global::<AppState>().set_detected_player(detected.into());
-                ui.global::<AppState>()
-                    .set_status_banner("Settings saved".into());
-            },
-        );
+        actions.on_save_all_settings(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let existing = storage_c.get_settings().unwrap_or_default();
+            let state = ui.global::<AppState>();
+            let theme = ui.global::<Theme>();
+
+            let dl_str = state.get_download_dir().trim().to_string();
+            let settings = AppSettings {
+                tmdb_api_key: state.get_tmdb_api_key().trim().to_string(),
+                player_path: state.get_player_path().trim().to_string(),
+                download_dir: if dl_str.is_empty() {
+                    AppSettings::default().download_dir
+                } else {
+                    dl_str
+                },
+                max_crawl_depth: state.get_max_crawl_depth().clamp(1, 12) as usize,
+                auto_launch_windows_default: state.get_auto_launch_windows_default(),
+                custom_players: existing.custom_players,
+                theme_preset: theme.get_preset().to_string(),
+                accent_override: theme.get_accent_override().to_string(),
+                card_density: theme.get_card_density().to_string(),
+                corner_style: theme.get_corner_style().to_string(),
+                sub_font_size: state.get_sub_font_size(),
+                sub_color: state.get_sub_color().to_string(),
+                sub_bg_style: state.get_sub_bg_style().to_string(),
+                skip_seconds: state.get_skip_seconds(),
+                autoplay_next: state.get_autoplay_next(),
+            };
+
+            if let Err(e) = storage_c.save_settings(&settings) {
+                state.set_status_banner(format!("Failed to save settings: {e}").into());
+                return;
+            }
+            let detected = player::detect_player(&settings.player_path)
+                .map(|p| format!("{} ({})", p.name, p.path.display()))
+                .unwrap_or_else(|| "None detected".to_string());
+            state.set_detected_player(detected.into());
+            state.set_status_banner("Appearance & settings saved".into());
+        });
     }
 
     // Refresh TMDB metadata
@@ -665,7 +866,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let settings = storage_c.get_settings().unwrap_or_default();
             if settings.tmdb_api_key.trim().is_empty() {
                 ui.global::<AppState>()
-                    .set_status_banner("Enter a TMDB API key first".into());
+                    .set_status_banner("Enter & save a TMDB API key first".into());
                 return;
             }
             ui.global::<AppState>()
@@ -693,10 +894,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn category_badge_for(cat: MediaCategory) -> &'static str {
+    match cat {
+        MediaCategory::Anime => "ANIME",
+        MediaCategory::Series => "SERIES",
+        MediaCategory::Documentary => "DOCU",
+        MediaCategory::Other => "OTHER",
+        _ => "MOVIE",
+    }
+}
+
 fn close_builtin_player_ui(ui: &AppWindow) {
     let mut pstate = ui.global::<AppState>().get_player();
     pstate.open = false;
     pstate.fullscreen = false;
+    pstate.locked = false;
+    pstate.active_drawer = 0;
     ui.global::<AppState>().set_player(pstate);
 }
 
@@ -729,18 +942,26 @@ fn format_item_title(item: &MediaItem) -> String {
     }
 }
 
-fn record_item_watch(ui: &AppWindow, storage: &Storage, item: &MediaItem) {
+fn record_item_watch(
+    ui: &AppWindow,
+    storage: &Storage,
+    item: &MediaItem,
+    pos_secs: f64,
+    dur_secs: f64,
+) {
     let subtitle = match (item.season, item.episode) {
         (Some(s), Some(e)) => format!("S{:02}E{:02}", s, e),
         _ => item
             .year
             .map(|y| y.to_string())
-            .unwrap_or_else(|| item.extension.clone()),
+            .unwrap_or_else(|| item.extension.to_uppercase()),
     };
     let _ = storage.record_watch(&WatchHistoryEntry {
         media_id: item.id.clone(),
         title: item.title.clone(),
         subtitle,
+        position_secs: pos_secs,
+        duration_secs: dur_secs,
         watched_ts: now_unix_ts(),
     });
     refresh_history(ui, storage);
@@ -766,36 +987,85 @@ fn start_builtin_playback(
     storage: &Storage,
     bp: &BuiltinPlayer,
     item: &MediaItem,
-    stream_url: &str,
-    display_title: &str,
+    proxy_port: u16,
 ) {
     let mut detail = ui.global::<AppState>().get_detail();
     detail.open = false;
     ui.global::<AppState>().set_detail(detail);
 
+    let stream_url = format!("http://127.0.0.1:{proxy_port}/stream/{}", item.id);
+    let sidecar_url = item
+        .sidecar_subtitle_path
+        .as_ref()
+        .map(|_| format!("http://127.0.0.1:{proxy_port}/subtitle/{}", item.id));
+    let display_title = format_item_title(item);
+
+    // Check saved resume position
+    let resume_pos = storage
+        .list_history()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|h| h.media_id == item.id)
+        .map(|h| h.position_secs)
+        .unwrap_or(0.0);
+
+    record_item_watch(ui, storage, item, resume_pos, 0.0);
+
     let has_next = find_next_episode(storage, &item.id).is_some();
     let mut pstate = ui.global::<AppState>().get_player();
     pstate.open = true;
     pstate.media_id = item.id.clone().into();
-    pstate.title = display_title.into();
+    pstate.title = display_title.clone().into();
     pstate.subtitle = item.server_name.clone().into();
+    pstate.tech_badge = item.quality.clone().unwrap_or_default().into();
     pstate.paused = false;
-    pstate.position_secs = 0.0;
+    pstate.locked = false;
+    pstate.hud_visible = true;
+    pstate.active_drawer = 0;
+    pstate.position_secs = resume_pos as f32;
     pstate.duration_secs = 0.0;
-    pstate.time_text = "00:00 / 00:00".into();
+    pstate.elapsed_text = format_duration(resume_pos).into();
+    pstate.remaining_text = "-00:00".into();
+    pstate.total_text = "00:00".into();
+    pstate.speed = 1.0;
+    pstate.speed_label = "1.00x".into();
+    pstate.selected_audio_idx = 0;
+    pstate.subtitle_text = SharedString::default();
+    pstate.sub_delay_text = "+0.0s".into();
     pstate.has_next_episode = has_next;
-    pstate.status_text = "Buffering...".into();
+    pstate.status_text = if resume_pos > 5.0 {
+        format!("Resuming at {}...", format_duration(resume_pos)).into()
+    } else {
+        "Buffering...".into()
+    };
     ui.global::<AppState>().set_player(pstate);
 
-    let cbs = make_playback_callbacks(ui_weak.clone());
-    bp.open(stream_url.to_string(), display_title.to_string(), cbs);
+    let cbs = make_playback_callbacks(
+        ui_weak.clone(),
+        storage.clone(),
+        bp.clone(),
+        Some(item.clone()),
+        proxy_port,
+    );
+    bp.open(stream_url, display_title, sidecar_url, resume_pos, cbs);
 }
 
-fn make_playback_callbacks(ui_weak: Weak<AppWindow>) -> PlaybackCallbacks {
+fn make_playback_callbacks(
+    ui_weak: Weak<AppWindow>,
+    storage: Storage,
+    bp: BuiltinPlayer,
+    item_opt: Option<MediaItem>,
+    proxy_port: u16,
+) -> PlaybackCallbacks {
     let ui_frame = ui_weak.clone();
     let ui_prog = ui_weak.clone();
+    let ui_tracks = ui_weak.clone();
     let ui_state = ui_weak.clone();
     let ui_end = ui_weak;
+
+    let storage_prog = storage.clone();
+    let item_prog = item_opt.clone();
+    let last_saved_sec = Arc::new(AtomicI64::new(-1));
 
     PlaybackCallbacks {
         on_frame: Arc::new(move |pixel_buf| {
@@ -808,14 +1078,74 @@ fn make_playback_callbacks(ui_weak: Weak<AppWindow>) -> PlaybackCallbacks {
                 }
             });
         }),
-        on_progress: Arc::new(move |pos, dur| {
+        on_progress: Arc::new(move |pos, dur, sub_line| {
+            // Persist watch progress every 5 seconds
+            if let Some(ref item) = item_prog {
+                let sec_bucket = (pos as i64) / 5;
+                if sec_bucket > 0 && last_saved_sec.swap(sec_bucket, Ordering::Relaxed) != sec_bucket
+                {
+                    let subtitle = match (item.season, item.episode) {
+                        (Some(s), Some(e)) => format!("S{:02}E{:02}", s, e),
+                        _ => item
+                            .year
+                            .map(|y| y.to_string())
+                            .unwrap_or_else(|| item.extension.to_uppercase()),
+                    };
+                    let _ = storage_prog.record_watch(&WatchHistoryEntry {
+                        media_id: item.id.clone(),
+                        title: item.title.clone(),
+                        subtitle,
+                        position_secs: pos,
+                        duration_secs: dur,
+                        watched_ts: now_unix_ts(),
+                    });
+                }
+            }
+
             let ui_w = ui_prog.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_w.upgrade() {
                     let mut p = ui.global::<AppState>().get_player();
                     p.position_secs = pos as f32;
                     p.duration_secs = dur as f32;
-                    p.time_text = format!("{} / {}", format_duration(pos), format_duration(dur)).into();
+                    p.elapsed_text = format_duration(pos).into();
+                    p.total_text = format_duration(dur).into();
+                    p.remaining_text = format!("-{}", format_duration((dur - pos).max(0.0))).into();
+                    p.subtitle_text = sub_line.into();
+                    ui.global::<AppState>().set_player(p);
+                }
+            });
+        }),
+        on_tracks: Arc::new(move |tech: MediaTechInfo| {
+            let ui_w = ui_tracks.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_w.upgrade() {
+                    let mut p = ui.global::<AppState>().get_player();
+                    p.tech_badge = tech.badge.into();
+                    let atracks: Vec<TrackOptionData> = tech
+                        .audio_tracks
+                        .into_iter()
+                        .map(|t| TrackOptionData {
+                            id: t.id.into(),
+                            label: t.label.into(),
+                        })
+                        .collect();
+                    let stracks: Vec<TrackOptionData> = tech
+                        .subtitle_tracks
+                        .into_iter()
+                        .map(|t| TrackOptionData {
+                            id: t.id.into(),
+                            label: t.label.into(),
+                        })
+                        .collect();
+                    let default_sub = stracks
+                        .iter()
+                        .find(|t| t.id.as_str() != "off")
+                        .map(|t| t.id.clone())
+                        .unwrap_or_else(|| "off".into());
+                    p.audio_tracks = ModelRc::new(VecModel::from(atracks));
+                    p.subtitle_tracks = ModelRc::new(VecModel::from(stracks));
+                    p.selected_sub_id = default_sub;
                     ui.global::<AppState>().set_player(p);
                 }
             });
@@ -832,8 +1162,25 @@ fn make_playback_callbacks(ui_weak: Weak<AppWindow>) -> PlaybackCallbacks {
         }),
         on_ended: Arc::new(move || {
             let ui_w = ui_end.clone();
+            let storage_end = storage.clone();
+            let bp_end = bp.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_w.upgrade() {
+                    let autoplay = ui.global::<AppState>().get_autoplay_next();
+                    let cur_id = ui.global::<AppState>().get_player().media_id.to_string();
+                    if autoplay && !cur_id.is_empty() {
+                        if let Some(next_ep) = find_next_episode(&storage_end, &cur_id) {
+                            start_builtin_playback(
+                                &ui,
+                                &ui_w,
+                                &storage_end,
+                                &bp_end,
+                                &next_ep,
+                                proxy_port,
+                            );
+                            return;
+                        }
+                    }
                     let mut p = ui.global::<AppState>().get_player();
                     p.paused = true;
                     p.status_text = "Ended".into();
@@ -970,8 +1317,9 @@ fn load_image(path_opt: Option<&str>) -> (Image, bool) {
     (Image::default(), false)
 }
 
-fn build_movie_card(item: &MediaItem, tmdb_map: &HashMap<String, TmdbMetadata>) -> MediaCardData {
+fn build_single_card(item: &MediaItem, tmdb_map: &HashMap<String, TmdbMetadata>) -> MediaCardData {
     let meta = item.tmdb_key.as_deref().and_then(|k| tmdb_map.get(k));
+    let cat = item.effective_category(meta);
     let (poster, has_poster) = load_image(meta.and_then(|m| m.poster_local_path.as_deref()));
 
     let title = meta
@@ -1000,6 +1348,7 @@ fn build_movie_card(item: &MediaItem, tmdb_map: &HashMap<String, TmdbMetadata>) 
         title: title.into(),
         subtitle: subtitle.into(),
         kind: "Movie".into(),
+        category_badge: category_badge_for(cat).into(),
         quality: item.quality.clone().unwrap_or_default().into(),
         server_name: item.server_name.clone().into(),
         rating: rating.into(),
@@ -1008,17 +1357,17 @@ fn build_movie_card(item: &MediaItem, tmdb_map: &HashMap<String, TmdbMetadata>) 
     }
 }
 
-fn group_shows(
-    items: &[MediaItem],
+fn group_episodic_cards(
+    items: &[&MediaItem],
     tmdb_map: &HashMap<String, TmdbMetadata>,
 ) -> Vec<(MediaCardData, i64, String)> {
     let mut groups: BTreeMap<String, Vec<&MediaItem>> = BTreeMap::new();
-    for item in items.iter().filter(|i| i.kind == MediaKind::Episode) {
+    for item in items {
         let key = item
             .tmdb_key
             .clone()
             .unwrap_or_else(|| format!("tv:{}", item.title.to_lowercase()));
-        groups.entry(key).or_default().push(item);
+        groups.entry(key).or_default().push(*item);
     }
 
     let mut cards = Vec::with_capacity(groups.len());
@@ -1026,6 +1375,7 @@ fn group_shows(
         let first = eps[0];
         let latest_ts = eps.iter().map(|e| e.added_ts).max().unwrap_or(0);
         let meta = tmdb_map.get(&key);
+        let cat = first.effective_category(meta);
         let (poster, has_poster) = load_image(meta.and_then(|m| m.poster_local_path.as_deref()));
 
         let title = meta
@@ -1054,6 +1404,7 @@ fn group_shows(
                 title: title.into(),
                 subtitle: subtitle.into(),
                 kind: "Show".into(),
+                category_badge: category_badge_for(cat).into(),
                 quality: first.quality.clone().unwrap_or_default().into(),
                 server_name: first.server_name.clone().into(),
                 rating: rating.into(),
@@ -1083,6 +1434,30 @@ fn sort_cards(cards: &mut Vec<(MediaCardData, i64, String)>, sort_mode: &str) {
     }
 }
 
+fn build_category_cards(
+    items: &[&MediaItem],
+    tmdb_map: &HashMap<String, TmdbMetadata>,
+    sort_mode: &str,
+) -> Vec<MediaCardData> {
+    let mut singles = Vec::new();
+    let mut episodes = Vec::new();
+
+    for item in items {
+        if item.kind == MediaKind::Episode {
+            episodes.push(*item);
+        } else {
+            let card = build_single_card(item, tmdb_map);
+            let y = item.year.map(|y| y.to_string()).unwrap_or_default();
+            singles.push((card, item.added_ts, y));
+        }
+    }
+
+    let mut combined = singles;
+    combined.extend(group_episodic_cards(&episodes, tmdb_map));
+    sort_cards(&mut combined, sort_mode);
+    combined.into_iter().map(|t| t.0).collect()
+}
+
 fn refresh_ui_models(ui: &AppWindow, storage: &Storage) {
     let items = storage.list_media().unwrap_or_default();
     let tmdb_map = build_tmdb_map(storage);
@@ -1103,27 +1478,35 @@ fn refresh_ui_models(ui: &AppWindow, storage: &Storage) {
         .filter(|i| server_filter == "All Servers" || i.server_name == server_filter)
         .collect();
 
-    let mut movie_tuples: Vec<(MediaCardData, i64, String)> = filtered_items
+    let mut movie_bucket = Vec::new();
+    let mut series_bucket = Vec::new();
+    let mut anime_bucket = Vec::new();
+    let mut others_bucket = Vec::new();
+
+    for item in &filtered_items {
+        let meta = item.tmdb_key.as_deref().and_then(|k| tmdb_map.get(k));
+        match item.effective_category(meta) {
+            MediaCategory::Anime => anime_bucket.push(*item),
+            MediaCategory::Series => series_bucket.push(*item),
+            MediaCategory::Documentary | MediaCategory::Other => others_bucket.push(*item),
+            _ => movie_bucket.push(*item),
+        }
+    }
+
+    let movies = build_category_cards(&movie_bucket, &tmdb_map, &sort_mode);
+    let shows = build_category_cards(&series_bucket, &tmdb_map, &sort_mode);
+    let anime = build_category_cards(&anime_bucket, &tmdb_map, &sort_mode);
+    let others = build_category_cards(&others_bucket, &tmdb_map, &sort_mode);
+
+    // Recent items across all categories
+    let all_ep_refs: Vec<&MediaItem> = items
         .iter()
-        .filter(|i| i.kind != MediaKind::Episode)
-        .map(|i| {
-            let card = build_movie_card(i, &tmdb_map);
-            let y = i.year.map(|y| y.to_string()).unwrap_or_default();
-            (card, i.added_ts, y)
-        })
+        .filter(|i| i.kind == MediaKind::Episode)
         .collect();
-    sort_cards(&mut movie_tuples, &sort_mode);
-    let movies: Vec<MediaCardData> = movie_tuples.into_iter().map(|t| t.0).collect();
-
-    let filtered_owned: Vec<MediaItem> = filtered_items.into_iter().cloned().collect();
-    let mut show_tuples = group_shows(&filtered_owned, &tmdb_map);
-    sort_cards(&mut show_tuples, &sort_mode);
-    let shows: Vec<MediaCardData> = show_tuples.into_iter().map(|t| t.0).collect();
-
-    // Recent items across all servers
-    let all_shows = group_shows(&items, &tmdb_map);
+    let all_grouped = group_episodic_cards(&all_ep_refs, &tmdb_map);
     let mut sorted_by_time = items.clone();
     sorted_by_time.sort_by(|a, b| b.added_ts.cmp(&a.added_ts));
+
     let mut recent: Vec<MediaCardData> = Vec::new();
     let mut seen_show_keys = BTreeSet::new();
     for item in &sorted_by_time {
@@ -1136,16 +1519,15 @@ fn refresh_ui_models(ui: &AppWindow, storage: &Storage) {
                 .clone()
                 .unwrap_or_else(|| format!("tv:{}", item.title.to_lowercase()));
             if seen_show_keys.insert(key.clone()) {
-                if let Some((card, _, _)) = all_shows.iter().find(|s| s.0.id.as_str() == key) {
+                if let Some((card, _, _)) = all_grouped.iter().find(|s| s.0.id.as_str() == key) {
                     recent.push(card.clone());
                 }
             }
         } else {
-            recent.push(build_movie_card(item, &tmdb_map));
+            recent.push(build_single_card(item, &tmdb_map));
         }
     }
 
-    // Build Hero Banner from top movie or show
     let hero = build_hero_data(&sorted_by_time, &tmdb_map);
     state.set_hero(hero);
 
@@ -1164,6 +1546,8 @@ fn refresh_ui_models(ui: &AppWindow, storage: &Storage) {
     state.set_recent_items(ModelRc::new(VecModel::from(recent)));
     state.set_movies_list(ModelRc::new(VecModel::from(movies)));
     state.set_shows_list(ModelRc::new(VecModel::from(shows)));
+    state.set_anime_list(ModelRc::new(VecModel::from(anime)));
+    state.set_others_list(ModelRc::new(VecModel::from(others)));
     state.set_servers_list(ModelRc::new(VecModel::from(servers)));
 
     refresh_history(ui, storage);
@@ -1176,7 +1560,6 @@ fn build_hero_data(
     sorted_items: &[MediaItem],
     tmdb_map: &HashMap<String, TmdbMetadata>,
 ) -> HeroData {
-    // Prefer an item that has TMDB backdrop art, else the first item
     let featured = sorted_items
         .iter()
         .find(|i| {
@@ -1193,13 +1576,12 @@ fn build_hero_data(
     };
 
     let meta = item.tmdb_key.as_deref().and_then(|k| tmdb_map.get(k));
-    let (backdrop, has_backdrop) = load_image(
-        meta.and_then(|m| {
-            m.backdrop_local_path
-                .as_deref()
-                .or(m.poster_local_path.as_deref())
-        }),
-    );
+    let cat = item.effective_category(meta);
+    let (backdrop, has_backdrop) = load_image(meta.and_then(|m| {
+        m.backdrop_local_path
+            .as_deref()
+            .or(m.poster_local_path.as_deref())
+    }));
 
     let title = meta
         .map(|m| m.title.clone())
@@ -1233,6 +1615,7 @@ fn build_hero_data(
         visible: true,
         id: id.into(),
         kind: if is_show { "Show" } else { "Movie" }.into(),
+        category_badge: category_badge_for(cat).into(),
         title: title.into(),
         meta_line: parts.join("  •  ").into(),
         overview: meta.map(|m| m.overview.clone()).unwrap_or_default().into(),
@@ -1248,10 +1631,23 @@ fn refresh_history(ui: &AppWindow, storage: &Storage) {
         .unwrap_or_default()
         .into_iter()
         .take(6)
-        .map(|h| HistoryItemData {
-            media_id: h.media_id.into(),
-            title: h.title.into(),
-            subtitle: h.subtitle.into(),
+        .map(|h| {
+            let progress = if h.duration_secs > 1.0 {
+                (h.position_secs / h.duration_secs) as f32
+            } else {
+                0.0
+            };
+            let sub = if h.position_secs > 5.0 {
+                format!("{} • {}", h.subtitle, format_duration(h.position_secs))
+            } else {
+                h.subtitle
+            };
+            HistoryItemData {
+                media_id: h.media_id.into(),
+                title: h.title.into(),
+                subtitle: sub.into(),
+                progress,
+            }
         })
         .collect();
     ui.global::<AppState>()
@@ -1322,12 +1718,19 @@ fn update_search_results(ui: &AppWindow, storage: &Storage, query: &str) {
                 || i.file_name.to_lowercase().contains(&q)
                 || i.server_name.to_lowercase().contains(&q)
         })
-        .map(|i| build_movie_card(i, &tmdb_map))
+        .map(|i| build_single_card(i, &tmdb_map))
         .collect();
 
-    let shows = group_shows(&items, &tmdb_map);
+    let ep_refs: Vec<&MediaItem> = items
+        .iter()
+        .filter(|i| i.kind == MediaKind::Episode)
+        .collect();
+    let shows = group_episodic_cards(&ep_refs, &tmdb_map);
     for (s, _, _) in shows {
-        if s.title.to_lowercase().contains(&q) || s.server_name.to_lowercase().contains(&q) {
+        if s.title.to_lowercase().contains(&q)
+            || s.server_name.to_lowercase().contains(&q)
+            || s.category_badge.to_lowercase().contains(&q)
+        {
             results.push(s);
         }
     }
@@ -1371,6 +1774,7 @@ fn open_detail_modal(
             .unwrap_or_else(|| *seasons.first().unwrap_or(&0));
 
         let meta = tmdb_map.get(id);
+        let cat = eps[0].effective_category(meta);
         let (poster, has_poster) = load_image(meta.and_then(|m| m.poster_local_path.as_deref()));
         let (backdrop, has_backdrop) =
             load_image(meta.and_then(|m| m.backdrop_local_path.as_deref()));
@@ -1388,6 +1792,9 @@ fn open_detail_modal(
         if let Some(g) = meta.map(|m| &m.genres).filter(|g| !g.is_empty()) {
             meta_parts.push(g.join(", "));
         }
+        if meta_parts.is_empty() {
+            meta_parts.push(format!("{} Episodes", eps.len()));
+        }
 
         let ep_models: Vec<EpisodeItemData> = eps
             .iter()
@@ -1397,10 +1804,15 @@ fn open_detail_modal(
                 let ep = e.episode.unwrap_or(0);
                 let q = e.quality.clone().unwrap_or_default();
                 let sz = format_bytes(e.size_bytes);
-                let label = if q.is_empty() {
-                    format!("S{s:02}E{ep:02} • {sz}")
+                let sub_tag = if e.sidecar_subtitle_path.is_some() {
+                    " • CC"
                 } else {
-                    format!("S{s:02}E{ep:02} • {q} • {sz}")
+                    ""
+                };
+                let label = if q.is_empty() {
+                    format!("S{s:02}E{ep:02} • {sz}{sub_tag}")
+                } else {
+                    format!("S{s:02}E{ep:02} • {q} • {sz}{sub_tag}")
                 };
                 EpisodeItemData {
                     media_id: e.id.clone().into(),
@@ -1416,6 +1828,7 @@ fn open_detail_modal(
         let detail = DetailData {
             open: true,
             is_show: true,
+            category_badge: category_badge_for(cat).into(),
             title: title.into(),
             meta_line: meta_parts.join(" • ").into(),
             overview: meta.map(|m| m.overview.clone()).unwrap_or_default().into(),
@@ -1432,6 +1845,7 @@ fn open_detail_modal(
         ui.global::<AppState>().set_detail(detail);
     } else if let Ok(Some(item)) = storage.get_media(id) {
         let meta = item.tmdb_key.as_deref().and_then(|k| tmdb_map.get(k));
+        let cat = item.effective_category(meta);
         let (poster, has_poster) = load_image(meta.and_then(|m| m.poster_local_path.as_deref()));
         let (backdrop, has_backdrop) =
             load_image(meta.and_then(|m| m.backdrop_local_path.as_deref()));
@@ -1452,16 +1866,23 @@ fn open_detail_modal(
         if item.size_bytes > 0 {
             meta_parts.push(format_bytes(item.size_bytes));
         }
+        if item.sidecar_subtitle_path.is_some() {
+            meta_parts.push("SRT Subtitles".to_string());
+        }
         if let Some(r) = meta.and_then(|m| m.rating).filter(|r| *r > 0.0) {
             meta_parts.push(format!("★ {r:.1}"));
         }
         if let Some(g) = meta.map(|m| &m.genres).filter(|g| !g.is_empty()) {
             meta_parts.push(g.join(", "));
         }
+        if meta_parts.is_empty() {
+            meta_parts.push(item.extension.to_uppercase());
+        }
 
         let detail = DetailData {
             open: true,
             is_show: false,
+            category_badge: category_badge_for(cat).into(),
             title: title.into(),
             meta_line: meta_parts.join(" • ").into(),
             overview: meta.map(|m| m.overview.clone()).unwrap_or_default().into(),

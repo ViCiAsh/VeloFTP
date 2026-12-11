@@ -1,8 +1,8 @@
 use crate::models::{MediaItem, ServerConfig};
-use crate::parser::{extension_of, is_video_file, parse_media_filename};
+use crate::parser::{extension_of, is_subtitle_file, is_video_file, parse_media_filename};
 use crate::sources::create_source;
 use anyhow::Result;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::{info, warn};
 
@@ -51,6 +51,16 @@ where
             }
         };
 
+        // Map subtitle stems in this directory so sidecar .srt/.vtt files pair automatically
+        let mut subtitle_map: HashMap<String, String> = HashMap::new();
+        for entry in &entries {
+            if !entry.is_dir && is_subtitle_file(&entry.name) {
+                if let Some(stem) = base_stem_for_sub(&entry.name) {
+                    subtitle_map.insert(stem, entry.path.clone());
+                }
+            }
+        }
+
         for entry in entries {
             if entry.is_dir {
                 if depth < max_depth {
@@ -62,6 +72,13 @@ where
                 let parsed = parse_media_filename(&entry.name, &parent_folders);
                 let ext = extension_of(&entry.name).unwrap_or_default();
                 let id = make_media_id(&server.id, &entry.path);
+                let video_stem = entry
+                    .name
+                    .rfind('.')
+                    .map(|i| entry.name[..i].to_ascii_lowercase())
+                    .unwrap_or_default();
+                let sidecar = subtitle_map.get(&video_stem).cloned();
+
                 items.push(MediaItem {
                     id,
                     server_id: server.id.clone(),
@@ -71,12 +88,14 @@ where
                     size_bytes: entry.size_bytes,
                     extension: ext,
                     kind: parsed.kind,
+                    category: parsed.category,
                     title: parsed.title,
                     year: parsed.year,
                     season: parsed.season,
                     episode: parsed.episode,
                     quality: parsed.quality,
                     tmdb_key: Some(parsed.tmdb_key),
+                    sidecar_subtitle_path: sidecar,
                     added_ts: ts,
                 });
             }
@@ -96,8 +115,19 @@ where
     Ok(items)
 }
 
+fn base_stem_for_sub(name: &str) -> Option<String> {
+    let without_ext = &name[..name.rfind('.')?];
+    // Handle e.g. "Movie.en.srt" or "Movie.eng.srt" -> "movie"
+    let lower = without_ext.to_ascii_lowercase();
+    for suffix in [".en", ".eng", ".english", ".bn", ".ben", ".hi", ".jpn"] {
+        if let Some(stripped) = lower.strip_suffix(suffix) {
+            return Some(stripped.to_string());
+        }
+    }
+    Some(lower)
+}
+
 fn make_media_id(server_id: &str, remote_path: &str) -> String {
-    // Simple deterministic FNV-1a 64-bit hex ID so re-indexing keeps stable IDs for watch history
     let mut hash: u64 = 0xcbf29ce484222325;
     for b in server_id
         .as_bytes()
