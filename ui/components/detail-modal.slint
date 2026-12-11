@@ -1,31 +1,31 @@
-import { Button, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Theme, AppState, Actions } from "../globals.slint";
+import { AppButton } from "app-button.slint";
 
 export component DetailModal inherits Rectangle {
-    background: #000000aa;
+    background: #000000B4;
 
     TouchArea {
         clicked => { Actions.close-detail(); }
     }
 
     Rectangle {
-        width: Math.min(parent.width - 64px, 820px);
-        height: Math.min(parent.height - 64px, 600px);
-        border-radius: 14px;
+        width: Math.min(parent.width - 64px, 840px);
+        height: Math.min(parent.height - 64px, 620px);
+        border-radius: 16px;
         background: Theme.surface;
         border-width: 1px;
-        border-color: Theme.border;
+        border-color: Theme.border-strong;
         clip: true;
 
-        // Swallow clicks inside modal so backdrop doesn't close it
         TouchArea {}
 
-        // Optional backdrop header art
+        // Backdrop header art
         if AppState.detail.has-backdrop : Rectangle {
             x: 0px;
             y: 0px;
             width: 100%;
-            height: 220px;
+            height: 240px;
             clip: true;
 
             Image {
@@ -33,7 +33,7 @@ export component DetailModal inherits Rectangle {
                 height: 100%;
                 source: AppState.detail.backdrop;
                 image-fit: cover;
-                opacity: 0.25;
+                opacity: 0.28;
             }
 
             Rectangle {
@@ -48,16 +48,16 @@ export component DetailModal inherits Rectangle {
             spacing: 16px;
 
             HorizontalLayout {
-                spacing: 20px;
+                spacing: 22px;
 
                 // Poster
                 Rectangle {
-                    width: 148px;
-                    height: 218px;
-                    border-radius: 8px;
-                    background: #11161d;
+                    width: 152px;
+                    height: 224px;
+                    border-radius: 10px;
+                    background: #0D111A;
                     border-width: 1px;
-                    border-color: Theme.border;
+                    border-color: Theme.border-strong;
                     clip: true;
 
                     if AppState.detail.has-poster : Image {
@@ -67,11 +67,18 @@ export component DetailModal inherits Rectangle {
                         image-fit: cover;
                     }
 
-                    if !AppState.detail.has-poster : Text {
-                        text: AppState.detail.is-show ? "TV SHOW" : "MOVIE";
-                        color: Theme.text-muted;
-                        font-size: 13px;
-                        font-weight: 700;
+                    if !AppState.detail.has-poster : Rectangle {
+                        width: 100%;
+                        height: 100%;
+                        background: @linear-gradient(155deg, #1A2338 0%, #0D111A 100%);
+
+                        Text {
+                            text: AppState.detail.is-show ? "SERIES" : "MOVIE";
+                            color: Theme.accent-hover;
+                            font-size: 13px;
+                            font-weight: 700;
+                            letter-spacing: 1.5px;
+                        }
                     }
                 }
 
@@ -81,24 +88,28 @@ export component DetailModal inherits Rectangle {
                     horizontal-stretch: 1;
 
                     HorizontalLayout {
+                        spacing: 10px;
+
                         Text {
                             text: AppState.detail.title;
                             color: Theme.text-primary;
-                            font-size: 22px;
-                            font-weight: 700;
+                            font-size: 24px;
+                            font-weight: 800;
                             wrap: word-wrap;
                             horizontal-stretch: 1;
                         }
 
-                        Button {
-                            text: "Close";
+                        AppButton {
+                            icon: @image-url("../assets/icons/close.svg");
+                            has-icon: true;
+                            variant: "ghost";
                             clicked => { Actions.close-detail(); }
                         }
                     }
 
                     Text {
                         text: AppState.detail.meta-line;
-                        color: Theme.accent;
+                        color: Theme.accent-hover;
                         font-size: 13px;
                         font-weight: 600;
                     }
@@ -121,23 +132,39 @@ export component DetailModal inherits Rectangle {
                     if !AppState.detail.is-show : HorizontalLayout {
                         spacing: 10px;
 
-                        Button {
-                            text: "▶  Watch Now";
-                            primary: true;
+                        AppButton {
+                            label: "Watch Now";
+                            icon: @image-url("../assets/icons/play.svg");
+                            has-icon: true;
+                            variant: "primary";
                             clicked => {
                                 Actions.play-media(AppState.detail.primary-media-id);
                             }
                         }
 
-                        Button {
-                            text: "External Player";
+                        AppButton {
+                            label: "External Player";
+                            icon: @image-url("../assets/icons/external.svg");
+                            has-icon: true;
+                            variant: "secondary";
                             clicked => {
-                                Actions.play-external(AppState.detail.primary-media-id);
+                                Actions.request-external-play(AppState.detail.primary-media-id);
                             }
                         }
 
-                        Button {
-                            text: "Download";
+                        AppButton {
+                            label: "Choose App";
+                            variant: "ghost";
+                            clicked => {
+                                Actions.open-external-picker(AppState.detail.primary-media-id);
+                            }
+                        }
+
+                        AppButton {
+                            label: "Download";
+                            icon: @image-url("../assets/icons/download.svg");
+                            has-icon: true;
+                            variant: "secondary";
                             clicked => {
                                 Actions.download-media(AppState.detail.primary-media-id);
                             }
@@ -147,7 +174,7 @@ export component DetailModal inherits Rectangle {
             }
 
             if AppState.detail.is-show : VerticalLayout {
-                spacing: 8px;
+                spacing: 10px;
                 vertical-stretch: 1;
 
                 HorizontalLayout {
@@ -157,13 +184,14 @@ export component DetailModal inherits Rectangle {
                         text: "Episodes";
                         color: Theme.text-primary;
                         font-size: 15px;
-                        font-weight: 600;
+                        font-weight: 700;
                         vertical-alignment: center;
                     }
 
-                    for s in AppState.detail.seasons : Button {
-                        text: "S\{s}";
-                        primary: AppState.detail.selected-season == s;
+                    for s in AppState.detail.seasons : AppButton {
+                        label: "Season \{s}";
+                        variant: AppState.detail.selected-season == s ? "primary" : "secondary";
+                        btn-height: 30px;
                         clicked => { Actions.select-season(s); }
                     }
                 }
@@ -172,23 +200,24 @@ export component DetailModal inherits Rectangle {
                     vertical-stretch: 1;
 
                     VerticalLayout {
-                        spacing: 6px;
+                        spacing: 7px;
 
                         for ep in AppState.detail.episodes : Rectangle {
-                            height: 48px;
-                            border-radius: 8px;
+                            height: 54px;
+                            border-radius: 10px;
                             background: Theme.surface-elevated;
                             border-width: 1px;
                             border-color: Theme.border;
 
                             HorizontalLayout {
-                                padding-left: 12px;
+                                padding-left: 14px;
                                 padding-right: 12px;
                                 spacing: 8px;
 
                                 VerticalLayout {
                                     alignment: center;
                                     horizontal-stretch: 1;
+                                    spacing: 2px;
 
                                     Text {
                                         text: ep.label;
@@ -205,23 +234,33 @@ export component DetailModal inherits Rectangle {
                                     }
                                 }
 
-                                Button {
-                                    text: "Download";
+                                AppButton {
+                                    icon: @image-url("../assets/icons/download.svg");
+                                    has-icon: true;
+                                    variant: "ghost";
+                                    btn-height: 32px;
                                     clicked => {
                                         Actions.download-media(ep.media-id);
                                     }
                                 }
 
-                                Button {
-                                    text: "Ext";
+                                AppButton {
+                                    label: "Ext";
+                                    icon: @image-url("../assets/icons/external.svg");
+                                    has-icon: true;
+                                    variant: "secondary";
+                                    btn-height: 32px;
                                     clicked => {
-                                        Actions.play-external(ep.media-id);
+                                        Actions.request-external-play(ep.media-id);
                                     }
                                 }
 
-                                Button {
-                                    text: "▶ Play";
-                                    primary: true;
+                                AppButton {
+                                    label: "Play";
+                                    icon: @image-url("../assets/icons/play.svg");
+                                    has-icon: true;
+                                    variant: "primary";
+                                    btn-height: 32px;
                                     clicked => {
                                         Actions.play-media(ep.media-id);
                                     }

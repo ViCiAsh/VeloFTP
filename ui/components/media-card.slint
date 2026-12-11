@@ -4,9 +4,9 @@ export component MediaCard inherits Rectangle {
     in property <MediaCardData> item;
     callback clicked();
 
-    width: 176px;
-    height: 292px;
-    border-radius: 10px;
+    width: 180px;
+    height: 298px;
+    border-radius: 12px;
     background: touch.has-hover ? Theme.surface-hover : Theme.surface;
     border-width: 1px;
     border-color: touch.has-hover ? Theme.accent : Theme.border;
@@ -26,8 +26,8 @@ export component MediaCard inherits Rectangle {
 
         // Poster area
         Rectangle {
-            height: 224px;
-            background: #11161d;
+            height: 232px;
+            background: #0D111A;
             clip: true;
 
             if root.item.has-poster : Image {
@@ -40,20 +40,30 @@ export component MediaCard inherits Rectangle {
             if !root.item.has-poster : Rectangle {
                 width: 100%;
                 height: 100%;
-                background: @linear-gradient(155deg, #1b2432 0%, #11161d 100%);
+                background: @linear-gradient(155deg, #1A2338 0%, #0D111A 100%);
 
                 VerticalLayout {
                     alignment: center;
-                    padding: 12px;
-                    spacing: 6px;
+                    padding: 14px;
+                    spacing: 8px;
 
-                    Text {
-                        text: root.item.kind == "Show" ? "TV" : "FILM";
-                        color: Theme.accent;
-                        font-size: 11px;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                        letter-spacing: 1.5px;
+                    Rectangle {
+                        height: 24px;
+                        width: badge-t.preferred-width + 16px;
+                        border-radius: 12px;
+                        background: Theme.accent-soft;
+                        border-width: 1px;
+                        border-color: #4F7CFF44;
+
+                        badge-t := Text {
+                            text: root.item.kind == "Show" ? "SERIES" : "MOVIE";
+                            color: Theme.accent-hover;
+                            font-size: 10px;
+                            font-weight: 700;
+                            letter-spacing: 1.2px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
                     }
 
                     Text {
@@ -68,37 +78,46 @@ export component MediaCard inherits Rectangle {
                 }
             }
 
-            // Quality badge (top-left)
+            // Bottom subtle vignette
+            Rectangle {
+                x: 0px;
+                y: parent.height - 54px;
+                width: 100%;
+                height: 54px;
+                background: @linear-gradient(180deg, transparent 0%, #10141DEE 100%);
+            }
+
+            // Quality pill
             if root.item.quality != "" : Rectangle {
                 x: 8px;
                 y: 8px;
-                height: 20px;
+                height: 21px;
                 width: q-text.preferred-width + 12px;
-                border-radius: 4px;
-                background: #0d1117cc;
+                border-radius: 6px;
+                background: #080A0FD8;
                 border-width: 1px;
-                border-color: Theme.border;
+                border-color: Theme.border-strong;
 
                 q-text := Text {
                     text: root.item.quality;
                     color: Theme.text-primary;
                     font-size: 10px;
-                    font-weight: 600;
+                    font-weight: 700;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
             }
 
-            // Rating badge (top-right)
+            // Rating pill
             if root.item.rating != "" : Rectangle {
                 x: parent.width - self.width - 8px;
                 y: 8px;
-                height: 20px;
+                height: 21px;
                 width: r-text.preferred-width + 12px;
-                border-radius: 4px;
-                background: #0d1117cc;
+                border-radius: 6px;
+                background: #080A0FD8;
                 border-width: 1px;
-                border-color: Theme.warning;
+                border-color: #F5B94266;
 
                 r-text := Text {
                     text: "★ \{root.item.rating}";
@@ -109,12 +128,30 @@ export component MediaCard inherits Rectangle {
                     vertical-alignment: center;
                 }
             }
+
+            // Hover play overlay
+            if touch.has-hover : Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: 22px;
+                background: #4F7CFFE6;
+
+                Image {
+                    source: @image-url("../assets/icons/play.svg");
+                    width: 18px;
+                    height: 18px;
+                    colorize: #FFFFFF;
+                }
+            }
         }
 
         // Info area
         VerticalLayout {
-            padding: 10px;
-            spacing: 4px;
+            padding-left: 11px;
+            padding-right: 11px;
+            padding-top: 8px;
+            padding-bottom: 10px;
+            spacing: 3px;
 
             Text {
                 text: root.item.title;

@@ -15,8 +15,8 @@ use crate::builtin_player::{BuiltinPlayer, PlaybackCallbacks};
 use crate::crawler::{crawl_server, now_unix_ts};
 use crate::downloads::{DownloadManager, DownloadStatus};
 use crate::models::{
-    format_bytes, AppSettings, MediaItem, MediaKind, ServerConfig, ServerKind, TmdbMetadata,
-    WatchHistoryEntry,
+    format_bytes, AppSettings, CustomPlayer, MediaItem, MediaKind, ServerConfig, ServerKind,
+    TmdbMetadata, WatchHistoryEntry,
 };
 use crate::storage::Storage;
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel, Weak};
@@ -55,6 +55,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_tmdb_api_key(settings.tmdb_api_key.clone().into());
         state.set_player_path(settings.player_path.clone().into());
         state.set_download_dir(settings.download_dir.clone().into());
+        state.set_auto_launch_windows_default(settings.auto_launch_windows_default);
         state.set_max_crawl_depth(settings.max_crawl_depth as i32);
         state.set_builtin_player_available(builtin_available);
 
@@ -134,7 +135,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
-    // Play Media (Built-in player if FFmpeg is available, else External)
+    // Play Media (Built-in player is default if FFmpeg is available)
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
@@ -155,30 +156,152 @@ fn main() -> Result<(), Box<dyn Error>> {
             if builtin_available {
                 start_builtin_playback(&ui, &ui_weak, &storage_c, &bp, &item, &stream_url, &display_title);
             } else {
-                launch_external_for_item(&ui, &storage_c, &stream_url, &display_title);
+                open_external_picker_modal(&ui, &storage_c, &item);
             }
         });
     }
 
-    // Play External explicitly
+    // Request External Play: auto-open Windows default if enabled & supported, else open picker
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let bp = builtin_player.clone();
-        actions.on_play_external(move |media_id| {
+        actions.on_request_external_play(move |media_id| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let id = media_id.to_string();
             let Ok(Some(item)) = storage_c.get_media(&id) else { return };
+            let settings = storage_c.get_settings().unwrap_or_default();
+
+            if settings.auto_launch_windows_default {
+                if let Some(def_app) = player::find_supported_windows_default(&settings.custom_players) {
+                    bp.stop();
+                    close_builtin_player_ui(&ui);
+                    let stream_url = format!("http://127.0.0.1:{proxy_port}/stream/{}", item.id);
+                    let title = format_item_title(&item);
+                    record_item_watch(&ui, &storage_c, &item);
+                    match player::launch_with_path(&def_app.path, &stream_url, &title) {
+                        Ok(name) => {
+                            ui.global::<AppState>()
+                                .set_status_banner(format!("Playing in {name} (Windows Default)").into());
+                            return;
+                        }
+                        Err(e) => {
+                            ui.global::<AppState>()
+                                .set_status_banner(format!("Default player error: {e}").into());
+                        }
+                    }
+                }
+            }
+
+            open_external_picker_modal(&ui, &storage_c, &item);
+        });
+    }
+
+    // Always Open External Player Picker Modal
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_open_external_picker(move |media_id| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let id = media_id.to_string();
+            if let Ok(Some(item)) = storage_c.get_media(&id) {
+                open_external_picker_modal(&ui, &storage_c, &item);
+            }
+        });
+    }
+
+    // Launch Selected External App from Picker Modal
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let bp = builtin_player.clone();
+        actions.on_launch_external_app(move |exe_path, media_id| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let Ok(Some(item)) = storage_c.get_media(media_id.as_str()) else { return };
+
             bp.stop();
-            let mut pstate = ui.global::<AppState>().get_player();
-            pstate.open = false;
-            pstate.fullscreen = false;
-            ui.global::<AppState>().set_player(pstate);
+            close_builtin_player_ui(&ui);
+            let mut picker = ui.global::<AppState>().get_external_picker();
+            picker.open = false;
+            ui.global::<AppState>().set_external_picker(picker);
 
             let stream_url = format!("http://127.0.0.1:{proxy_port}/stream/{}", item.id);
-            let display_title = format_item_title(&item);
+            let title = format_item_title(&item);
             record_item_watch(&ui, &storage_c, &item);
-            launch_external_for_item(&ui, &storage_c, &stream_url, &display_title);
+
+            match player::launch_with_path(exe_path.as_str(), &stream_url, &title) {
+                Ok(name) => {
+                    ui.global::<AppState>()
+                        .set_status_banner(format!("Playing in {name}: {title}").into());
+                }
+                Err(e) => {
+                    ui.global::<AppState>()
+                        .set_status_banner(format!("Player error: {e}").into());
+                }
+            }
+        });
+    }
+
+    // Add Custom Player from Picker Modal
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_add_custom_player(move |name, path| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let clean_path = path.trim().trim_matches('"').to_string();
+            if clean_path.is_empty() || !Path::new(&clean_path).is_file() {
+                ui.global::<AppState>()
+                    .set_status_banner("Valid player .exe path is required".into());
+                return;
+            }
+            let clean_name = if name.trim().is_empty() {
+                Path::new(&clean_path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Custom Player")
+                    .to_string()
+            } else {
+                name.trim().to_string()
+            };
+
+            let mut settings = storage_c.get_settings().unwrap_or_default();
+            settings.custom_players.push(CustomPlayer {
+                name: clean_name.clone(),
+                path: clean_path,
+            });
+            let _ = storage_c.save_settings(&settings);
+
+            let media_id = ui.global::<AppState>().get_external_picker().media_id.to_string();
+            if let Ok(Some(item)) = storage_c.get_media(&media_id) {
+                open_external_picker_modal(&ui, &storage_c, &item);
+            }
+            ui.global::<AppState>()
+                .set_status_banner(format!("Added custom player '{clean_name}'").into());
+        });
+    }
+
+    // Close External Picker Modal
+    {
+        let ui_weak = ui.as_weak();
+        actions.on_close_external_picker(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut picker = ui.global::<AppState>().get_external_picker();
+            picker.open = false;
+            ui.global::<AppState>().set_external_picker(picker);
+        });
+    }
+
+    // Toggle Auto-launch Windows Default
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_set_auto_launch_default(move |enabled| {
+            let mut settings = storage_c.get_settings().unwrap_or_default();
+            settings.auto_launch_windows_default = enabled;
+            let _ = storage_c.save_settings(&settings);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.global::<AppState>().set_auto_launch_windows_default(enabled);
+            }
         });
     }
 
@@ -281,10 +404,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         actions.on_player_close(move || {
             bp.stop();
             if let Some(ui) = ui_weak.upgrade() {
-                let mut pstate = ui.global::<AppState>().get_player();
-                pstate.open = false;
-                pstate.fullscreen = false;
-                ui.global::<AppState>().set_player(pstate);
+                close_builtin_player_ui(&ui);
             }
         });
     }
@@ -504,30 +624,35 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
-        actions.on_save_settings(move |tmdb_key, player_path, download_dir, max_depth| {
-            let Some(ui) = ui_weak.upgrade() else { return };
-            let settings = AppSettings {
-                tmdb_api_key: tmdb_key.trim().to_string(),
-                player_path: player_path.trim().to_string(),
-                download_dir: if download_dir.trim().is_empty() {
-                    AppSettings::default().download_dir
-                } else {
-                    download_dir.trim().to_string()
-                },
-                max_crawl_depth: max_depth.clamp(1, 12) as usize,
-            };
-            if let Err(e) = storage_c.save_settings(&settings) {
+        actions.on_save_settings(
+            move |tmdb_key, player_path, download_dir, max_depth, auto_launch| {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                let existing = storage_c.get_settings().unwrap_or_default();
+                let settings = AppSettings {
+                    tmdb_api_key: tmdb_key.trim().to_string(),
+                    player_path: player_path.trim().to_string(),
+                    download_dir: if download_dir.trim().is_empty() {
+                        AppSettings::default().download_dir
+                    } else {
+                        download_dir.trim().to_string()
+                    },
+                    max_crawl_depth: max_depth.clamp(1, 12) as usize,
+                    auto_launch_windows_default: auto_launch,
+                    custom_players: existing.custom_players,
+                };
+                if let Err(e) = storage_c.save_settings(&settings) {
+                    ui.global::<AppState>()
+                        .set_status_banner(format!("Failed to save settings: {e}").into());
+                    return;
+                }
+                let detected = player::detect_player(&settings.player_path)
+                    .map(|p| format!("{} ({})", p.name, p.path.display()))
+                    .unwrap_or_else(|| "Not found (install MPV or VLC)".to_string());
+                ui.global::<AppState>().set_detected_player(detected.into());
                 ui.global::<AppState>()
-                    .set_status_banner(format!("Failed to save settings: {e}").into());
-                return;
-            }
-            let detected = player::detect_player(&settings.player_path)
-                .map(|p| format!("{} ({})", p.name, p.path.display()))
-                .unwrap_or_else(|| "Not found (install MPV or VLC)".to_string());
-            ui.global::<AppState>().set_detected_player(detected.into());
-            ui.global::<AppState>()
-                .set_status_banner("Settings saved".into());
-        });
+                    .set_status_banner("Settings saved".into());
+            },
+        );
     }
 
     // Refresh TMDB metadata
@@ -566,6 +691,35 @@ fn main() -> Result<(), Box<dyn Error>> {
     ui.run()?;
     builtin_player.stop();
     Ok(())
+}
+
+fn close_builtin_player_ui(ui: &AppWindow) {
+    let mut pstate = ui.global::<AppState>().get_player();
+    pstate.open = false;
+    pstate.fullscreen = false;
+    ui.global::<AppState>().set_player(pstate);
+}
+
+fn open_external_picker_modal(ui: &AppWindow, storage: &Storage, item: &MediaItem) {
+    let settings = storage.get_settings().unwrap_or_default();
+    let apps: Vec<VideoAppItem> = player::discover_video_apps(&settings.custom_players)
+        .into_iter()
+        .map(|a| VideoAppItem {
+            name: a.name.into(),
+            path: a.path.into(),
+            is_windows_default: a.is_windows_default,
+            supports_stream: a.supports_http_stream,
+            is_custom: a.is_custom,
+        })
+        .collect();
+
+    let picker = ExternalPickerState {
+        open: true,
+        media_id: item.id.clone().into(),
+        media_title: format_item_title(item).into(),
+        apps: ModelRc::new(VecModel::from(apps)),
+    };
+    ui.global::<AppState>().set_external_picker(picker);
 }
 
 fn format_item_title(item: &MediaItem) -> String {
@@ -991,6 +1145,10 @@ fn refresh_ui_models(ui: &AppWindow, storage: &Storage) {
         }
     }
 
+    // Build Hero Banner from top movie or show
+    let hero = build_hero_data(&sorted_by_time, &tmdb_map);
+    state.set_hero(hero);
+
     let servers: Vec<ServerItemData> = server_list
         .into_iter()
         .map(|s| ServerItemData {
@@ -1012,6 +1170,76 @@ fn refresh_ui_models(ui: &AppWindow, storage: &Storage) {
 
     let q = state.get_search_query().to_string();
     update_search_results(ui, storage, &q);
+}
+
+fn build_hero_data(
+    sorted_items: &[MediaItem],
+    tmdb_map: &HashMap<String, TmdbMetadata>,
+) -> HeroData {
+    // Prefer an item that has TMDB backdrop art, else the first item
+    let featured = sorted_items
+        .iter()
+        .find(|i| {
+            i.tmdb_key
+                .as_deref()
+                .and_then(|k| tmdb_map.get(k))
+                .and_then(|m| m.backdrop_local_path.as_ref())
+                .is_some()
+        })
+        .or_else(|| sorted_items.first());
+
+    let Some(item) = featured else {
+        return HeroData::default();
+    };
+
+    let meta = item.tmdb_key.as_deref().and_then(|k| tmdb_map.get(k));
+    let (backdrop, has_backdrop) = load_image(
+        meta.and_then(|m| {
+            m.backdrop_local_path
+                .as_deref()
+                .or(m.poster_local_path.as_deref())
+        }),
+    );
+
+    let title = meta
+        .map(|m| m.title.clone())
+        .unwrap_or_else(|| item.title.clone());
+
+    let mut parts = Vec::new();
+    if let Some(y) = meta
+        .and_then(|m| m.release_year.clone())
+        .or_else(|| item.year.map(|y| y.to_string()))
+    {
+        parts.push(y);
+    }
+    if let Some(q) = item.quality.as_deref() {
+        parts.push(q.to_string());
+    }
+    if let Some(r) = meta.and_then(|m| m.rating).filter(|r| *r > 0.0) {
+        parts.push(format!("★ {r:.1}"));
+    }
+    parts.push(item.server_name.clone());
+
+    let is_show = item.kind == MediaKind::Episode;
+    let id = if is_show {
+        item.tmdb_key
+            .clone()
+            .unwrap_or_else(|| format!("tv:{}", item.title.to_lowercase()))
+    } else {
+        item.id.clone()
+    };
+
+    HeroData {
+        visible: true,
+        id: id.into(),
+        kind: if is_show { "Show" } else { "Movie" }.into(),
+        title: title.into(),
+        meta_line: parts.join("  •  ").into(),
+        overview: meta.map(|m| m.overview.clone()).unwrap_or_default().into(),
+        primary_media_id: item.id.clone().into(),
+        backdrop,
+        has_backdrop,
+    }
 }
 
 fn refresh_history(ui: &AppWindow, storage: &Storage) {

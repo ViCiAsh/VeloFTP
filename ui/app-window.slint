@@ -1,29 +1,55 @@
-import { Button, ComboBox, LineEdit, ScrollView, SpinBox } from "std-widgets.slint";
+import { CheckBox, ComboBox, LineEdit, ScrollView, SpinBox } from "std-widgets.slint";
 import { Theme, AppState, Actions, MediaCardData } from "globals.slint";
+import { AppButton } from "components/app-button.slint";
 import { MediaCard } from "components/media-card.slint";
 import { DetailModal } from "components/detail-modal.slint";
+import { ExternalPlayerModal } from "components/external-player-modal.slint";
 import { PlayerView } from "views/player-view.slint";
 
 export { AppState, Actions }
 
 component NavButton inherits Rectangle {
     in property <string> label;
+    in property <image> icon;
     in property <bool> active;
     callback clicked();
 
-    height: 38px;
-    border-radius: 8px;
+    height: 40px;
+    border-radius: 10px;
     background: root.active ? Theme.accent-soft : (ta.has-hover ? Theme.surface-hover : transparent);
+
+    animate background { duration: 120ms; }
 
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 
+    // Active indicator bar
+    if root.active : Rectangle {
+        x: 0px;
+        y: 9px;
+        width: 3px;
+        height: 22px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+
     HorizontalLayout {
-        padding-left: 12px;
+        padding-left: 14px;
         padding-right: 12px;
+        spacing: 11px;
         alignment: start;
+
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 17px;
+                height: 17px;
+                colorize: root.active ? Theme.accent-hover : Theme.text-secondary;
+            }
+        }
 
         Text {
             text: root.label;
@@ -56,7 +82,7 @@ component MediaGrid inherits ScrollView {
         padding: 4px;
 
         FlexboxLayout {
-            spacing: 14px;
+            spacing: 16px;
             flex-wrap: wrap;
 
             for item in root.items : MediaCard {
@@ -71,10 +97,10 @@ component MediaGrid inherits ScrollView {
 
 export component AppWindow inherits Window {
     title: "FTPConnect";
-    preferred-width: 1200px;
-    preferred-height: 780px;
-    min-width: 880px;
-    min-height: 620px;
+    preferred-width: 1240px;
+    preferred-height: 800px;
+    min-width: 900px;
+    min-height: 640px;
     background: Theme.bg;
     full-screen: AppState.player.open && AppState.player.fullscreen;
 
@@ -92,44 +118,69 @@ export component AppWindow inherits Window {
 
         // Sidebar
         Rectangle {
-            width: 210px;
+            width: 226px;
             background: Theme.surface;
             border-width: 1px;
             border-color: Theme.border;
 
             VerticalLayout {
-                padding: 16px;
+                padding: 18px;
                 spacing: 6px;
 
-                Text {
-                    text: "FTPConnect";
-                    color: Theme.text-primary;
-                    font-size: 19px;
-                    font-weight: 800;
+                // Brand Header
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    Rectangle {
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 9px;
+                        background: @linear-gradient(135deg, #4F7CFF 0%, #2B4EC9 100%);
+
+                        Image {
+                            source: @image-url("assets/icons/play.svg");
+                            width: 15px;
+                            height: 15px;
+                            colorize: #FFFFFF;
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        Text {
+                            text: "FTPConnect";
+                            color: Theme.text-primary;
+                            font-size: 17px;
+                            font-weight: 800;
+                        }
+
+                        Text {
+                            text: "Cinema & Streamer";
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                        }
+                    }
                 }
 
-                Text {
-                    text: "Media Browser & Streamer";
-                    color: Theme.text-muted;
-                    font-size: 11px;
-                }
+                Rectangle { height: 14px; }
 
-                Rectangle { height: 12px; }
-
-                NavButton { label: "Home"; active: AppState.active-tab == 0; clicked => { AppState.active-tab = 0; } }
-                NavButton { label: "Movies"; active: AppState.active-tab == 1; clicked => { AppState.active-tab = 1; } }
-                NavButton { label: "TV Shows"; active: AppState.active-tab == 2; clicked => { AppState.active-tab = 2; } }
-                NavButton { label: "Search"; active: AppState.active-tab == 3; clicked => { AppState.active-tab = 3; } }
-                NavButton { label: "Servers"; active: AppState.active-tab == 4; clicked => { AppState.active-tab = 4; } }
-                NavButton { label: "Downloads (\{AppState.downloads-list.length})"; active: AppState.active-tab == 6; clicked => { AppState.active-tab = 6; } }
-                NavButton { label: "Settings"; active: AppState.active-tab == 5; clicked => { AppState.active-tab = 5; } }
+                NavButton { label: "Home"; icon: @image-url("assets/icons/home.svg"); active: AppState.active-tab == 0; clicked => { AppState.active-tab = 0; } }
+                NavButton { label: "Movies"; icon: @image-url("assets/icons/film.svg"); active: AppState.active-tab == 1; clicked => { AppState.active-tab = 1; } }
+                NavButton { label: "TV Shows"; icon: @image-url("assets/icons/tv.svg"); active: AppState.active-tab == 2; clicked => { AppState.active-tab = 2; } }
+                NavButton { label: "Search"; icon: @image-url("assets/icons/search.svg"); active: AppState.active-tab == 3; clicked => { AppState.active-tab = 3; } }
+                NavButton { label: "Servers"; icon: @image-url("assets/icons/server.svg"); active: AppState.active-tab == 4; clicked => { AppState.active-tab = 4; } }
+                NavButton { label: "Downloads (\{AppState.downloads-list.length})"; icon: @image-url("assets/icons/download.svg"); active: AppState.active-tab == 6; clicked => { AppState.active-tab = 6; } }
+                NavButton { label: "Settings"; icon: @image-url("assets/icons/settings.svg"); active: AppState.active-tab == 5; clicked => { AppState.active-tab = 5; } }
 
                 Rectangle { vertical-stretch: 1; }
 
-                Button {
-                    text: AppState.is-crawling ? "Indexing..." : "Sync All Servers";
+                AppButton {
+                    label: AppState.is-crawling ? "Indexing..." : "Sync Servers";
+                    icon: @image-url("assets/icons/sync.svg");
+                    has-icon: true;
+                    variant: "primary";
                     enabled: !AppState.is-crawling;
-                    primary: true;
                     clicked => { Actions.index-all-servers(); }
                 }
             }
@@ -138,27 +189,52 @@ export component AppWindow inherits Window {
         // Main Content
         VerticalLayout {
             horizontal-stretch: 1;
-            padding: 20px;
-            spacing: 16px;
+            padding: 22px;
+            spacing: 18px;
 
-            // Top bar
+            // Top Header Bar
             HorizontalLayout {
                 spacing: 12px;
 
-                search-input := LineEdit {
+                Rectangle {
                     horizontal-stretch: 1;
-                    placeholder-text: "Search movies, shows, or filenames across all servers...";
-                    text <=> AppState.search-query;
-                    edited(txt) => {
-                        AppState.active-tab = 3;
-                        Actions.search-changed(txt);
+                    height: 40px;
+                    border-radius: 10px;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 8px;
+                        spacing: 8px;
+
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                source: @image-url("assets/icons/search.svg");
+                                width: 16px;
+                                height: 16px;
+                                colorize: Theme.text-muted;
+                            }
+                        }
+
+                        search-input := LineEdit {
+                            horizontal-stretch: 1;
+                            placeholder-text: "Search movies, series, or filenames across all servers...";
+                            text <=> AppState.search-query;
+                            edited(txt) => {
+                                AppState.active-tab = 3;
+                                Actions.search-changed(txt);
+                            }
+                        }
                     }
                 }
 
                 Rectangle {
-                    height: 32px;
-                    width: status-lbl.preferred-width + 20px;
-                    border-radius: 6px;
+                    height: 40px;
+                    width: status-lbl.preferred-width + 26px;
+                    border-radius: 10px;
                     background: Theme.surface;
                     border-width: 1px;
                     border-color: Theme.border;
@@ -167,6 +243,7 @@ export component AppWindow inherits Window {
                         text: AppState.status-banner;
                         color: Theme.text-secondary;
                         font-size: 12px;
+                        font-weight: 500;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -176,7 +253,87 @@ export component AppWindow inherits Window {
             // Tab 0: Home
             if AppState.active-tab == 0 : VerticalLayout {
                 vertical-stretch: 1;
-                spacing: 14px;
+                spacing: 16px;
+
+                // Featured Hero Banner
+                if AppState.hero.visible : Rectangle {
+                    height: 210px;
+                    border-radius: 16px;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border-strong;
+                    clip: true;
+
+                    if AppState.hero.has-backdrop : Image {
+                        width: 100%;
+                        height: 100%;
+                        source: AppState.hero.backdrop;
+                        image-fit: cover;
+                        opacity: 0.42;
+                    }
+
+                    Rectangle {
+                        width: 100%;
+                        height: 100%;
+                        background: @linear-gradient(90deg, #080A0FF2 0%, #080A0FCC 52%, #080A0F44 100%);
+                    }
+
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 10px;
+                        alignment: center;
+
+                        Text {
+                            text: "FEATURED";
+                            color: Theme.accent-hover;
+                            font-size: 11px;
+                            font-weight: 800;
+                            letter-spacing: 1.8px;
+                        }
+
+                        Text {
+                            text: AppState.hero.title;
+                            color: Theme.text-primary;
+                            font-size: 26px;
+                            font-weight: 800;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: AppState.hero.meta-line;
+                            color: Theme.text-secondary;
+                            font-size: 12px;
+                            font-weight: 600;
+                        }
+
+                        if AppState.hero.overview != "" : Text {
+                            text: AppState.hero.overview;
+                            color: Theme.text-secondary;
+                            font-size: 12px;
+                            max-width: 560px;
+                            overflow: elide;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            padding-top: 4px;
+
+                            if AppState.hero.primary-media-id != "" : AppButton {
+                                label: "Watch Now";
+                                icon: @image-url("assets/icons/play.svg");
+                                has-icon: true;
+                                variant: "primary";
+                                clicked => { Actions.play-media(AppState.hero.primary-media-id); }
+                            }
+
+                            AppButton {
+                                label: "Details";
+                                variant: "secondary";
+                                clicked => { Actions.open-detail(AppState.hero.id, AppState.hero.kind); }
+                            }
+                        }
+                    }
+                }
 
                 if AppState.history-list.length > 0 : VerticalLayout {
                     spacing: 8px;
@@ -184,7 +341,7 @@ export component AppWindow inherits Window {
                     Text {
                         text: "Recently Watched";
                         color: Theme.text-primary;
-                        font-size: 16px;
+                        font-size: 15px;
                         font-weight: 700;
                     }
 
@@ -192,20 +349,20 @@ export component AppWindow inherits Window {
                         spacing: 10px;
 
                         for h in AppState.history-list : Rectangle {
-                            width: 210px;
+                            width: 215px;
                             height: 58px;
-                            border-radius: 8px;
-                            background: Theme.surface;
+                            border-radius: 10px;
+                            background: h-ta.has-hover ? Theme.surface-hover : Theme.surface;
                             border-width: 1px;
-                            border-color: Theme.border;
+                            border-color: h-ta.has-hover ? Theme.accent : Theme.border;
 
-                            TouchArea {
+                            h-ta := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => { Actions.play-media(h.media-id); }
                             }
 
                             VerticalLayout {
-                                padding: 10px;
+                                padding: 11px;
                                 spacing: 2px;
 
                                 Text {
@@ -217,8 +374,8 @@ export component AppWindow inherits Window {
                                 }
 
                                 Text {
-                                    text: "▶ \{h.subtitle}";
-                                    color: Theme.accent;
+                                    text: "▶  \{h.subtitle}";
+                                    color: Theme.accent-hover;
                                     font-size: 11px;
                                     overflow: elide;
                                 }
@@ -237,14 +394,14 @@ export component AppWindow inherits Window {
                 MediaGrid {
                     vertical-stretch: 1;
                     items: AppState.recent-items;
-                    empty-text: "No media indexed yet. Add an FTP or HTTP server in the Servers tab and click Sync.";
+                    empty-text: "No media indexed yet. Add an FTP or HTTP server in the Servers tab and click Sync Servers.";
                 }
             }
 
             // Tab 1: Movies
             if AppState.active-tab == 1 : VerticalLayout {
                 vertical-stretch: 1;
-                spacing: 12px;
+                spacing: 14px;
 
                 HorizontalLayout {
                     spacing: 10px;
@@ -252,14 +409,14 @@ export component AppWindow inherits Window {
                     Text {
                         text: "Movies (\{AppState.movies-list.length})";
                         color: Theme.text-primary;
-                        font-size: 18px;
-                        font-weight: 700;
+                        font-size: 20px;
+                        font-weight: 800;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
 
                     ComboBox {
-                        width: 160px;
+                        width: 165px;
                         model: AppState.server-filter-options;
                         current-value <=> AppState.selected-server-filter;
                         selected(val) => {
@@ -287,7 +444,7 @@ export component AppWindow inherits Window {
             // Tab 2: TV Shows
             if AppState.active-tab == 2 : VerticalLayout {
                 vertical-stretch: 1;
-                spacing: 12px;
+                spacing: 14px;
 
                 HorizontalLayout {
                     spacing: 10px;
@@ -295,14 +452,14 @@ export component AppWindow inherits Window {
                     Text {
                         text: "TV Shows (\{AppState.shows-list.length})";
                         color: Theme.text-primary;
-                        font-size: 18px;
-                        font-weight: 700;
+                        font-size: 20px;
+                        font-weight: 800;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
 
                     ComboBox {
-                        width: 160px;
+                        width: 165px;
                         model: AppState.server-filter-options;
                         current-value <=> AppState.selected-server-filter;
                         selected(val) => {
@@ -330,13 +487,13 @@ export component AppWindow inherits Window {
             // Tab 3: Search
             if AppState.active-tab == 3 : VerticalLayout {
                 vertical-stretch: 1;
-                spacing: 12px;
+                spacing: 14px;
 
                 Text {
                     text: "Search Results (\{AppState.search-results.length})";
                     color: Theme.text-primary;
-                    font-size: 18px;
-                    font-weight: 700;
+                    font-size: 20px;
+                    font-weight: 800;
                 }
 
                 MediaGrid {
@@ -354,26 +511,26 @@ export component AppWindow inherits Window {
                 Text {
                     text: "FTP & HTTP Media Servers";
                     color: Theme.text-primary;
-                    font-size: 18px;
-                    font-weight: 700;
+                    font-size: 20px;
+                    font-weight: 800;
                 }
 
                 // Add Server Card
                 Rectangle {
-                    border-radius: 10px;
+                    border-radius: 12px;
                     background: Theme.surface;
                     border-width: 1px;
                     border-color: Theme.border;
 
                     VerticalLayout {
-                        padding: 16px;
-                        spacing: 10px;
+                        padding: 18px;
+                        spacing: 12px;
 
                         Text {
                             text: "Add New Server";
                             color: Theme.text-primary;
                             font-size: 14px;
-                            font-weight: 600;
+                            font-weight: 700;
                         }
 
                         HorizontalLayout {
@@ -426,9 +583,9 @@ export component AppWindow inherits Window {
                                 horizontal-stretch: 1;
                             }
 
-                            Button {
-                                text: "Add Server";
-                                primary: true;
+                            AppButton {
+                                label: "Add Server";
+                                variant: "primary";
                                 clicked => {
                                     Actions.add-server(
                                         root.srv-name,
@@ -458,26 +615,26 @@ export component AppWindow inherits Window {
                         spacing: 8px;
 
                         for srv in AppState.servers-list : Rectangle {
-                            height: 64px;
-                            border-radius: 8px;
+                            height: 68px;
+                            border-radius: 10px;
                             background: Theme.surface;
                             border-width: 1px;
                             border-color: Theme.border;
 
                             HorizontalLayout {
-                                padding: 12px;
-                                spacing: 12px;
+                                padding: 14px;
+                                spacing: 10px;
 
                                 VerticalLayout {
                                     alignment: center;
                                     horizontal-stretch: 1;
-                                    spacing: 2px;
+                                    spacing: 3px;
 
                                     Text {
-                                        text: "\{srv.name}  [\{srv.kind}]";
+                                        text: "\{srv.name}  •  \{srv.kind}";
                                         color: Theme.text-primary;
                                         font-size: 14px;
-                                        font-weight: 600;
+                                        font-weight: 700;
                                     }
 
                                     Text {
@@ -488,20 +645,27 @@ export component AppWindow inherits Window {
                                     }
                                 }
 
-                                Button {
-                                    text: "Test";
+                                AppButton {
+                                    label: "Test";
+                                    variant: "secondary";
+                                    btn-height: 32px;
                                     clicked => { Actions.test-server(srv.id); }
                                 }
 
-                                Button {
-                                    text: "Index";
-                                    primary: true;
+                                AppButton {
+                                    label: "Index";
+                                    icon: @image-url("assets/icons/sync.svg");
+                                    has-icon: true;
+                                    variant: "primary";
+                                    btn-height: 32px;
                                     enabled: !AppState.is-crawling;
                                     clicked => { Actions.index-server(srv.id); }
                                 }
 
-                                Button {
-                                    text: "Remove";
+                                AppButton {
+                                    label: "Remove";
+                                    variant: "danger";
+                                    btn-height: 32px;
                                     clicked => { Actions.delete-server(srv.id); }
                                 }
                             }
@@ -513,13 +677,13 @@ export component AppWindow inherits Window {
             // Tab 6: Downloads
             if AppState.active-tab == 6 : VerticalLayout {
                 vertical-stretch: 1;
-                spacing: 12px;
+                spacing: 14px;
 
                 Text {
                     text: "Downloads (\{AppState.downloads-list.length})";
                     color: Theme.text-primary;
-                    font-size: 18px;
-                    font-weight: 700;
+                    font-size: 20px;
+                    font-weight: 800;
                 }
 
                 if AppState.downloads-list.length == 0 : Rectangle {
@@ -538,14 +702,14 @@ export component AppWindow inherits Window {
                         spacing: 8px;
 
                         for dl in AppState.downloads-list : Rectangle {
-                            height: 72px;
-                            border-radius: 8px;
+                            height: 76px;
+                            border-radius: 10px;
                             background: Theme.surface;
                             border-width: 1px;
                             border-color: Theme.border;
 
                             HorizontalLayout {
-                                padding: 12px;
+                                padding: 14px;
                                 spacing: 12px;
 
                                 VerticalLayout {
@@ -558,7 +722,7 @@ export component AppWindow inherits Window {
                                             text: dl.title;
                                             color: Theme.text-primary;
                                             font-size: 13px;
-                                            font-weight: 600;
+                                            font-weight: 700;
                                             horizontal-stretch: 1;
                                             overflow: elide;
                                         }
@@ -586,14 +750,19 @@ export component AppWindow inherits Window {
                                     }
                                 }
 
-                                if dl.is-downloading : Button {
-                                    text: "Cancel";
+                                if dl.is-downloading : AppButton {
+                                    label: "Cancel";
+                                    variant: "danger";
+                                    btn-height: 32px;
                                     clicked => { Actions.cancel-download(dl.id); }
                                 }
 
-                                if dl.is-completed : Button {
-                                    text: "▶ Play";
-                                    primary: true;
+                                if dl.is-completed : AppButton {
+                                    label: "Play";
+                                    icon: @image-url("assets/icons/play.svg");
+                                    has-icon: true;
+                                    variant: "primary";
+                                    btn-height: 32px;
                                     clicked => { Actions.play-local-file(dl.dest-path); }
                                 }
                             }
@@ -603,111 +772,121 @@ export component AppWindow inherits Window {
             }
 
             // Tab 5: Settings
-            if AppState.active-tab == 5 : VerticalLayout {
+            if AppState.active-tab == 5 : ScrollView {
                 vertical-stretch: 1;
-                spacing: 16px;
 
-                Text {
-                    text: "Settings";
-                    color: Theme.text-primary;
-                    font-size: 18px;
-                    font-weight: 700;
-                }
+                VerticalLayout {
+                    spacing: 16px;
 
-                Rectangle {
-                    border-radius: 10px;
-                    background: Theme.surface;
-                    border-width: 1px;
-                    border-color: Theme.border;
+                    Text {
+                        text: "Settings";
+                        color: Theme.text-primary;
+                        font-size: 20px;
+                        font-weight: 800;
+                    }
 
-                    VerticalLayout {
-                        padding: 20px;
-                        spacing: 14px;
+                    Rectangle {
+                        border-radius: 12px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
 
-                        Text {
-                            text: AppState.builtin-player-available
-                                ? "Built-in Player: Ready (FFmpeg + Rodio)"
-                                : "Built-in Player: FFmpeg not found on PATH (external player will be used)";
-                            color: AppState.builtin-player-available ? Theme.success : Theme.warning;
-                            font-size: 13px;
-                            font-weight: 600;
-                        }
-
-                        Text {
-                            text: "TMDB API Key (Optional — enables posters, synopses & ratings)";
-                            color: Theme.text-primary;
-                            font-size: 13px;
-                            font-weight: 600;
-                        }
-
-                        LineEdit {
-                            placeholder-text: "Enter TMDB v3 API key or v4 Read Access Token";
-                            input-type: InputType.password;
-                            text <=> AppState.tmdb-api-key;
-                        }
-
-                        Text {
-                            text: "External Video Player Executable (leave empty to auto-detect MPV / VLC / ffplay)";
-                            color: Theme.text-primary;
-                            font-size: 13px;
-                            font-weight: 600;
-                        }
-
-                        LineEdit {
-                            placeholder-text: "Auto-detected: \{AppState.detected-player}";
-                            text <=> AppState.player-path;
-                        }
-
-                        Text {
-                            text: "Downloads Folder";
-                            color: Theme.text-primary;
-                            font-size: 13px;
-                            font-weight: 600;
-                        }
-
-                        LineEdit {
-                            placeholder-text: "Folder for offline downloads";
-                            text <=> AppState.download-dir;
-                        }
-
-                        HorizontalLayout {
-                            spacing: 12px;
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
 
                             Text {
-                                text: "Max Folder Crawl Depth:";
+                                text: AppState.builtin-player-available
+                                    ? "Built-in Cinema Player: Ready (FFmpeg + Rodio)"
+                                    : "Built-in Cinema Player: FFmpeg not found on PATH";
+                                color: AppState.builtin-player-available ? Theme.success : Theme.warning;
+                                font-size: 13px;
+                                font-weight: 700;
+                            }
+
+                            Text {
+                                text: "TMDB API Key (Optional — enables posters, backdrops, synopses & ratings)";
                                 color: Theme.text-primary;
                                 font-size: 13px;
-                                vertical-alignment: center;
+                                font-weight: 600;
                             }
 
-                            SpinBox {
-                                minimum: 1;
-                                maximum: 12;
-                                value <=> AppState.max-crawl-depth;
+                            LineEdit {
+                                placeholder-text: "Enter TMDB v3 API key or v4 Read Access Token";
+                                input-type: InputType.password;
+                                text <=> AppState.tmdb-api-key;
                             }
 
-                            Rectangle { horizontal-stretch: 1; }
-                        }
+                            CheckBox {
+                                text: "Auto-open Windows default external player when supported";
+                                checked <=> AppState.auto-launch-windows-default;
+                            }
 
-                        HorizontalLayout {
-                            spacing: 10px;
+                            Text {
+                                text: "Preferred External Player Executable (optional override)";
+                                color: Theme.text-primary;
+                                font-size: 13px;
+                                font-weight: 600;
+                            }
 
-                            Button {
-                                text: "Save Settings";
-                                primary: true;
-                                clicked => {
-                                    Actions.save-settings(
-                                        AppState.tmdb-api-key,
-                                        AppState.player-path,
-                                        AppState.download-dir,
-                                        AppState.max-crawl-depth
-                                    );
+                            LineEdit {
+                                placeholder-text: "Detected: \{AppState.detected-player}";
+                                text <=> AppState.player-path;
+                            }
+
+                            Text {
+                                text: "Downloads Folder";
+                                color: Theme.text-primary;
+                                font-size: 13px;
+                                font-weight: 600;
+                            }
+
+                            LineEdit {
+                                placeholder-text: "Folder for offline downloads";
+                                text <=> AppState.download-dir;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 12px;
+
+                                Text {
+                                    text: "Max Folder Crawl Depth:";
+                                    color: Theme.text-primary;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
                                 }
+
+                                SpinBox {
+                                    minimum: 1;
+                                    maximum: 12;
+                                    value <=> AppState.max-crawl-depth;
+                                }
+
+                                Rectangle { horizontal-stretch: 1; }
                             }
 
-                            Button {
-                                text: "Fetch Missing Posters Now";
-                                clicked => { Actions.refresh-tmdb(); }
+                            HorizontalLayout {
+                                spacing: 10px;
+
+                                AppButton {
+                                    label: "Save Settings";
+                                    variant: "primary";
+                                    clicked => {
+                                        Actions.save-settings(
+                                            AppState.tmdb-api-key,
+                                            AppState.player-path,
+                                            AppState.download-dir,
+                                            AppState.max-crawl-depth,
+                                            AppState.auto-launch-windows-default
+                                        );
+                                    }
+                                }
+
+                                AppButton {
+                                    label: "Fetch Missing Posters Now";
+                                    variant: "secondary";
+                                    clicked => { Actions.refresh-tmdb(); }
+                                }
                             }
                         }
                     }
@@ -722,6 +901,11 @@ export component AppWindow inherits Window {
     }
 
     if AppState.player.open : PlayerView {
+        width: 100%;
+        height: 100%;
+    }
+
+    if AppState.external-picker.open : ExternalPlayerModal {
         width: 100%;
         height: 100%;
     }

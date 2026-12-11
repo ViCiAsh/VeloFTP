@@ -1,0 +1,242 @@
+import { CheckBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme, AppState, Actions } from "../globals.slint";
+import { AppButton } from "app-button.slint";
+
+export component ExternalPlayerModal inherits Rectangle {
+    background: #000000B8;
+
+    private property <string> custom-name: "";
+    private property <string> custom-path: "";
+
+    TouchArea {
+        clicked => { Actions.close-external-picker(); }
+    }
+
+    Rectangle {
+        width: Math.min(parent.width - 64px, 560px);
+        height: Math.min(parent.height - 64px, 520px);
+        border-radius: 16px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        clip: true;
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+
+            // Header
+            HorizontalLayout {
+                spacing: 12px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+
+                    Text {
+                        text: "Play in External App";
+                        color: Theme.text-primary;
+                        font-size: 18px;
+                        font-weight: 700;
+                    }
+
+                    Text {
+                        text: AppState.external-picker.media-title;
+                        color: Theme.text-secondary;
+                        font-size: 12px;
+                        overflow: elide;
+                    }
+                }
+
+                AppButton {
+                    icon: @image-url("../assets/icons/close.svg");
+                    has-icon: true;
+                    variant: "ghost";
+                    clicked => { Actions.close-external-picker(); }
+                }
+            }
+
+            // Windows default auto-launch toggle
+            Rectangle {
+                height: 40px;
+                border-radius: 9px;
+                background: Theme.surface-elevated;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+
+                    CheckBox {
+                        text: "Auto-open Windows default player when supported";
+                        checked: AppState.auto-launch-windows-default;
+                        toggled => {
+                            Actions.set-auto-launch-default(self.checked);
+                        }
+                    }
+                }
+            }
+
+            // Detected video apps list
+            if AppState.external-picker.apps.length == 0 : Rectangle {
+                height: 120px;
+                border-radius: 10px;
+                background: Theme.surface-elevated;
+
+                Text {
+                    text: "No supported external video players detected.\nAdd a player .exe below (e.g. VLC, MPV, PotPlayer).";
+                    color: Theme.text-secondary;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            if AppState.external-picker.apps.length > 0 : ScrollView {
+                vertical-stretch: 1;
+
+                VerticalLayout {
+                    spacing: 8px;
+
+                    for app in AppState.external-picker.apps : Rectangle {
+                        height: 60px;
+                        border-radius: 10px;
+                        background: app-ta.has-hover && app.supports-stream ? Theme.surface-hover : Theme.surface-elevated;
+                        border-width: 1px;
+                        border-color: app.is-windows-default ? Theme.accent : Theme.border;
+                        opacity: app.supports-stream ? 1.0 : 0.55;
+
+                        app-ta := TouchArea {
+                            enabled: app.supports-stream && app.path != "";
+                            mouse-cursor: app.supports-stream ? pointer : default;
+                            clicked => {
+                                Actions.launch-external-app(app.path, AppState.external-picker.media-id);
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            spacing: 12px;
+
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    Text {
+                                        text: app.name;
+                                        color: Theme.text-primary;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                    }
+
+                                    if app.is-windows-default : Rectangle {
+                                        height: 18px;
+                                        width: def-lbl.preferred-width + 10px;
+                                        border-radius: 4px;
+                                        background: Theme.accent-soft;
+
+                                        def-lbl := Text {
+                                            text: "Windows Default";
+                                            color: Theme.accent-hover;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    if !app.supports-stream : Rectangle {
+                                        height: 18px;
+                                        width: unsup-lbl.preferred-width + 10px;
+                                        border-radius: 4px;
+                                        background: #F5B94222;
+
+                                        unsup-lbl := Text {
+                                            text: "No HTTP Stream Support";
+                                            color: Theme.warning;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    text: app.path != "" ? app.path : "UWP Store App";
+                                    color: Theme.text-muted;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                }
+                            }
+
+                            if app.supports-stream : AppButton {
+                                label: "Open";
+                                variant: app.is-windows-default ? "primary" : "secondary";
+                                btn-height: 30px;
+                                clicked => {
+                                    Actions.launch-external-app(app.path, AppState.external-picker.media-id);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Add custom player inline
+            Rectangle {
+                border-radius: 10px;
+                background: Theme.surface-elevated;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+
+                    Text {
+                        text: "Add Custom Player";
+                        color: Theme.text-primary;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        LineEdit {
+                            width: 130px;
+                            placeholder-text: "Name (e.g. MPV)";
+                            text <=> root.custom-name;
+                        }
+
+                        LineEdit {
+                            horizontal-stretch: 1;
+                            placeholder-text: "Full path to player .exe";
+                            text <=> root.custom-path;
+                        }
+
+                        AppButton {
+                            label: "Add";
+                            variant: "primary";
+                            btn-height: 32px;
+                            clicked => {
+                                Actions.add-custom-player(root.custom-name, root.custom-path);
+                                root.custom-name = "";
+                                root.custom-path = "";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

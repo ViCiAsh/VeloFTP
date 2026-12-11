@@ -1,0 +1,69 @@
+import { Theme } from "../globals.slint";
+
+export component AppButton inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <string> variant: "secondary"; // "primary" | "secondary" | "ghost" | "danger"
+    in property <bool> enabled: true;
+    in property <length> btn-height: 36px;
+    callback clicked();
+
+    height: root.btn-height;
+    min-width: content-row.preferred-width + 26px;
+    border-radius: 9px;
+    opacity: root.enabled ? 1.0 : 0.45;
+
+    background: !root.enabled ? Theme.surface-elevated
+        : root.variant == "primary"
+            ? (ta.has-hover
+                ? @linear-gradient(135deg, #638CFF 0%, #446CF0 100%)
+                : @linear-gradient(135deg, #4F7CFF 0%, #375EE3 100%))
+        : root.variant == "danger"
+            ? (ta.has-hover ? #EF444438 : #EF444420)
+        : root.variant == "ghost"
+            ? (ta.has-hover ? #FFFFFF14 : transparent)
+        : (ta.has-hover ? Theme.surface-hover : Theme.surface-elevated);
+
+    border-width: root.variant == "primary" ? 0px : 1px;
+    border-color: root.variant == "danger" ? #EF444455
+        : (ta.has-hover ? Theme.border-strong : Theme.border);
+
+    animate background { duration: 120ms; }
+    animate border-color { duration: 120ms; }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    content-row := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 7px;
+        alignment: center;
+
+        if root.has-icon : VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 15px;
+                height: 15px;
+                colorize: root.variant == "primary" ? #FFFFFF
+                    : root.variant == "danger" ? Theme.danger
+                    : Theme.text-primary;
+            }
+        }
+
+        if root.label != "" : Text {
+            text: root.label;
+            color: root.variant == "primary" ? #FFFFFF
+                : root.variant == "danger" ? Theme.danger
+                : Theme.text-primary;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}

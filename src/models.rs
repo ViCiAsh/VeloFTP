@@ -82,12 +82,20 @@ pub struct WatchHistoryEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomPlayer {
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     pub tmdb_api_key: String,
     pub player_path: String,
     pub max_crawl_depth: usize,
     pub download_dir: String,
+    pub auto_launch_windows_default: bool,
+    pub custom_players: Vec<CustomPlayer>,
 }
 
 impl Default for AppSettings {
@@ -101,6 +109,8 @@ impl Default for AppSettings {
             player_path: String::new(),
             max_crawl_depth: 5,
             download_dir: default_dl.to_string_lossy().to_string(),
+            auto_launch_windows_default: true,
+            custom_players: Vec::new(),
         }
     }
 }
