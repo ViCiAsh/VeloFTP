@@ -95,70 +95,117 @@ impl MediaSource for HttpIndexSource {
             return Err(anyhow!("HTTP {} for {}", resp.status(), dir_url));
         }
 
-        let html = resp.text().await?;
-        let doc = Html::parse_document(&html);
-        let selector = Selector::parse("a").unwrap();
-
-        let mut entries = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-
-        for el in doc.select(&selector) {
-            let Some(href) = el.value().attr("href") else {
-                continue;
-            };
-            let href = href.trim();
-            if href.is_empty()
-                || href.starts_with('#')
-                || href.starts_with('?')
-                || href == "../"
-                || href == "./"
-                || href == "/"
-                || href.starts_with("javascript:")
-                || href.starts_with("mailto:")
-            {
-                continue;
-            }
-
-            let Ok(resolved) = dir_url.join(href) else {
-                continue;
-            };
-
-            // Stay within the same host and below the directory we're listing
-            if resolved.host_str() != dir_url.host_str() {
-                continue;
-            }
-            if !resolved.path().starts_with(dir_url.path()) || resolved.path() == dir_url.path() {
-                continue;
-            }
-
-            let is_dir = resolved.path().ends_with('/');
-            let decoded_path = percent_decode_str(resolved.path().trim_end_matches('/'))
-                .decode_utf8_lossy()
-                .to_string();
-            let name = decoded_path
-                .rsplit('/')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_string();
-
-            if name.is_empty() || name == "." || name == ".." {
-                continue;
-            }
-
-            let full_url = resolved.to_string();
-            if !seen.insert(full_url.clone()) {
-                continue;
-            }
-
-            entries.push(RemoteEntry {
-                name,
-                path: full_url,
-                is_dir,
-                size_bytes: 0,
-            });
+        // Use final URL after redirects, ensuring trailing slash for relative joins
+        let mut final_url = resp.url().clone();
+        if !final_url.path().ends_with('/') {
+            let p = format!("{}/", final_url.path());
+            final_url.set_path(&p);
         }
 
-        Ok(entries)
+        let html = resp.text().await?;
+        Ok(parse_directory_links(&final_url, &html))
+    }
+}
+
+fn decode_path(path: &str) -> String {
+    percent_decode_str(path).decode_utf8_lossy().to_string()
+}
+
+fn parse_directory_links(dir_url: &Url, html: &str) -> Vec<RemoteEntry> {
+    let doc = Html::parse_document(html);
+    let selector = Selector::parse("a").unwrap();
+
+    let mut dir_decoded = decode_path(dir_url.path());
+    if !dir_decoded.ends_with('/') {
+        dir_decoded.push('/');
+    }
+
+    let mut entries = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    for el in doc.select(&selector) {
+        let Some(href) = el.value().attr("href") else {
+            continue;
+        };
+        let href = href.trim();
+        if href.is_empty()
+            || href.starts_with('#')
+            || href.starts_with('?')
+            || href == "../"
+            || href == "./"
+            || href == "/"
+            || href.starts_with("javascript:")
+            || href.starts_with("mailto:")
+        {
+            continue;
+        }
+
+        let Ok(resolved) = dir_url.join(href) else {
+            continue;
+        };
+
+        // Stay on the same host
+        if resolved.host_str() != dir_url.host_str() {
+            continue;
+        }
+
+        // Compare percent-decoded paths so `(1995)` matches `%281995%29`, `[1080p]` matches `%5B1080p%5D`, etc.
+        let resolved_decoded = decode_path(resolved.path());
+        if !resolved_decoded.starts_with(&dir_decoded) || resolved_decoded == dir_decoded {
+            continue;
+        }
+
+        let is_dir = resolved.path().ends_with('/');
+        let name = resolved_decoded
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+
+        if name.is_empty() || name == "." || name == ".." {
+            continue;
+        }
+
+        let full_url = resolved.to_string();
+        if !seen.insert(full_url.clone()) {
+            continue;
+        }
+
+        entries.push(RemoteEntry {
+            name,
+            path: full_url,
+            is_dir,
+            size_bytes: 0,
+        });
+    }
+
+    entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handles_percent_encoded_parentheses_in_directory_urls() {
+        let dir_url =
+            Url::parse("http://172.16.50.7/DHAKA-FLIX-7/English%20Movies/(1995)/").unwrap();
+        let html = r#"
+            <html><body>
+                <a href="/DHAKA-FLIX-7/English%20Movies/">Parent Directory</a>
+                <a href="/DHAKA-FLIX-7/English%20Movies/%281995%29/">Self</a>
+                <a href="/DHAKA-FLIX-7/English%20Movies/%281995%29/Jumanji%20%281995%29/">Jumanji (1995)/</a>
+                <a href="/DHAKA-FLIX-7/English%20Movies/%281995%29/Toy.Story.1995.1080p.mkv">Toy Story</a>
+            </body></html>
+        "#;
+
+        let entries = parse_directory_links(&dir_url, html);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].name, "Jumanji (1995)");
+        assert!(entries[0].is_dir);
+        assert_eq!(entries[1].name, "Toy.Story.1995.1080p.mkv");
+        assert!(!entries[1].is_dir);
     }
 }
