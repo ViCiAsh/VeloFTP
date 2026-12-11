@@ -2,16 +2,19 @@ use crate::models::{MediaItem, ServerConfig, ServerKind};
 use crate::sources::ftp::FtpSource;
 use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
-use reqwest::Client;
+use reqwest::{header, Client};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::Semaphore;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DownloadStatus {
+    Queued,
     Downloading,
+    Paused,
     Completed,
     Failed(String),
     Cancelled,
@@ -27,17 +30,31 @@ pub struct DownloadTask {
     pub total_bytes: u64,
     pub status: DownloadStatus,
     pub cancel_flag: Arc<AtomicBool>,
+    pub pause_flag: Arc<AtomicBool>,
+    pub item: MediaItem,
+    pub server: ServerConfig,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct DownloadManager {
     tasks: Arc<Mutex<HashMap<String, DownloadTask>>>,
     order: Arc<Mutex<Vec<String>>>,
+    semaphore: Arc<Semaphore>,
+}
+
+impl Default for DownloadManager {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl DownloadManager {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            tasks: Arc::new(Mutex::new(HashMap::new())),
+            order: Arc::new(Mutex::new(Vec::new())),
+            semaphore: Arc::new(Semaphore::new(2)), // Max 2 concurrent downloads
+        }
     }
 
     pub fn list_tasks(&self) -> Vec<DownloadTask> {
@@ -56,6 +73,48 @@ impl DownloadManager {
         }
     }
 
+    pub fn pause(&self, id: &str) {
+        if let Some(task) = self.tasks.lock().unwrap().get(id) {
+            task.pause_flag.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn resume<F>(&self, id: &str, on_update: F)
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        let maybe = {
+            let mut tasks = self.tasks.lock().unwrap();
+            if let Some(t) = tasks.get_mut(id) {
+                t.pause_flag.store(false, Ordering::Relaxed);
+                t.cancel_flag.store(false, Ordering::Relaxed);
+                t.status = DownloadStatus::Queued;
+                Some((
+                    t.item.clone(),
+                    t.server.clone(),
+                    t.dest_path.clone(),
+                    t.cancel_flag.clone(),
+                    t.pause_flag.clone(),
+                ))
+            } else {
+                None
+            }
+        };
+
+        if let Some((item, server, dest_path, cancel_flag, pause_flag)) = maybe {
+            on_update();
+            self.spawn_worker(
+                id.to_string(),
+                item,
+                server,
+                dest_path,
+                cancel_flag,
+                pause_flag,
+                Arc::new(on_update),
+            );
+        }
+    }
+
     pub fn start_download<F>(
         &self,
         item: MediaItem,
@@ -67,6 +126,7 @@ impl DownloadManager {
     {
         let id = item.id.clone();
         let cancel_flag = Arc::new(AtomicBool::new(false));
+        let pause_flag = Arc::new(AtomicBool::new(false));
         let safe_name: String = item
             .file_name
             .chars()
@@ -92,22 +152,64 @@ impl DownloadManager {
                     dest_path: dest_path.clone(),
                     downloaded_bytes: 0,
                     total_bytes: item.size_bytes,
-                    status: DownloadStatus::Downloading,
+                    status: DownloadStatus::Queued,
                     cancel_flag: cancel_flag.clone(),
+                    pause_flag: pause_flag.clone(),
+                    item: item.clone(),
+                    server: server.clone(),
                 },
             );
         }
-        on_update();
-
-        let tasks_map = self.tasks.clone();
         let cb = Arc::new(on_update);
+        cb();
+
+        self.spawn_worker(id, item, server, dest_path, cancel_flag, pause_flag, cb);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_worker(
+        &self,
+        id: String,
+        item: MediaItem,
+        server: ServerConfig,
+        dest_path: PathBuf,
+        cancel_flag: Arc<AtomicBool>,
+        pause_flag: Arc<AtomicBool>,
+        cb: Arc<dyn Fn() + Send + Sync>,
+    ) {
+        let tasks_map = self.tasks.clone();
+        let sem = self.semaphore.clone();
 
         tokio::spawn(async move {
+            let _permit = match sem.acquire_owned().await {
+                Ok(p) => p,
+                Err(_) => return,
+            };
+
+            if cancel_flag.load(Ordering::Relaxed) {
+                let mut tasks = tasks_map.lock().unwrap();
+                if let Some(t) = tasks.get_mut(&id) {
+                    t.status = DownloadStatus::Cancelled;
+                }
+                drop(tasks);
+                cb();
+                return;
+            }
+
+            {
+                let mut tasks = tasks_map.lock().unwrap();
+                if let Some(t) = tasks.get_mut(&id) {
+                    t.status = DownloadStatus::Downloading;
+                }
+            }
+            cb();
+
             let res = run_download(
                 &item,
                 &server,
                 &dest_path,
                 cancel_flag.clone(),
+                pause_flag.clone(),
                 |downloaded, total| {
                     if let Some(t) = tasks_map.lock().unwrap().get_mut(&id) {
                         t.downloaded_bytes = downloaded;
@@ -121,6 +223,7 @@ impl DownloadManager {
             .await;
 
             let was_cancelled = res.is_err() && cancel_flag.load(Ordering::Relaxed);
+            let was_paused = res.is_err() && pause_flag.load(Ordering::Relaxed) && !was_cancelled;
             if was_cancelled {
                 let _ = tokio::fs::remove_file(&dest_path).await;
             }
@@ -131,6 +234,7 @@ impl DownloadManager {
                     t.status = match res {
                         Ok(()) => DownloadStatus::Completed,
                         Err(_) if was_cancelled => DownloadStatus::Cancelled,
+                        Err(_) if was_paused => DownloadStatus::Paused,
                         Err(e) => DownloadStatus::Failed(e.to_string()),
                     };
                 }
@@ -140,11 +244,27 @@ impl DownloadManager {
     }
 }
 
+pub fn open_in_file_manager(path: &Path) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer")
+            .arg(format!("/select,{}", path.display()))
+            .spawn();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(parent) = path.parent() {
+            let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
+        }
+    }
+}
+
 async fn run_download<P>(
     item: &MediaItem,
     server: &ServerConfig,
     dest: &Path,
     cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
     mut on_progress: P,
 ) -> Result<()>
 where
@@ -154,9 +274,13 @@ where
         tokio::fs::create_dir_all(parent).await?;
     }
 
-    let mut file = tokio::fs::File::create(dest).await?;
-    let mut downloaded = 0u64;
-    let mut last_reported = 0u64;
+    let existing_len = tokio::fs::metadata(dest)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0);
+
+    let mut downloaded = existing_len;
+    let mut last_reported = existing_len;
 
     match server.kind {
         ServerKind::HttpIndex => {
@@ -165,15 +289,43 @@ where
             if let Some(user) = server.username.as_deref().filter(|s| !s.is_empty()) {
                 req = req.basic_auth(user, server.password.as_deref());
             }
+            if existing_len > 0 {
+                req = req.header(header::RANGE, format!("bytes={existing_len}-"));
+            }
             let resp = req.send().await?;
             if !resp.status().is_success() {
                 return Err(anyhow!("HTTP {}", resp.status()));
             }
-            let total = resp.content_length().unwrap_or(item.size_bytes);
+
+            let is_resumed = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+            let mut file = if is_resumed {
+                tokio::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(dest)
+                    .await?
+            } else {
+                downloaded = 0;
+                last_reported = 0;
+                tokio::fs::File::create(dest).await?
+            };
+
+            let total = if is_resumed {
+                resp.content_length()
+                    .map(|l| l + existing_len)
+                    .unwrap_or(item.size_bytes)
+            } else {
+                resp.content_length().unwrap_or(item.size_bytes)
+            };
+
             let mut stream = resp.bytes_stream();
             while let Some(chunk) = stream.next().await {
                 if cancel.load(Ordering::Relaxed) {
                     return Err(anyhow!("Cancelled"));
+                }
+                if pause.load(Ordering::Relaxed) {
+                    file.flush().await?;
+                    return Err(anyhow!("Paused"));
                 }
                 let bytes = chunk?;
                 file.write_all(&bytes).await?;
@@ -183,6 +335,7 @@ where
                     on_progress(downloaded, total);
                 }
             }
+            file.flush().await?;
             on_progress(downloaded, total);
         }
         ServerKind::Ftp => {
@@ -192,11 +345,29 @@ where
                 Ok(s) if s > 0 => s as u64,
                 _ => item.size_bytes,
             };
+
+            let resumed = existing_len > 0 && ftp.resume_transfer(existing_len as usize).await.is_ok();
+            let mut file = if resumed {
+                tokio::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(dest)
+                    .await?
+            } else {
+                downloaded = 0;
+                last_reported = 0;
+                tokio::fs::File::create(dest).await?
+            };
+
             let mut stream = ftp.retr_as_stream(&item.remote_path).await?;
             let mut buf = vec![0u8; 64 * 1024];
             loop {
                 if cancel.load(Ordering::Relaxed) {
                     return Err(anyhow!("Cancelled"));
+                }
+                if pause.load(Ordering::Relaxed) {
+                    file.flush().await?;
+                    return Err(anyhow!("Paused"));
                 }
                 let n = stream.read(&mut buf).await?;
                 if n == 0 {
@@ -209,10 +380,10 @@ where
                     on_progress(downloaded, total);
                 }
             }
+            file.flush().await?;
             on_progress(downloaded, total);
         }
     }
 
-    file.flush().await?;
     Ok(())
 }

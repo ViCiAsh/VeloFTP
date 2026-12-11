@@ -14,6 +14,14 @@ export struct MediaCardData {
     rating: string,
     poster: image,
     has-poster: bool,
+    is-watched: bool,
+    version-count: int,
+}
+
+export struct VersionItemData {
+    media-id: string,
+    label: string,
+    file-name: string,
 }
 
 export struct HeroData {
@@ -41,6 +49,9 @@ export struct EpisodeItemData {
 export struct DetailData {
     open: bool,
     is-show: bool,
+    item-key: string,
+    in-watchlist: bool,
+    is-watched: bool,
     category-badge: string,
     title: string,
     meta-line: string,
@@ -54,6 +65,7 @@ export struct DetailData {
     seasons: [int],
     selected-season: int,
     episodes: [EpisodeItemData],
+    versions: [VersionItemData],
 }
 
 export struct ServerItemData {
@@ -61,8 +73,30 @@ export struct ServerItemData {
     name: string,
     kind: string,
     host-or-url: string,
+    port: string,
+    username: string,
+    password: string,
     root-path: string,
+    exclude-folders: string,
     item-count: int,
+    health-text: string,
+    health-online: bool,
+}
+
+export struct BrowserEntryData {
+    name: string,
+    path: string,
+    is-dir: bool,
+    size-text: string,
+}
+
+export struct BrowserState {
+    server-id: string,
+    server-name: string,
+    current-path: string,
+    can-go-up: bool,
+    loading: bool,
+    entries: [BrowserEntryData],
 }
 
 export struct HistoryItemData {
@@ -80,6 +114,7 @@ export struct DownloadItemData {
     size-text: string,
     status: string,
     is-downloading: bool,
+    is-paused: bool,
     is-completed: bool,
     dest-path: string,
 }
@@ -130,6 +165,9 @@ export struct PlayerState {
     status-text: string,
     toast-text: string,
     fullscreen: bool,
+    always-on-top: bool,
+    has-chapters: bool,
+    chapter-ratios: [float],
     // Tracks & Subtitles
     audio-tracks: [TrackOptionData],
     selected-audio-idx: int,
@@ -137,6 +175,8 @@ export struct PlayerState {
     selected-sub-id: string,
     subtitle-text: string,
     sub-delay-text: string,
+    online-sub-results: [TrackOptionData],
+    online-sub-status: string,
 }
 
 export global Theme {
@@ -252,9 +292,15 @@ export global AppState {
     in-out property <string> search-query: "";
     in-out property <string> selected-server-filter: "All Servers";
     in-out property <string> sort-mode: "Title A-Z";
+    in-out property <string> selected-genre-filter: "All Genres";
+    in-out property <bool> unwatched-only: false;
     in property <[string]> server-filter-options: ["All Servers"];
+    in property <[string]> genre-filter-options: ["All Genres"];
     in property <HeroData> hero;
     in property <[MediaCardData]> recent-items;
+    in property <[MediaCardData]> top-rated-items;
+    in property <[MediaCardData]> anime-spotlight-items;
+    in property <[MediaCardData]> watchlist-items;
     in property <[MediaCardData]> movies-list;
     in property <[MediaCardData]> shows-list;
     in property <[MediaCardData]> anime-list;
@@ -263,6 +309,7 @@ export global AppState {
     in property <[HistoryItemData]> history-list;
     in property <[ServerItemData]> servers-list;
     in property <[DownloadItemData]> downloads-list;
+    in-out property <BrowserState> browser;
     in-out property <DetailData> detail;
     in-out property <ExternalPickerState> external-picker;
     in-out property <PlayerState> player;
@@ -273,6 +320,7 @@ export global AppState {
 
     // Settings & player style preferences
     in-out property <string> tmdb-api-key: "";
+    in-out property <string> opensubtitles-api-key: "";
     in-out property <string> player-path: "";
     in-out property <string> download-dir: "";
     in-out property <bool> auto-launch-windows-default: true;
@@ -291,6 +339,8 @@ export global Actions {
     callback search-changed(string);
     callback filter-changed(string, string);
     callback open-detail(string, string);
+    callback toggle-watchlist(string);
+    callback toggle-watched(string);
     callback select-season(int);
     callback close-detail();
     callback play-media(string);
@@ -302,9 +352,12 @@ export global Actions {
     callback set-auto-launch-default(bool);
 
     // MX-Style Built-in Player actions
+    callback player-mouse-moved();
     callback player-toggle-pause();
     callback player-seek(float);
     callback player-skip(float);
+    callback player-skip-intro();
+    callback player-next-chapter();
     callback player-set-volume(float);
     callback player-toggle-mute();
     callback player-set-brightness(float);
@@ -312,21 +365,35 @@ export global Actions {
     callback player-cycle-aspect();
     callback player-cycle-stereo();
     callback player-toggle-loop();
+    callback player-toggle-always-on-top();
+    callback player-snapshot();
     callback player-select-audio(int);
     callback player-select-subtitle(string);
     callback player-browse-subtitle();
     callback player-load-subtitle-file(string);
+    callback player-search-online-subs(string);
+    callback player-download-online-sub(string);
     callback player-adjust-sub-delay(float);
     callback player-next-episode();
     callback player-toggle-fullscreen();
     callback player-close();
 
-    // Downloads & Servers
+    // Downloads & Servers & Live Browser
     callback download-media(string);
+    callback pause-download(string);
+    callback resume-download(string);
     callback cancel-download(string);
+    callback open-download-folder(string);
     callback play-local-file(string);
-    callback add-server(string, string, string, string, string, string, string);
+    callback save-server(string, string, string, string, string, string, string, string, string);
     callback test-server(string);
+    callback ping-all-servers();
+    callback export-servers();
+    callback import-servers();
+    callback open-server-browser(string);
+    callback browser-enter-dir(string);
+    callback browser-go-up();
+    callback browser-stream-file(string, string);
     callback index-server(string);
     callback index-all-servers();
     callback delete-server(string);

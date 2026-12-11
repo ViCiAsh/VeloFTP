@@ -3,7 +3,8 @@ use crate::sources::ftp::FtpSource;
 use crate::storage::Storage;
 use anyhow::Result;
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
+use serde::Deserialize;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -32,6 +33,7 @@ pub async fn start_proxy(storage: Storage) -> Result<u16> {
 
     let app = Router::new()
         .route("/stream/{media_id}", get(stream_media))
+        .route("/stream-direct/{server_id}", get(stream_direct))
         .route("/subtitle/{media_id}", get(stream_subtitle))
         .with_state(state);
 
@@ -73,6 +75,37 @@ async fn stream_media(
         ServerKind::Ftp => {
             stream_ftp(&server, &item.remote_path, item.size_bytes, range_header).await
         }
+    }
+}
+
+#[derive(Deserialize)]
+struct DirectQuery {
+    path: String,
+}
+
+async fn stream_direct(
+    State(state): State<Arc<ProxyState>>,
+    Path(server_id): Path<String>,
+    Query(q): Query<DirectQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let Ok(servers) = state.storage.list_servers() else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Storage error").into_response();
+    };
+    let Some(server) = servers.into_iter().find(|s| s.id == server_id) else {
+        return (StatusCode::NOT_FOUND, "Server not found").into_response();
+    };
+
+    let range_header = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+
+    match server.kind {
+        ServerKind::HttpIndex => {
+            stream_http(&state.http_client, &server, &q.path, range_header).await
+        }
+        ServerKind::Ftp => stream_ftp(&server, &q.path, 0, range_header).await,
     }
 }
 

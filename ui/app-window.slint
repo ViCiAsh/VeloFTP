@@ -64,26 +64,54 @@ component NavButton inherits Rectangle {
     }
 }
 
-component FilterToolbar inherits FlexboxLayout {
-    spacing: 6px;
+component FilterToolbar inherits VerticalLayout {
+    spacing: 8px;
 
-    for srv in AppState.server-filter-options : ChoicePill {
-        label: srv;
-        active: AppState.selected-server-filter == srv;
-        clicked => {
-            AppState.selected-server-filter = srv;
-            Actions.filter-changed(srv, AppState.sort-mode);
+    FlexboxLayout {
+        spacing: 6px;
+
+        for srv in AppState.server-filter-options : ChoicePill {
+            label: srv;
+            active: AppState.selected-server-filter == srv;
+            clicked => {
+                AppState.selected-server-filter = srv;
+                Actions.filter-changed(srv, AppState.sort-mode);
+            }
+        }
+
+        Rectangle { width: 8px; height: 1px; }
+
+        for srt in ["Title A-Z", "Newest", "Year", "Rating"] : ChoicePill {
+            label: srt;
+            active: AppState.sort-mode == srt;
+            clicked => {
+                AppState.sort-mode = srt;
+                Actions.filter-changed(AppState.selected-server-filter, srt);
+            }
+        }
+
+        Rectangle { width: 8px; height: 1px; }
+
+        ChoicePill {
+            label: "Unwatched Only";
+            active: AppState.unwatched-only;
+            clicked => {
+                AppState.unwatched-only = !AppState.unwatched-only;
+                Actions.filter-changed(AppState.selected-server-filter, AppState.sort-mode);
+            }
         }
     }
 
-    Rectangle { width: 8px; height: 1px; }
+    if AppState.genre-filter-options.length > 1 : FlexboxLayout {
+        spacing: 6px;
 
-    for srt in ["Title A-Z", "Newest", "Year", "Rating"] : ChoicePill {
-        label: srt;
-        active: AppState.sort-mode == srt;
-        clicked => {
-            AppState.sort-mode = srt;
-            Actions.filter-changed(AppState.selected-server-filter, srt);
+        for g in AppState.genre-filter-options : ChoicePill {
+            label: g;
+            active: AppState.selected-genre-filter == g;
+            clicked => {
+                AppState.selected-genre-filter = g;
+                Actions.filter-changed(AppState.selected-server-filter, AppState.sort-mode);
+            }
         }
     }
 }
@@ -191,10 +219,12 @@ export component AppWindow inherits Window {
     min-height: 480px;
     background: Theme.bg;
     full-screen: AppState.player.open && AppState.player.fullscreen;
+    always-on-top: AppState.player.open && AppState.player.always-on-top;
 
     private property <bool> compact-nav: root.width < 900px || AppState.sidebar-collapsed;
 
-    // Server form state
+    // Server Add/Edit form state
+    private property <string> editing-srv-id: "";
     private property <string> srv-name: "";
     private property <string> srv-kind: "FTP";
     private property <string> srv-host: "";
@@ -202,6 +232,7 @@ export component AppWindow inherits Window {
     private property <string> srv-user: "";
     private property <string> srv-pass: "";
     private property <string> srv-root: "/";
+    private property <string> srv-excludes: "Games, Software, Samples, Extras";
 
     init => {
         Palette.color-scheme = Theme.is-light ? ColorScheme.light : ColorScheme.dark;
@@ -280,6 +311,7 @@ export component AppWindow inherits Window {
                 Rectangle { height: 14px; }
 
                 NavButton { label: "Home"; compact: root.compact-nav; icon: @image-url("assets/icons/home.svg"); active: AppState.active-tab == 0; clicked => { AppState.active-tab = 0; } }
+                NavButton { label: "My List"; badge: "\{AppState.watchlist-items.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/bookmark.svg"); active: AppState.active-tab == 9; clicked => { AppState.active-tab = 9; } }
                 NavButton { label: "Movies"; badge: "\{AppState.movies-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/film.svg"); active: AppState.active-tab == 1; clicked => { AppState.active-tab = 1; } }
                 NavButton { label: "TV Shows"; badge: "\{AppState.shows-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/tv.svg"); active: AppState.active-tab == 2; clicked => { AppState.active-tab = 2; } }
                 NavButton { label: "Anime"; badge: "\{AppState.anime-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/anime.svg"); active: AppState.active-tab == 7; clicked => { AppState.active-tab = 7; } }
@@ -522,6 +554,34 @@ export component AppWindow inherits Window {
                         }
                     }
 
+                    // Top Rated Shelf
+                    if AppState.top-rated-items.length > 0 : VerticalLayout {
+                        spacing: 14px;
+
+                        Text {
+                            text: "Top Rated";
+                            color: Theme.text-primary;
+                            font-size: 17px;
+                            font-weight: 700;
+                        }
+
+                        MediaGridContent { items: AppState.top-rated-items; }
+                    }
+
+                    // Anime Spotlight Shelf
+                    if AppState.anime-spotlight-items.length > 0 : VerticalLayout {
+                        spacing: 14px;
+
+                        Text {
+                            text: "Anime Spotlight";
+                            color: Theme.text-primary;
+                            font-size: 17px;
+                            font-weight: 700;
+                        }
+
+                        MediaGridContent { items: AppState.anime-spotlight-items; }
+                    }
+
                     // Recently Added Grid
                     VerticalLayout {
                         spacing: 14px;
@@ -536,6 +596,154 @@ export component AppWindow inherits Window {
                         MediaGridContent {
                             items: AppState.recent-items;
                             empty-text: "No media indexed yet. Open Servers to add an FTP or HTTP directory server.";
+                        }
+                    }
+                }
+            }
+
+            // Tab 9: My List (Watchlist)
+            if AppState.active-tab == 9 : ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: start;
+                    padding-left: root.width < 720px ? 14px : 28px;
+                    padding-right: root.width < 720px ? 14px : 28px;
+                    padding-bottom: 28px;
+                    spacing: 14px;
+
+                    Text { text: "My List"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
+                    MediaGridContent {
+                        items: AppState.watchlist-items;
+                        empty-text: "Your watchlist is empty. Open any movie, show, or anime and click My List to save it here.";
+                    }
+                }
+            }
+
+            // Tab 10: Live Directory Browser (Browse Without Indexing)
+            if AppState.active-tab == 10 : ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: start;
+                    padding-left: root.width < 720px ? 14px : 28px;
+                    padding-right: root.width < 720px ? 14px : 28px;
+                    padding-bottom: 28px;
+                    spacing: 14px;
+
+                    HorizontalLayout {
+                        spacing: 10px;
+
+                        AppButton {
+                            label: "Servers";
+                            icon: @image-url("assets/icons/chevron-left.svg");
+                            has-icon: true;
+                            variant: "ghost";
+                            btn-height: 34px;
+                            clicked => { AppState.active-tab = 4; }
+                        }
+
+                        if AppState.browser.can-go-up : AppButton {
+                            label: "Up Folder";
+                            variant: "secondary";
+                            btn-height: 34px;
+                            clicked => { Actions.browser-go-up(); }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+
+                            Text {
+                                text: "Live Browser · \{AppState.browser.server-name}";
+                                color: Theme.text-primary;
+                                font-size: 16px;
+                                font-weight: 800;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: AppState.browser.current-path;
+                                color: Theme.text-muted;
+                                font-size: 11.5px;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    if AppState.browser.loading : Text {
+                        text: "Loading remote directory...";
+                        color: Theme.text-secondary;
+                        font-size: 13px;
+                    }
+
+                    if !AppState.browser.loading && AppState.browser.entries.length == 0 : Text {
+                        text: "This folder has no subfolders or video files.";
+                        color: Theme.text-muted;
+                        font-size: 13px;
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        for entry in AppState.browser.entries : Rectangle {
+                            height: 48px;
+                            border-radius: Theme.radius-sm;
+                            background: br-ta.has-hover ? Theme.surface-hover : Theme.surface;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            br-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    if entry.is-dir {
+                                        Actions.browser-enter-dir(entry.path);
+                                    } else {
+                                        Actions.browser-stream-file(entry.path, entry.name);
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 12px;
+                                spacing: 10px;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Image {
+                                        source: entry.is-dir
+                                            ? @image-url("assets/icons/folder.svg")
+                                            : @image-url("assets/icons/film.svg");
+                                        width: 16px;
+                                        height: 16px;
+                                        colorize: entry.is-dir ? Theme.accent : Theme.text-secondary;
+                                    }
+                                }
+
+                                Text {
+                                    text: entry.name;
+                                    color: Theme.text-primary;
+                                    font-size: 13px;
+                                    font-weight: entry.is-dir ? 600 : 500;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+
+                                if entry.size-text != "" : Text {
+                                    text: entry.size-text;
+                                    color: Theme.text-muted;
+                                    font-size: 11.5px;
+                                    vertical-alignment: center;
+                                }
+
+                                if !entry.is-dir : AppButton {
+                                    label: "Stream";
+                                    icon: @image-url("assets/icons/play.svg");
+                                    has-icon: true;
+                                    variant: "primary";
+                                    btn-height: 30px;
+                                    clicked => { Actions.browser-stream-file(entry.path, entry.name); }
+                                }
+                            }
                         }
                     }
                 }
@@ -635,7 +843,7 @@ export component AppWindow inherits Window {
                         spacing: 12px;
 
                         HorizontalLayout {
-                            spacing: 12px;
+                            spacing: 8px;
                             Text {
                                 text: "Media Servers";
                                 color: Theme.text-primary;
@@ -645,6 +853,9 @@ export component AppWindow inherits Window {
                                 horizontal-stretch: 1;
                             }
 
+                            AppButton { label: "Import JSON"; variant: "ghost"; btn-height: 34px; clicked => { Actions.import-servers(); } }
+                            if AppState.servers-list.length > 0 : AppButton { label: "Export JSON"; variant: "ghost"; btn-height: 34px; clicked => { Actions.export-servers(); } }
+                            if AppState.servers-list.length > 0 : AppButton { label: "Ping All"; variant: "secondary"; btn-height: 34px; clicked => { Actions.ping-all-servers(); } }
                             if AppState.servers-list.length > 0 : AppButton {
                                 label: AppState.is-crawling ? "Indexing..." : "Index All";
                                 icon: @image-url("assets/icons/sync.svg");
@@ -831,12 +1042,28 @@ export component AppWindow inherits Window {
                             HorizontalLayout {
                                 spacing: 8px;
                                 Text {
-                                    text: "Add New Server";
+                                    text: root.editing-srv-id == "" ? "Add New Server" : "Edit Server";
                                     color: Theme.text-primary;
                                     font-size: 14.5px;
                                     font-weight: 700;
                                     vertical-alignment: center;
                                     horizontal-stretch: 1;
+                                }
+
+                                if root.editing-srv-id != "" : AppButton {
+                                    label: "Cancel Edit";
+                                    variant: "ghost";
+                                    btn-height: 30px;
+                                    clicked => {
+                                        root.editing-srv-id = "";
+                                        root.srv-name = "";
+                                        root.srv-host = "";
+                                        root.srv-port = "";
+                                        root.srv-user = "";
+                                        root.srv-pass = "";
+                                        root.srv-root = "/";
+                                        root.srv-excludes = "Games, Software, Samples, Extras";
+                                    }
                                 }
 
                                 ChoicePill { label: "FTP"; active: root.srv-kind == "FTP"; clicked => { root.srv-kind = "FTP"; } }
@@ -866,7 +1093,7 @@ export component AppWindow inherits Window {
                                 }
                             }
 
-                            // Row 2: Optional Path, Auth & Submit
+                            // Row 2: Optional Path, Auth & Exclude Rules
                             HorizontalLayout {
                                 spacing: 10px;
 
@@ -888,26 +1115,42 @@ export component AppWindow inherits Window {
                                     is-password: true;
                                     text <=> root.srv-pass;
                                 }
+                            }
+
+                            // Row 3: Exclude Folders & Submit
+                            HorizontalLayout {
+                                spacing: 10px;
+
+                                StyledInput {
+                                    horizontal-stretch: 1;
+                                    placeholder: "Exclude folders (comma-separated, e.g. Games, Software, Samples)";
+                                    text <=> root.srv-excludes;
+                                }
 
                                 AppButton {
-                                    label: "Add Server";
+                                    label: root.editing-srv-id == "" ? "Add Server" : "Save Changes";
                                     variant: "primary";
                                     btn-height: 38px;
                                     clicked => {
-                                        Actions.add-server(
+                                        Actions.save-server(
+                                            root.editing-srv-id,
                                             root.srv-name,
                                             root.srv-kind,
                                             root.srv-host,
                                             root.srv-port,
                                             root.srv-user,
                                             root.srv-pass,
-                                            root.srv-root
+                                            root.srv-root,
+                                            root.srv-excludes
                                         );
+                                        root.editing-srv-id = "";
                                         root.srv-name = "";
                                         root.srv-host = "";
                                         root.srv-port = "";
                                         root.srv-user = "";
                                         root.srv-pass = "";
+                                        root.srv-root = "/";
+                                        root.srv-excludes = "Games, Software, Samples, Extras";
                                     }
                                 }
                             }
@@ -985,6 +1228,22 @@ export component AppWindow inherits Window {
                                                 vertical-alignment: center;
                                             }
                                         }
+
+                                        if srv.health-text != "" : Rectangle {
+                                            height: 20px;
+                                            width: hlth-t.preferred-width + 14px;
+                                            border-radius: 10px;
+                                            background: srv.health-online ? #22C55E22 : #EF444422;
+
+                                            hlth-t := Text {
+                                                text: srv.health-text;
+                                                color: srv.health-online ? Theme.success : Theme.danger;
+                                                font-size: 10.5px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
                                     }
 
                                     Text {
@@ -997,9 +1256,32 @@ export component AppWindow inherits Window {
 
                                 HorizontalLayout {
                                     alignment: center;
-                                    spacing: 8px;
+                                    spacing: 6px;
 
-                                    AppButton { label: "Test"; variant: "ghost"; btn-height: 32px; clicked => { Actions.test-server(srv.id); } }
+                                    AppButton {
+                                        label: "Browse";
+                                        icon: @image-url("assets/icons/folder.svg");
+                                        has-icon: true;
+                                        variant: "ghost";
+                                        btn-height: 32px;
+                                        clicked => { Actions.open-server-browser(srv.id); }
+                                    }
+                                    AppButton {
+                                        label: "Edit";
+                                        variant: "ghost";
+                                        btn-height: 32px;
+                                        clicked => {
+                                            root.editing-srv-id = srv.id;
+                                            root.srv-name = srv.name;
+                                            root.srv-kind = srv.kind;
+                                            root.srv-host = srv.host-or-url;
+                                            root.srv-port = srv.port;
+                                            root.srv-user = srv.username;
+                                            root.srv-pass = srv.password;
+                                            root.srv-root = srv.root-path;
+                                            root.srv-excludes = srv.exclude-folders;
+                                        }
+                                    }
                                     AppButton {
                                         label: "Index";
                                         icon: @image-url("assets/icons/sync.svg");
@@ -1085,10 +1367,33 @@ export component AppWindow inherits Window {
                             }
 
                             if dl.is-downloading : AppButton {
+                                label: "Pause";
+                                variant: "secondary";
+                                btn-height: 32px;
+                                clicked => { Actions.pause-download(dl.id); }
+                            }
+
+                            if dl.is-paused : AppButton {
+                                label: "Resume";
+                                variant: "primary";
+                                btn-height: 32px;
+                                clicked => { Actions.resume-download(dl.id); }
+                            }
+
+                            if dl.is-downloading || dl.is-paused : AppButton {
                                 label: "Cancel";
                                 variant: "danger";
                                 btn-height: 32px;
                                 clicked => { Actions.cancel-download(dl.id); }
+                            }
+
+                            if dl.is-completed : AppButton {
+                                icon: @image-url("assets/icons/folder.svg");
+                                has-icon: true;
+                                label: "Folder";
+                                variant: "secondary";
+                                btn-height: 32px;
+                                clicked => { Actions.open-download-folder(dl.dest-path); }
                             }
 
                             if dl.is-completed : AppButton {
@@ -1272,6 +1577,9 @@ export component AppWindow inherits Window {
 
                         Text { text: "TMDB API Key (Optional — enables posters, backdrops & ratings)"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
                         StyledInput { placeholder: "Enter TMDB v3 API key or v4 Read Access Token"; is-password: true; text <=> AppState.tmdb-api-key; }
+
+                        Text { text: "OpenSubtitles.com API Key (Optional — enables online subtitle search in Player)"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
+                        StyledInput { placeholder: "Enter OpenSubtitles API key"; is-password: true; text <=> AppState.opensubtitles-api-key; }
 
                         Text { text: "Preferred External Player Override (Detected: \{AppState.detected-player})"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
                         StyledInput { placeholder: "Leave empty for auto-discovery"; text <=> AppState.player-path; }

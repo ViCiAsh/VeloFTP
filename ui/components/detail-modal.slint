@@ -141,6 +141,26 @@ export component DetailModal inherits Rectangle {
                         }
 
                         AppButton {
+                            label: AppState.detail.in-watchlist ? "In My List" : "My List";
+                            icon: @image-url("../assets/icons/bookmark.svg");
+                            has-icon: true;
+                            variant: AppState.detail.in-watchlist ? "secondary" : "ghost";
+                            clicked => {
+                                Actions.toggle-watchlist(AppState.detail.item-key);
+                            }
+                        }
+
+                        AppButton {
+                            label: AppState.detail.is-watched ? "Watched" : "Mark Watched";
+                            icon: @image-url("../assets/icons/check.svg");
+                            has-icon: true;
+                            variant: AppState.detail.is-watched ? "secondary" : "ghost";
+                            clicked => {
+                                Actions.toggle-watched(AppState.detail.item-key);
+                            }
+                        }
+
+                        AppButton {
                             label: "External";
                             icon: @image-url("../assets/icons/external.svg");
                             has-icon: true;
@@ -151,20 +171,88 @@ export component DetailModal inherits Rectangle {
                         }
 
                         AppButton {
-                            label: "Choose App";
-                            variant: "ghost";
-                            clicked => {
-                                Actions.open-external-picker(AppState.detail.primary-media-id);
-                            }
-                        }
-
-                        AppButton {
                             label: "Download";
                             icon: @image-url("../assets/icons/download.svg");
                             has-icon: true;
                             variant: "ghost";
                             clicked => {
                                 Actions.download-media(AppState.detail.primary-media-id);
+                            }
+                        }
+                    }
+
+                    if AppState.detail.is-show : FlexboxLayout {
+                        spacing: 8px;
+
+                        AppButton {
+                            label: AppState.detail.in-watchlist ? "In My List" : "My List";
+                            icon: @image-url("../assets/icons/bookmark.svg");
+                            has-icon: true;
+                            variant: AppState.detail.in-watchlist ? "secondary" : "ghost";
+                            clicked => {
+                                Actions.toggle-watchlist(AppState.detail.item-key);
+                            }
+                        }
+
+                        AppButton {
+                            label: AppState.detail.is-watched ? "Watched" : "Mark Watched";
+                            icon: @image-url("../assets/icons/check.svg");
+                            has-icon: true;
+                            variant: AppState.detail.is-watched ? "secondary" : "ghost";
+                            clicked => {
+                                Actions.toggle-watched(AppState.detail.item-key);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Multi-Source / Quality Version Picker for merged movies
+            if !AppState.detail.is-show && AppState.detail.versions.length > 1 : VerticalLayout {
+                spacing: 8px;
+                vertical-stretch: 1;
+
+                Text {
+                    text: "Available Sources & Qualities (\{AppState.detail.versions.length})";
+                    color: Theme.text-primary;
+                    font-size: 14px;
+                    font-weight: 700;
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 6px;
+
+                        for ver in AppState.detail.versions : Rectangle {
+                            height: 52px;
+                            border-radius: Theme.radius-sm;
+                            background: v-ta.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+
+                            v-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Actions.play-media(ver.media-id); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 10px;
+                                spacing: 8px;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+
+                                    Text { text: ver.label; color: Theme.text-primary; font-size: 13px; font-weight: 600; }
+                                    Text { text: ver.file-name; color: Theme.text-muted; font-size: 11px; overflow: elide; }
+                                }
+
+                                AppButton { icon: @image-url("../assets/icons/download.svg"); has-icon: true; variant: "ghost"; btn-height: 30px; clicked => { Actions.download-media(ver.media-id); } }
+                                AppButton { icon: @image-url("../assets/icons/external.svg"); has-icon: true; variant: "ghost"; btn-height: 30px; clicked => { Actions.request-external-play(ver.media-id); } }
+                                AppButton { label: "Play"; icon: @image-url("../assets/icons/play.svg"); has-icon: true; variant: "primary"; btn-height: 30px; clicked => { Actions.play-media(ver.media-id); } }
                             }
                         }
                     }

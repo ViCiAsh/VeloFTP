@@ -53,6 +53,7 @@ export component PlayerView inherits Rectangle {
     background: #000000;
 
     private property <string> external-sub-path: "";
+    private property <string> online-sub-query: "";
 
     init => {
         key-scope.focus();
@@ -106,6 +107,18 @@ export component PlayerView inherits Rectangle {
                 Actions.player-cycle-aspect();
                 return accept;
             }
+            if event.text == "s" || event.text == "S" {
+                Actions.player-skip-intro();
+                return accept;
+            }
+            if event.text == "t" || event.text == "T" {
+                Actions.player-toggle-always-on-top();
+                return accept;
+            }
+            if event.text == "p" || event.text == "P" {
+                Actions.player-snapshot();
+                return accept;
+            }
             if event.text == Key.LeftArrow || event.text == "j" || event.text == "J" {
                 Actions.player-skip(-1.0 * AppState.skip-seconds);
                 return accept;
@@ -151,10 +164,14 @@ export component PlayerView inherits Rectangle {
                 opacity: Math.clamp(1.0 - AppState.player.brightness, 0.0, 0.72);
             }
 
-            // Canvas Click / Double-click Layer
+            // Canvas Click / Double-click / Idle-Reset Mouse Move Layer
             TouchArea {
+                moved => {
+                    Actions.player-mouse-moved();
+                }
                 clicked => {
                     key-scope.focus();
+                    Actions.player-mouse-moved();
                     if AppState.player.active-drawer != 0 {
                         AppState.player.active-drawer = 0;
                     } else {
@@ -301,6 +318,23 @@ export component PlayerView inherits Rectangle {
                 }
 
                 HudIconBtn {
+                    icon: @image-url("../assets/icons/camera.svg");
+                    clicked => {
+                        key-scope.focus();
+                        Actions.player-snapshot();
+                    }
+                }
+
+                HudIconBtn {
+                    icon: @image-url("../assets/icons/pin.svg");
+                    active: AppState.player.always-on-top;
+                    clicked => {
+                        key-scope.focus();
+                        Actions.player-toggle-always-on-top();
+                    }
+                }
+
+                HudIconBtn {
                     icon: @image-url("../assets/icons/stereo3d.svg");
                     label: root.width >= 760px ? AppState.player.stereo-label : "";
                     active: AppState.player.stereo-mode != 0;
@@ -374,18 +408,35 @@ export component PlayerView inherits Rectangle {
                         vertical-alignment: center;
                     }
 
-                    StyledSlider {
+                    // Timeline with Chapter Marker Ticks
+                    Rectangle {
                         horizontal-stretch: 1;
-                        minimum: 0.0;
-                        maximum: Math.max(AppState.player.duration-secs, 1.0);
-                        value: AppState.player.position-secs;
-                        track-bg: #FFFFFF30;
-                        track-fill: #FFFFFF;
-                        changed(target) => {
-                            key-scope.focus();
-                            if AppState.player.duration-secs > 0 {
-                                Actions.player-seek(target);
+                        height: 24px;
+                        background: transparent;
+
+                        StyledSlider {
+                            width: 100%;
+                            height: 100%;
+                            minimum: 0.0;
+                            maximum: Math.max(AppState.player.duration-secs, 1.0);
+                            value: AppState.player.position-secs;
+                            track-bg: #FFFFFF30;
+                            track-fill: #FFFFFF;
+                            changed(target) => {
+                                key-scope.focus();
+                                if AppState.player.duration-secs > 0 {
+                                    Actions.player-seek(target);
+                                }
                             }
+                        }
+
+                        for ratio in AppState.player.chapter-ratios : Rectangle {
+                            x: parent.width * Math.clamp(ratio, 0.0, 1.0) - 1px;
+                            y: 8px;
+                            width: 2px;
+                            height: 8px;
+                            border-radius: 1px;
+                            background: Theme.warning;
                         }
                     }
 
@@ -462,6 +513,24 @@ export component PlayerView inherits Rectangle {
                         clicked => {
                             key-scope.focus();
                             Actions.player-next-episode();
+                        }
+                    }
+
+                    if root.width >= 760px : HudIconBtn {
+                        icon: @image-url("../assets/icons/skip-fwd.svg");
+                        label: "+85s";
+                        clicked => {
+                            key-scope.focus();
+                            Actions.player-skip-intro();
+                        }
+                    }
+
+                    if AppState.player.has-chapters && root.width >= 880px : HudIconBtn {
+                        icon: @image-url("../assets/icons/next.svg");
+                        label: "Ch";
+                        clicked => {
+                            key-scope.focus();
+                            Actions.player-next-chapter();
                         }
                     }
 
@@ -646,6 +715,71 @@ export component PlayerView inherits Rectangle {
                                     Actions.player-load-subtitle-file(root.external-sub-path);
                                     root.external-sub-path = "";
                                     key-scope.focus();
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: #FFFFFF14; }
+
+                    // Online Subtitles Search (OpenSubtitles)
+                    VerticalLayout {
+                        spacing: 8px;
+
+                        Text { text: "Search Online Subtitles"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            StyledInput {
+                                horizontal-stretch: 1;
+                                input-height: 34px;
+                                placeholder: AppState.player.title;
+                                text <=> root.online-sub-query;
+                            }
+                            AppButton {
+                                label: "Search";
+                                variant: "secondary";
+                                btn-height: 34px;
+                                clicked => {
+                                    Actions.player-search-online-subs(
+                                        root.online-sub-query != "" ? root.online-sub-query : AppState.player.title
+                                    );
+                                }
+                            }
+                        }
+
+                        if AppState.player.online-sub-status != "" : Text {
+                            text: AppState.player.online-sub-status;
+                            color: Theme.text-secondary;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+
+                        if AppState.player.online-sub-results.length > 0 : VerticalLayout {
+                            spacing: 4px;
+                            for hit in AppState.player.online-sub-results : Rectangle {
+                                height: 34px;
+                                border-radius: 6px;
+                                background: os-ta.has-hover ? #FFFFFF1E : #FFFFFF0A;
+
+                                os-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        Actions.player-download-online-sub(hit.id);
+                                        key-scope.focus();
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    Text {
+                                        text: hit.label;
+                                        color: #FFFFFF;
+                                        font-size: 11.5px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
                                 }
                             }
                         }

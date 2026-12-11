@@ -25,6 +25,8 @@ pub struct ServerConfig {
     pub username: Option<String>,
     pub password: Option<String>,
     pub root_path: String,
+    #[serde(default)]
+    pub exclude_folders: String,
     pub enabled: bool,
     pub last_indexed_ts: Option<i64>,
     pub item_count: usize,
@@ -135,6 +137,7 @@ pub struct CustomPlayer {
 #[serde(default)]
 pub struct AppSettings {
     pub tmdb_api_key: String,
+    pub opensubtitles_api_key: String,
     pub player_path: String,
     pub max_crawl_depth: usize,
     pub download_dir: String,
@@ -161,6 +164,7 @@ impl Default for AppSettings {
             .join("VeloFTP");
         Self {
             tmdb_api_key: String::new(),
+            opensubtitles_api_key: String::new(),
             player_path: String::new(),
             max_crawl_depth: 5,
             download_dir: default_dl.to_string_lossy().to_string(),

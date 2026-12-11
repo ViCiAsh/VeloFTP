@@ -10,6 +10,8 @@ const MEDIA_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("media_it
 const TMDB_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("tmdb_cache");
 const HISTORY_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("watch_history");
 const SETTINGS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("settings");
+const WATCHLIST_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("watchlist");
+const WATCHED_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("watched");
 const SETTINGS_KEY: &str = "app_settings";
 
 #[derive(Clone)]
@@ -67,6 +69,8 @@ impl Storage {
             let _ = write_txn.open_table(TMDB_TABLE)?;
             let _ = write_txn.open_table(HISTORY_TABLE)?;
             let _ = write_txn.open_table(SETTINGS_TABLE)?;
+            let _ = write_txn.open_table(WATCHLIST_TABLE)?;
+            let _ = write_txn.open_table(WATCHED_TABLE)?;
         }
         write_txn.commit()?;
 
@@ -182,6 +186,67 @@ impl Storage {
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<()> {
         self.put_json(SETTINGS_TABLE, SETTINGS_KEY, settings)
+    }
+
+    pub fn list_watchlist(&self) -> Result<std::collections::HashSet<String>> {
+        self.read_keys(WATCHLIST_TABLE)
+    }
+
+    pub fn toggle_watchlist(&self, key: &str) -> Result<bool> {
+        self.toggle_flag(WATCHLIST_TABLE, key)
+    }
+
+    pub fn list_watched(&self) -> Result<std::collections::HashSet<String>> {
+        self.read_keys(WATCHED_TABLE)
+    }
+
+    pub fn set_watched(&self, key: &str, watched: bool) -> Result<()> {
+        let write_txn = self.db.begin_write()?;
+        {
+            let mut table = write_txn.open_table(WATCHED_TABLE)?;
+            if watched {
+                table.insert(key, b"1".as_slice())?;
+            } else {
+                table.remove(key)?;
+            }
+        }
+        write_txn.commit()?;
+        Ok(())
+    }
+
+    pub fn toggle_watched(&self, key: &str) -> Result<bool> {
+        self.toggle_flag(WATCHED_TABLE, key)
+    }
+
+    fn read_keys(
+        &self,
+        table_def: TableDefinition<&str, &[u8]>,
+    ) -> Result<std::collections::HashSet<String>> {
+        let read_txn = self.db.begin_read()?;
+        let table = read_txn.open_table(table_def)?;
+        let mut set = std::collections::HashSet::new();
+        for entry in table.iter()? {
+            let (k, _) = entry?;
+            set.insert(k.value().to_string());
+        }
+        Ok(set)
+    }
+
+    fn toggle_flag(&self, table_def: TableDefinition<&str, &[u8]>, key: &str) -> Result<bool> {
+        let write_txn = self.db.begin_write()?;
+        let now_present = {
+            let mut table = write_txn.open_table(table_def)?;
+            let exists = table.get(key)?.is_some();
+            if exists {
+                table.remove(key)?;
+                false
+            } else {
+                table.insert(key, b"1".as_slice())?;
+                true
+            }
+        };
+        write_txn.commit()?;
+        Ok(now_present)
     }
 
     fn put_json<T: Serialize>(

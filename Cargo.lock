@@ -6171,6 +6171,7 @@ dependencies = [
  "bytes",
  "dirs",
  "futures-util",
+ "image",
  "percent-encoding",
  "redb",
  "regex",

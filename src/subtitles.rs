@@ -1,5 +1,125 @@
+use anyhow::{anyhow, Result};
 use regex::Regex;
+use reqwest::Client;
+use serde::Deserialize;
+use std::path::PathBuf;
 use std::sync::OnceLock;
+
+#[derive(Debug, Clone)]
+pub struct OnlineSubtitleHit {
+    pub file_id: String,
+    pub label: String,
+    #[allow(dead_code)]
+    pub language: String,
+}
+
+#[derive(Deserialize)]
+struct OsSearchResp {
+    #[serde(default)]
+    data: Vec<OsItem>,
+}
+
+#[derive(Deserialize)]
+struct OsItem {
+    attributes: OsAttrs,
+}
+
+#[derive(Deserialize)]
+struct OsAttrs {
+    #[serde(default)]
+    language: Option<String>,
+    #[serde(default)]
+    release: Option<String>,
+    #[serde(default)]
+    files: Vec<OsFile>,
+}
+
+#[derive(Deserialize)]
+struct OsFile {
+    file_id: u64,
+    #[serde(default)]
+    file_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OsDownloadResp {
+    link: String,
+}
+
+pub async fn search_online_subtitles(
+    query: &str,
+    api_key: &str,
+) -> Result<Vec<OnlineSubtitleHit>> {
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return Err(anyhow!(
+            "Add a free OpenSubtitles.com API key in Settings to search online subtitles"
+        ));
+    }
+
+    let client = Client::builder().user_agent("VeloFTP v0.1").build()?;
+    let resp = client
+        .get("https://api.opensubtitles.com/api/v1/subtitles")
+        .header("Api-Key", api_key)
+        .query(&[("query", query.trim()), ("languages", "en,bn,hi,ja")])
+        .send()
+        .await?;
+
+    if !resp.status().is_success() {
+        return Err(anyhow!("OpenSubtitles returned HTTP {}", resp.status()));
+    }
+
+    let parsed: OsSearchResp = resp.json().await?;
+    let mut hits = Vec::new();
+    for item in parsed.data.into_iter().take(12) {
+        let lang = item
+            .attributes
+            .language
+            .unwrap_or_else(|| "en".to_string())
+            .to_uppercase();
+        if let Some(f) = item.attributes.files.into_iter().next() {
+            let name = item
+                .attributes
+                .release
+                .or(f.file_name)
+                .unwrap_or_else(|| format!("Subtitle #{}", f.file_id));
+            hits.push(OnlineSubtitleHit {
+                file_id: f.file_id.to_string(),
+                label: format!("[{lang}] {name}"),
+                language: lang,
+            });
+        }
+    }
+    Ok(hits)
+}
+
+pub async fn download_online_subtitle(
+    file_id: &str,
+    api_key: &str,
+    cache_dir: PathBuf,
+) -> Result<PathBuf> {
+    let api_key = api_key.trim();
+    let fid: u64 = file_id.parse()?;
+    let client = Client::builder().user_agent("VeloFTP v0.1").build()?;
+
+    let resp = client
+        .post("https://api.opensubtitles.com/api/v1/download")
+        .header("Api-Key", api_key)
+        .json(&serde_json::json!({ "file_id": fid }))
+        .send()
+        .await?;
+
+    if !resp.status().is_success() {
+        return Err(anyhow!("Download link error: HTTP {}", resp.status()));
+    }
+
+    let dl: OsDownloadResp = resp.json().await?;
+    let srt_bytes = client.get(&dl.link).send().await?.bytes().await?;
+    tokio::fs::create_dir_all(&cache_dir).await?;
+    let dest = cache_dir.join(format!("opensub_{fid}.srt"));
+    tokio::fs::write(&dest, &srt_bytes).await?;
+    Ok(dest)
+}
 
 #[derive(Debug, Clone)]
 pub struct SubtitleCue {

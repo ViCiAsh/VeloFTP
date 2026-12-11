@@ -26,10 +26,18 @@ pub struct TrackChoice {
 }
 
 #[derive(Debug, Clone)]
+pub struct ChapterMarker {
+    #[allow(dead_code)]
+    pub title: String,
+    pub start_secs: f64,
+}
+
+#[derive(Debug, Clone)]
 pub struct MediaTechInfo {
     pub badge: String,
     pub audio_tracks: Vec<TrackChoice>,
     pub subtitle_tracks: Vec<TrackChoice>,
+    pub chapters: Vec<ChapterMarker>,
 }
 
 #[derive(Clone)]
@@ -61,6 +69,8 @@ struct SessionState {
     selected_sub_id: String,
     sub_delay_secs: f64,
     sub_cues: Arc<Mutex<Vec<SubtitleCue>>>,
+    chapters: Vec<ChapterMarker>,
+    last_frame: Arc<Mutex<Option<(Vec<u8>, u32, u32)>>>,
     audio_samples_played: Arc<AtomicU64>,
     base_seek_secs: f64,
     audio_child: Option<Child>,
@@ -97,6 +107,8 @@ impl BuiltinPlayer {
                 selected_sub_id: "off".to_string(),
                 sub_delay_secs: 0.0,
                 sub_cues: Arc::new(Mutex::new(Vec::new())),
+                chapters: Vec::new(),
+                last_frame: Arc::new(Mutex::new(None)),
                 audio_samples_played: Arc::new(AtomicU64::new(0)),
                 base_seek_secs: 0.0,
                 audio_child: None,
@@ -168,6 +180,7 @@ impl BuiltinPlayer {
                 st.height = probe.height;
                 st.has_audio = probe.has_audio;
                 st.audio_track_count = probe.audio_tracks.len();
+                st.chapters = probe.chapters.clone();
                 st.selected_sub_id = default_sub.clone();
                 st.sub_enabled = default_sub != "off";
                 st.sub_cues.clone()
@@ -177,6 +190,7 @@ impl BuiltinPlayer {
                 badge: probe.tech_badge.clone(),
                 audio_tracks: probe.audio_tracks,
                 subtitle_tracks: probe.subtitle_tracks,
+                chapters: probe.chapters,
             });
 
             if default_sub != "off" {
@@ -336,6 +350,42 @@ impl BuiltinPlayer {
         st.base_seek_secs + raw_elapsed * st.speed
     }
 
+    pub fn next_chapter_secs(&self) -> Option<f64> {
+        let cur = self.current_position_secs();
+        let st = self.state.lock().unwrap();
+        st.chapters
+            .iter()
+            .find(|c| c.start_secs > cur + 2.0)
+            .map(|c| c.start_secs)
+    }
+
+    pub fn take_snapshot(&self, title: &str) -> Result<std::path::PathBuf> {
+        let frame_arc = self.state.lock().unwrap().last_frame.clone();
+        let guard = frame_arc.lock().unwrap();
+        let Some((bytes, w, h)) = guard.as_ref() else {
+            return Err(anyhow!("No video frame available yet"));
+        };
+        let img = image::RgbImage::from_raw(*w, *h, bytes.clone())
+            .ok_or_else(|| anyhow!("Invalid frame dimensions"))?;
+        let dir = dirs::picture_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
+            .join("VeloFTP");
+        std::fs::create_dir_all(&dir)?;
+        let safe: String = title
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .take(40)
+            .collect();
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let dest = dir.join(format!("{safe}_{ts}.png"));
+        img.save(&dest)?;
+        Ok(dest)
+    }
+
     pub fn stop(&self) {
         let mut st = self.state.lock().unwrap();
         st.generation += 1;
@@ -416,6 +466,7 @@ fn start_streams(
         paused,
         samples_counter,
         cues_ref,
+        last_frame_ref,
     ) = {
         let st = state_arc.lock().unwrap();
         if st.generation != generation {
@@ -436,6 +487,7 @@ fn start_streams(
             st.paused.clone(),
             st.audio_samples_played.clone(),
             st.sub_cues.clone(),
+            st.last_frame.clone(),
         )
     };
 
@@ -595,6 +647,9 @@ fn start_streams(
 
         if last_progress.elapsed() >= Duration::from_millis(120) {
             last_progress = Instant::now();
+            if let Ok(mut lf) = last_frame_ref.try_lock() {
+                *lf = Some((buf.clone(), width, height));
+            }
             let current_pos = seek_secs + media_clock;
             let (sub_on, sub_delay) = {
                 let st = state_arc.lock().unwrap();
@@ -632,6 +687,7 @@ struct ProbeInfo {
     tech_badge: String,
     audio_tracks: Vec<TrackChoice>,
     subtitle_tracks: Vec<TrackChoice>,
+    chapters: Vec<ChapterMarker>,
 }
 
 impl ProbeInfo {
@@ -657,6 +713,7 @@ impl ProbeInfo {
                 label: "Track 1 (Default)".to_string(),
             }],
             subtitle_tracks: subs,
+            chapters: Vec::new(),
         }
     }
 }
@@ -667,6 +724,16 @@ struct FfprobeOut {
     format: Option<FfprobeFormat>,
     #[serde(default)]
     streams: Vec<FfprobeStream>,
+    #[serde(default)]
+    chapters: Vec<FfprobeChapter>,
+}
+
+#[derive(Deserialize)]
+struct FfprobeChapter {
+    #[serde(default)]
+    start_time: Option<String>,
+    #[serde(default)]
+    tags: HashMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -702,6 +769,7 @@ fn probe_media(url: &str, sidecar_url: Option<&str>) -> Result<ProbeInfo> {
             "json",
             "-show_format",
             "-show_streams",
+            "-show_chapters",
             url,
         ])
         .output()?;
@@ -807,6 +875,25 @@ fn probe_media(url: &str, sidecar_url: Option<&str>) -> Result<ProbeInfo> {
         h -= 1;
     }
 
+    let chapters: Vec<ChapterMarker> = parsed
+        .chapters
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            let start = c.start_time?.parse::<f64>().ok()?;
+            let title = c
+                .tags
+                .get("title")
+                .or_else(|| c.tags.get("TITLE"))
+                .cloned()
+                .unwrap_or_else(|| format!("Chapter {}", i + 1));
+            Some(ChapterMarker {
+                title,
+                start_secs: start,
+            })
+        })
+        .collect();
+
     Ok(ProbeInfo {
         duration_secs,
         width: w,
@@ -815,6 +902,7 @@ fn probe_media(url: &str, sidecar_url: Option<&str>) -> Result<ProbeInfo> {
         tech_badge,
         audio_tracks,
         subtitle_tracks,
+        chapters,
     })
 }
 
