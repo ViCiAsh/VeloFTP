@@ -1,4 +1,4 @@
-import { Palette, ScrollView } from "std-widgets.slint";
+import { Palette, ScrollView, ListView } from "std-widgets.slint";
 import { Theme, AppState, Actions, MediaCardData } from "globals.slint";
 import { AppButton } from "components/app-button.slint";
 import { StyledInput, StyledToggle, ChoicePill } from "components/controls.slint";
@@ -161,6 +161,68 @@ component MediaGridContent inherits VerticalLayout {
             item: item;
             clicked => {
                 Actions.open-detail(item.id, item.kind);
+            }
+        }
+    }
+}
+
+// Fully virtualized row-based grid backed by ListView:
+// Only instantiates the visible rows (~15-20 cards) even with 5,000+ movies,
+// making tab switches instant and scrolling silky smooth.
+component VirtualizedMediaGrid inherits Rectangle {
+    in property <[MediaCardData]> items;
+    in property <string> empty-text: "No items found.";
+    in property <length> side-padding: 28px;
+
+    private property <length> usable-w: Math.max(self.width - root.side-padding * 2, Theme.card-width);
+    private property <int> cols: Math.max(1, Math.floor((usable-w + 18px) / (Theme.card-width + 18px)));
+    private property <int> row-count: root.items.length == 0 ? 0 : Math.ceil(root.items.length / cols);
+
+    background: transparent;
+
+    if root.items.length == 0 : Rectangle {
+        width: 100%;
+        height: 200px;
+
+        Text {
+            width: parent.width - 32px;
+            text: root.empty-text;
+            color: Theme.text-muted;
+            font-size: 13.5px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.items.length > 0 : ListView {
+        width: 100%;
+        height: 100%;
+
+        for row-idx in root.row-count : Rectangle {
+            height: Theme.card-height + 18px;
+            background: transparent;
+
+            HorizontalLayout {
+                x: root.side-padding;
+                y: 0px;
+                height: Theme.card-height;
+                spacing: 18px;
+                alignment: start;
+
+                for col-idx in root.cols : Rectangle {
+                    private property <int> item-idx: row-idx * root.cols + col-idx;
+                    width: Theme.card-width;
+                    height: Theme.card-height;
+                    background: transparent;
+
+                    if item-idx < root.items.length : MediaCard {
+                        item: root.items[item-idx];
+                        clicked => {
+                            Actions.open-detail(root.items[item-idx].id, root.items[item-idx].kind);
+                        }
+                    }
+                }
             }
         }
     }
@@ -675,33 +737,34 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Tab 9: My List (Watchlist)
-            if AppState.active-tab == 9 : ScrollView {
+            // Tab 9: My List (Watchlist — Virtualized)
+            if AppState.active-tab == 9 : VerticalLayout {
                 vertical-stretch: 1;
+                spacing: 14px;
+
                 VerticalLayout {
-                    alignment: start;
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
-                    padding-bottom: 28px;
-                    spacing: 14px;
-
                     Text { text: "My List"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
-                    MediaGridContent {
-                        items: AppState.watchlist-items;
-                        empty-text: "Your watchlist is empty. Open any movie, show, or anime and click My List to save it here.";
-                    }
+                }
+
+                VirtualizedMediaGrid {
+                    vertical-stretch: 1;
+                    side-padding: root.width < 720px ? 14px : 28px;
+                    items: AppState.watchlist-items;
+                    empty-text: "Your watchlist is empty. Open any movie, show, or anime and click My List to save it here.";
                 }
             }
 
-            // Tab 10: Live Directory Browser (Browse Without Indexing)
-            if AppState.active-tab == 10 : ScrollView {
+            // Tab 10: Live Directory Browser (Virtualized ListView)
+            if AppState.active-tab == 10 : VerticalLayout {
                 vertical-stretch: 1;
+                spacing: 12px;
+
                 VerticalLayout {
-                    alignment: start;
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
-                    padding-bottom: 28px;
-                    spacing: 14px;
+                    spacing: 10px;
 
                     HorizontalLayout {
                         spacing: 10px;
@@ -754,15 +817,26 @@ export component AppWindow inherits Window {
                         color: Theme.text-muted;
                         font-size: 13px;
                     }
+                }
 
-                    VerticalLayout {
-                        spacing: 6px;
-                        for entry in AppState.browser.entries : Rectangle {
+                ListView {
+                    vertical-stretch: 1;
+
+                    for entry in AppState.browser.entries : Rectangle {
+                        height: 54px;
+                        background: transparent;
+
+                        Rectangle {
+                            x: root.width < 720px ? 14px : 28px;
+                            y: 0px;
+                            width: parent.width - (root.width < 720px ? 28px : 56px);
                             height: 48px;
                             border-radius: Theme.radius-sm;
                             background: br-ta.has-hover ? Theme.surface-hover : Theme.surface;
                             border-width: 1px;
                             border-color: Theme.border;
+
+                            animate background { duration: 110ms; easing: ease-out; }
 
                             br-ta := TouchArea {
                                 mouse-cursor: pointer;
@@ -823,82 +897,106 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Tab 1: Movies
-            if AppState.active-tab == 1 : ScrollView {
+            // Tab 1: Movies (Virtualized)
+            if AppState.active-tab == 1 : VerticalLayout {
                 vertical-stretch: 1;
+                spacing: 14px;
+
                 VerticalLayout {
-                    alignment: start;
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
-                    padding-bottom: 28px;
-                    spacing: 14px;
-
+                    spacing: 12px;
                     Text { text: "Movies"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
                     FilterToolbar {}
-                    MediaGridContent { items: AppState.movies-list; empty-text: "No movies found matching the current filter."; }
+                }
+
+                VirtualizedMediaGrid {
+                    vertical-stretch: 1;
+                    side-padding: root.width < 720px ? 14px : 28px;
+                    items: AppState.movies-list;
+                    empty-text: "No movies found matching the current filter.";
                 }
             }
 
-            // Tab 2: TV Shows
-            if AppState.active-tab == 2 : ScrollView {
+            // Tab 2: TV Shows (Virtualized)
+            if AppState.active-tab == 2 : VerticalLayout {
                 vertical-stretch: 1;
+                spacing: 14px;
+
                 VerticalLayout {
-                    alignment: start;
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
-                    padding-bottom: 28px;
-                    spacing: 14px;
-
+                    spacing: 12px;
                     Text { text: "TV Shows"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
                     FilterToolbar {}
-                    MediaGridContent { items: AppState.shows-list; empty-text: "No TV series found matching the current filter."; }
+                }
+
+                VirtualizedMediaGrid {
+                    vertical-stretch: 1;
+                    side-padding: root.width < 720px ? 14px : 28px;
+                    items: AppState.shows-list;
+                    empty-text: "No TV series found matching the current filter.";
                 }
             }
 
-            // Tab 7: Anime
-            if AppState.active-tab == 7 : ScrollView {
+            // Tab 7: Anime (Virtualized)
+            if AppState.active-tab == 7 : VerticalLayout {
                 vertical-stretch: 1;
+                spacing: 14px;
+
                 VerticalLayout {
-                    alignment: start;
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
-                    padding-bottom: 28px;
-                    spacing: 14px;
-
+                    spacing: 12px;
                     Text { text: "Anime"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
                     FilterToolbar {}
-                    MediaGridContent { items: AppState.anime-list; empty-text: "No Anime titles indexed yet. Folders named 'Anime' or fansub releases appear here automatically."; }
+                }
+
+                VirtualizedMediaGrid {
+                    vertical-stretch: 1;
+                    side-padding: root.width < 720px ? 14px : 28px;
+                    items: AppState.anime-list;
+                    empty-text: "No Anime titles indexed yet. Folders named 'Anime' or fansub releases appear here automatically.";
                 }
             }
 
-            // Tab 8: Docs & Others
-            if AppState.active-tab == 8 : ScrollView {
+            // Tab 8: Docs & Others (Virtualized)
+            if AppState.active-tab == 8 : VerticalLayout {
                 vertical-stretch: 1;
+                spacing: 14px;
+
                 VerticalLayout {
-                    alignment: start;
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
-                    padding-bottom: 28px;
-                    spacing: 14px;
-
+                    spacing: 12px;
                     Text { text: "Documentaries & Others"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
                     FilterToolbar {}
-                    MediaGridContent { items: AppState.others-list; empty-text: "No documentaries, sports, tutorials, or misc videos indexed yet."; }
+                }
+
+                VirtualizedMediaGrid {
+                    vertical-stretch: 1;
+                    side-padding: root.width < 720px ? 14px : 28px;
+                    items: AppState.others-list;
+                    empty-text: "No documentaries, sports, tutorials, or misc videos indexed yet.";
                 }
             }
 
-            // Tab 3: Search
-            if AppState.active-tab == 3 : ScrollView {
+            // Tab 3: Search (Virtualized)
+            if AppState.active-tab == 3 : VerticalLayout {
                 vertical-stretch: 1;
+                spacing: 14px;
+
                 VerticalLayout {
-                    alignment: start;
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
-                    padding-bottom: 28px;
-                    spacing: 14px;
-
                     Text { text: "Search Results (\{AppState.search-results.length})"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
-                    MediaGridContent { items: AppState.search-results; empty-text: "Type in the search bar above to find movies, shows, anime, or files."; }
+                }
+
+                VirtualizedMediaGrid {
+                    vertical-stretch: 1;
+                    side-padding: root.width < 720px ? 14px : 28px;
+                    items: AppState.search-results;
+                    empty-text: "Type in the search bar above to find movies, shows, anime, or files.";
                 }
             }
 
