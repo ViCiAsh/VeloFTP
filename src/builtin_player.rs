@@ -318,6 +318,20 @@ impl BuiltinPlayer {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).hw_accel = enabled;
     }
 
+    pub fn set_hw_accel_live(&self, enabled: bool, callbacks: PlaybackCallbacks) -> bool {
+        let pos = self.current_position_secs();
+        let (changed, active) = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let changed = st.hw_accel != enabled;
+            st.hw_accel = enabled;
+            (changed, !st.url.is_empty())
+        };
+        if changed && active {
+            self.seek(pos, callbacks);
+        }
+        changed
+    }
+
     pub fn set_audio_preset(&self, preset: &str, callbacks: PlaybackCallbacks) {
         let pos = self.current_position_secs();
         {

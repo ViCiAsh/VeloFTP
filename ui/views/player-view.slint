@@ -1410,7 +1410,7 @@ export component PlayerView inherits Rectangle {
                         }
 
                         StyledToggle {
-                            label: "Show Chapter Markers";
+                            label: "Show chapter markers on player seek bar";
                             checked <=> AppState.show-chapter-markers;
                             toggled => { Actions.save-all-settings(); }
                         }
@@ -1503,8 +1503,20 @@ export component PlayerView inherits Rectangle {
                     }
 
                     StyledToggle {
-                        label: "Auto-Play Next Episode";
+                        label: "Auto-play next episode in Built-in Player";
                         checked <=> AppState.autoplay-next;
+                        toggled => { Actions.save-all-settings(); }
+                    }
+
+                    StyledToggle {
+                        label: "Hardware Video Decoding (DXVA2 / D3D11VA — lower CPU on 4K)";
+                        checked <=> AppState.hw-accel;
+                        toggled => { Actions.save-all-settings(); }
+                    }
+
+                    StyledToggle {
+                        label: "Auto-open Windows default external player when supported";
+                        checked <=> AppState.auto-launch-windows-default;
                         toggled => { Actions.save-all-settings(); }
                     }
 

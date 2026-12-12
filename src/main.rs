@@ -753,7 +753,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Ok(Some(item)) = storage_c.get_media(&id) else { return };
             let settings = storage_c.get_settings().unwrap_or_default();
 
-            if settings.auto_launch_windows_default {
+            let auto_launch_default = ui.global::<AppState>().get_auto_launch_windows_default();
+            if auto_launch_default {
                 if let Some(def_app) =
                     player::find_supported_windows_default(&settings.custom_players)
                 {
@@ -2842,7 +2843,30 @@ fn main() -> Result<(), Box<dyn Error>> {
             let preferred_audio_lang = state.get_preferred_audio_lang().to_string();
             let preferred_sub_lang = state.get_preferred_sub_lang().to_string();
             discord_rpc_save.set_enabled(discord_rpc_enabled);
-            bp_c.set_hw_accel(hw_accel);
+            if state.get_player().open {
+                let cbs = make_playback_callbacks(
+                    ui_weak.clone(),
+                    storage_c.clone(),
+                    bp_c.clone(),
+                    None,
+                    proxy_port,
+                );
+                if bp_c.set_hw_accel_live(hw_accel, cbs) {
+                    let mut p = state.get_player();
+                    let old_lbl = if hw_accel { "HW Decode: Software" } else { "HW Decode: Auto" };
+                    let new_lbl = if hw_accel { "HW Decode: Auto" } else { "HW Decode: Software" };
+                    let stats = p.stats_text.to_string().replace(old_lbl, new_lbl);
+                    p.stats_text = stats.into();
+                    p.status_text = if hw_accel {
+                        "Hardware decoding enabled".into()
+                    } else {
+                        "Software decoding enabled".into()
+                    };
+                    state.set_player(p);
+                }
+            } else {
+                bp_c.set_hw_accel(hw_accel);
+            }
             dl_c.set_speed_limit_mbps(download_speed_limit_mbps.max(0) as u64);
 
             state.set_status_banner("Saving settings...".into());
