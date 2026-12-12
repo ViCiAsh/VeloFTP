@@ -38,6 +38,21 @@ slint::include_modules!();
 
 thread_local! {
     static IMAGE_CACHE: RefCell<HashMap<String, Image>> = RefCell::new(HashMap::new());
+    static PENDING_POSTER_SLOTS: RefCell<HashMap<String, Vec<(PosterModelSlot, usize)>>> =
+        RefCell::new(HashMap::new());
+}
+
+#[derive(Clone, Copy)]
+enum PosterModelSlot {
+    Recent,
+    TopRated,
+    AnimeSpotlight,
+    Watchlist,
+    Movies,
+    Shows,
+    Anime,
+    Others,
+    PlaylistItems,
 }
 
 type ServerHealthMap = Arc<Mutex<HashMap<String, (String, bool)>>>;
@@ -4950,17 +4965,9 @@ fn evict_image_cache_path(path_opt: Option<&str>) {
     }
 }
 
-fn load_image(path_opt: Option<&str>) -> (Image, bool) {
-    let Some(path_str) = path_opt else {
-        return (Image::default(), false);
-    };
-
-    if let Some(cached) = IMAGE_CACHE.with(|c| c.borrow().get(path_str).cloned()) {
-        return (cached, true);
-    }
-
+fn resolve_poster_disk_path(path_str: &str) -> Option<PathBuf> {
     let p = Path::new(path_str);
-    let resolved = if p.exists() {
+    if p.exists() {
         Some(p.to_path_buf())
     } else if let (Some(base), Some(fname)) = (dirs::data_local_dir(), p.file_name()) {
         let migrated = base.join("VeloFTP").join("posters").join(fname);
@@ -4971,9 +4978,40 @@ fn load_image(path_opt: Option<&str>) -> (Image, bool) {
         }
     } else {
         None
+    }
+}
+
+fn decode_image_to_rgba_bg(path_str: &str) -> Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>> {
+    let actual_path = resolve_poster_disk_path(path_str)?;
+    let dyn_img = image::open(&actual_path).ok()?;
+    let rgba = dyn_img.to_rgba8();
+    Some(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+        rgba.as_raw(),
+        rgba.width(),
+        rgba.height(),
+    ))
+}
+
+fn load_image_cached_only(path_opt: Option<&str>) -> (Image, bool) {
+    let Some(path_str) = path_opt else {
+        return (Image::default(), false);
+    };
+    if let Some(cached) = IMAGE_CACHE.with(|c| c.borrow().get(path_str).cloned()) {
+        return (cached, true);
+    }
+    (Image::default(), false)
+}
+
+fn load_image(path_opt: Option<&str>) -> (Image, bool) {
+    let Some(path_str) = path_opt else {
+        return (Image::default(), false);
     };
 
-    if let Some(actual_path) = resolved {
+    if let Some(cached) = IMAGE_CACHE.with(|c| c.borrow().get(path_str).cloned()) {
+        return (cached, true);
+    }
+
+    if let Some(actual_path) = resolve_poster_disk_path(path_str) {
         if let Ok(img) = Image::load_from_path(&actual_path) {
             IMAGE_CACHE.with(|c| {
                 c.borrow_mut().insert(path_str.to_string(), img.clone());
@@ -5230,6 +5268,30 @@ impl CardBlueprint {
             version_count: self.version_count,
         }
     }
+
+    fn into_media_card_nonblocking(self) -> (MediaCardData, Option<String>) {
+        let (poster, has_poster) = load_image_cached_only(self.poster_path.as_deref());
+        let missing = if !has_poster {
+            self.poster_path.filter(|p| !p.is_empty())
+        } else {
+            None
+        };
+        let card = MediaCardData {
+            id: self.id.into(),
+            title: self.title.into(),
+            subtitle: self.subtitle.into(),
+            kind: self.kind.into(),
+            category_badge: self.category_badge.into(),
+            quality: self.quality.into(),
+            server_name: self.server_name.into(),
+            rating: self.rating.into(),
+            poster,
+            has_poster,
+            is_watched: self.is_watched,
+            version_count: self.version_count,
+        };
+        (card, missing)
+    }
 }
 
 fn build_merged_movie_blueprint(
@@ -5389,6 +5451,7 @@ fn build_category_blueprints(
 static UI_REFRESH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static SEARCH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DETAIL_OPEN_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static POSTER_DECODE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 struct UiFilterParams {
     server_filter: String,
@@ -5638,6 +5701,7 @@ fn refresh_ui_models_async(
         let Some(ui) = ui_read.upgrade() else { return };
         let params = read_filter_params(&ui);
         let ui_apply = ui_read.clone();
+        let rt_bg = rt.clone();
         rt.spawn_blocking(move || {
             if UI_REFRESH_EPOCH.load(Ordering::SeqCst) != my_epoch {
                 return;
@@ -5651,10 +5715,95 @@ fn refresh_ui_models_async(
                     return;
                 }
                 if let Some(ui) = ui_apply.upgrade() {
-                    apply_computed_ui_snapshot(&ui, snap, &health);
+                    apply_computed_ui_snapshot(&ui, snap, &health, &rt_bg);
                 }
             });
         });
+    });
+}
+
+fn patch_card_poster_in_model(model: &ModelRc<MediaCardData>, idx: usize, img: &Image) {
+    if let Some(vec_model) = model.as_any().downcast_ref::<VecModel<MediaCardData>>() {
+        if let Some(mut card) = vec_model.row_data(idx) {
+            if !card.has_poster {
+                card.poster = img.clone();
+                card.has_poster = true;
+                vec_model.set_row_data(idx, card);
+            }
+        }
+    }
+}
+
+fn spawn_background_poster_loader(
+    ui_weak: Weak<AppWindow>,
+    pending_paths: Vec<String>,
+    rt: &Arc<tokio::runtime::Runtime>,
+) {
+    let my_epoch = POSTER_DECODE_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
+    if pending_paths.is_empty() {
+        return;
+    }
+    rt.spawn_blocking(move || {
+        const CHUNK_SIZE: usize = 24;
+        for chunk in pending_paths.chunks(CHUNK_SIZE) {
+            if POSTER_DECODE_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                return;
+            }
+            let mut decoded: Vec<(String, slint::SharedPixelBuffer<slint::Rgba8Pixel>)> =
+                Vec::with_capacity(chunk.len());
+            for path in chunk {
+                if POSTER_DECODE_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                    return;
+                }
+                if let Some(buf) = decode_image_to_rgba_bg(path) {
+                    decoded.push((path.clone(), buf));
+                }
+            }
+            if decoded.is_empty() {
+                continue;
+            }
+            let ui_w = ui_weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if POSTER_DECODE_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                    return;
+                }
+                let Some(ui) = ui_w.upgrade() else { return };
+                let state = ui.global::<AppState>();
+                let m_recent = state.get_recent_items();
+                let m_top = state.get_top_rated_items();
+                let m_spot = state.get_anime_spotlight_items();
+                let m_watch = state.get_watchlist_items();
+                let m_movies = state.get_movies_list();
+                let m_shows = state.get_shows_list();
+                let m_anime = state.get_anime_list();
+                let m_others = state.get_others_list();
+                let m_pl = state.get_playlist_items();
+
+                for (path, buf) in decoded {
+                    let img = Image::from_rgba8(buf);
+                    IMAGE_CACHE.with(|c| {
+                        c.borrow_mut().insert(path.clone(), img.clone());
+                    });
+                    let slots = PENDING_POSTER_SLOTS.with(|m| m.borrow_mut().remove(&path));
+                    if let Some(slots) = slots {
+                        for (slot, idx) in slots {
+                            let target = match slot {
+                                PosterModelSlot::Recent => &m_recent,
+                                PosterModelSlot::TopRated => &m_top,
+                                PosterModelSlot::AnimeSpotlight => &m_spot,
+                                PosterModelSlot::Watchlist => &m_watch,
+                                PosterModelSlot::Movies => &m_movies,
+                                PosterModelSlot::Shows => &m_shows,
+                                PosterModelSlot::Anime => &m_anime,
+                                PosterModelSlot::Others => &m_others,
+                                PosterModelSlot::PlaylistItems => &m_pl,
+                            };
+                            patch_card_poster_in_model(target, idx, &img);
+                        }
+                    }
+                }
+            });
+        }
     });
 }
 
@@ -5662,6 +5811,7 @@ fn apply_computed_ui_snapshot(
     ui: &AppWindow,
     snap: ComputedUiSnapshot,
     health: &ServerHealthMap,
+    rt: &Arc<tokio::runtime::Runtime>,
 ) {
     let state = ui.global::<AppState>();
     if state.get_status_banner().as_str() == "Loading library..." {
@@ -5689,22 +5839,38 @@ fn apply_computed_ui_snapshot(
     };
     state.set_hero(hero);
 
-    let to_model = |bps: Vec<CardBlueprint>| {
-        ModelRc::new(VecModel::from(
-            bps.into_iter().map(|b| b.into_media_card()).collect::<Vec<_>>(),
-        ))
+    let mut pending_order: Vec<String> = Vec::new();
+    let mut pending_seen: HashSet<String> = HashSet::new();
+    let mut slot_map: HashMap<String, Vec<(PosterModelSlot, usize)>> = HashMap::new();
+
+    let mut to_model = |slot: PosterModelSlot, bps: Vec<CardBlueprint>| {
+        let mut cards = Vec::with_capacity(bps.len());
+        for (idx, b) in bps.into_iter().enumerate() {
+            let (card, missing) = b.into_media_card_nonblocking();
+            if let Some(path) = missing {
+                if pending_seen.insert(path.clone()) {
+                    pending_order.push(path.clone());
+                }
+                slot_map.entry(path).or_default().push((slot, idx));
+            }
+            cards.push(card);
+        }
+        ModelRc::new(VecModel::from(cards))
     };
 
     state.set_total_videos_count(snap.total_videos_count);
     state.set_tmdb_enriched_count(snap.tmdb_enriched_count);
-    state.set_recent_items(to_model(snap.recent));
-    state.set_top_rated_items(to_model(snap.top_rated));
-    state.set_anime_spotlight_items(to_model(snap.anime_spotlight));
-    state.set_watchlist_items(to_model(snap.watchlist_cards));
-    state.set_movies_list(to_model(snap.movies));
-    state.set_shows_list(to_model(snap.shows));
-    state.set_anime_list(to_model(snap.anime));
-    state.set_others_list(to_model(snap.others));
+    state.set_recent_items(to_model(PosterModelSlot::Recent, snap.recent));
+    state.set_top_rated_items(to_model(PosterModelSlot::TopRated, snap.top_rated));
+    state.set_anime_spotlight_items(to_model(
+        PosterModelSlot::AnimeSpotlight,
+        snap.anime_spotlight,
+    ));
+    state.set_watchlist_items(to_model(PosterModelSlot::Watchlist, snap.watchlist_cards));
+    state.set_movies_list(to_model(PosterModelSlot::Movies, snap.movies));
+    state.set_shows_list(to_model(PosterModelSlot::Shows, snap.shows));
+    state.set_anime_list(to_model(PosterModelSlot::Anime, snap.anime));
+    state.set_others_list(to_model(PosterModelSlot::Others, snap.others));
 
     let pl_models: Vec<PlaylistItemData> = snap
         .playlists_raw
@@ -5718,7 +5884,12 @@ fn apply_computed_ui_snapshot(
         })
         .collect();
     state.set_playlists(ModelRc::new(VecModel::from(pl_models)));
-    state.set_playlist_items(to_model(snap.pl_cards));
+    state.set_playlist_items(to_model(PosterModelSlot::PlaylistItems, snap.pl_cards));
+
+    PENDING_POSTER_SLOTS.with(|m| {
+        *m.borrow_mut() = slot_map;
+    });
+    spawn_background_poster_loader(ui.as_weak(), pending_order, rt);
 
     state.set_stats(StatsData {
         watch_hours_text: snap.watch_hours_text.into(),

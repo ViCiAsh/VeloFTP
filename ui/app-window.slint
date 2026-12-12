@@ -1378,8 +1378,8 @@ export component AppWindow inherits Window {
                                 horizontal-stretch: 1;
                             }
 
-                            AppButton { label: "Import JSON"; variant: "ghost"; btn-height: 34px; clicked => { Actions.import-servers(); } }
-                            if AppState.servers-list.length > 0 : AppButton { label: "Export JSON"; variant: "ghost"; btn-height: 34px; clicked => { Actions.export-servers(); } }
+                            AppButton { label: "Import JSON"; variant: "secondary"; btn-height: 34px; clicked => { Actions.import-servers(); } }
+                            if AppState.servers-list.length > 0 : AppButton { label: "Export JSON"; variant: "secondary"; btn-height: 34px; clicked => { Actions.export-servers(); } }
                             if AppState.servers-list.length > 0 : AppButton { label: "Ping All"; variant: "secondary"; btn-height: 34px; clicked => { Actions.ping-all-servers(); } }
                             if AppState.servers-list.length > 0 : AppButton {
                                 label: AppState.is-crawling ? "Indexing..." : "Index All";
@@ -1392,13 +1392,14 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        // Highlighted Imported Data Metrics
-                        FlexboxLayout {
+                        // Highlighted Imported Data Metrics (Equal-Width Full-Span Row)
+                        HorizontalLayout {
                             spacing: 12px;
 
                             Rectangle {
-                                height: 64px;
-                                min-width: 155px;
+                                height: 70px;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
                                 border-radius: Theme.radius-md;
                                 background: Theme.accent-soft;
                                 border-width: 1px;
@@ -1408,13 +1409,14 @@ export component AppWindow inherits Window {
                                     padding-left: 16px;
                                     padding-right: 16px;
                                     alignment: center;
-                                    spacing: 2px;
+                                    spacing: 3px;
 
                                     Text {
                                         text: "\{AppState.total-videos-count}";
                                         color: Theme.accent;
-                                        font-size: 20px;
+                                        font-size: 21px;
                                         font-weight: 800;
+                                        overflow: elide;
                                     }
 
                                     Text {
@@ -1422,13 +1424,15 @@ export component AppWindow inherits Window {
                                         color: Theme.text-secondary;
                                         font-size: 11px;
                                         font-weight: 600;
+                                        overflow: elide;
                                     }
                                 }
                             }
 
                             Rectangle {
-                                height: 64px;
-                                min-width: 135px;
+                                height: 70px;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
                                 border-radius: Theme.radius-md;
                                 background: Theme.surface;
                                 border-width: 1px;
@@ -1438,13 +1442,14 @@ export component AppWindow inherits Window {
                                     padding-left: 16px;
                                     padding-right: 16px;
                                     alignment: center;
-                                    spacing: 2px;
+                                    spacing: 3px;
 
                                     Text {
                                         text: "\{AppState.servers-list.length}";
                                         color: Theme.text-primary;
-                                        font-size: 20px;
+                                        font-size: 21px;
                                         font-weight: 800;
+                                        overflow: elide;
                                     }
 
                                     Text {
@@ -1452,13 +1457,15 @@ export component AppWindow inherits Window {
                                         color: Theme.text-muted;
                                         font-size: 11px;
                                         font-weight: 600;
+                                        overflow: elide;
                                     }
                                 }
                             }
 
                             Rectangle {
-                                height: 64px;
-                                min-width: 175px;
+                                height: 70px;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
                                 border-radius: Theme.radius-md;
                                 background: Theme.surface;
                                 border-width: 1px;
@@ -1468,13 +1475,14 @@ export component AppWindow inherits Window {
                                     padding-left: 16px;
                                     padding-right: 16px;
                                     alignment: center;
-                                    spacing: 2px;
+                                    spacing: 3px;
 
                                     Text {
                                         text: "\{AppState.movies-list.length} · \{AppState.shows-list.length} · \{AppState.anime-list.length}";
                                         color: Theme.text-primary;
-                                        font-size: 18px;
+                                        font-size: 19px;
                                         font-weight: 800;
+                                        overflow: elide;
                                     }
 
                                     Text {
@@ -1482,13 +1490,15 @@ export component AppWindow inherits Window {
                                         color: Theme.text-muted;
                                         font-size: 11px;
                                         font-weight: 600;
+                                        overflow: elide;
                                     }
                                 }
                             }
 
-                            if AppState.tmdb-enriched-count > 0 : Rectangle {
-                                height: 64px;
-                                min-width: 145px;
+                            Rectangle {
+                                height: 70px;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
                                 border-radius: Theme.radius-md;
                                 background: Theme.surface;
                                 border-width: 1px;
@@ -1498,13 +1508,14 @@ export component AppWindow inherits Window {
                                     padding-left: 16px;
                                     padding-right: 16px;
                                     alignment: center;
-                                    spacing: 2px;
+                                    spacing: 3px;
 
                                     Text {
                                         text: "\{AppState.tmdb-enriched-count}";
-                                        color: Theme.success;
-                                        font-size: 20px;
+                                        color: AppState.tmdb-enriched-count > 0 ? Theme.success : Theme.text-primary;
+                                        font-size: 21px;
                                         font-weight: 800;
+                                        overflow: elide;
                                     }
 
                                     Text {
@@ -1512,6 +1523,7 @@ export component AppWindow inherits Window {
                                         color: Theme.text-muted;
                                         font-size: 11px;
                                         font-weight: 600;
+                                        overflow: elide;
                                     }
                                 }
                             }
@@ -1729,22 +1741,17 @@ export component AppWindow inherits Window {
                             border-width: 1px;
                             border-color: Theme.border;
 
-                            HorizontalLayout {
-                                padding: 12px;
-                                padding-left: 16px;
-                                padding-right: 16px;
-                                spacing: 10px;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 12px;
 
                                 VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    min-width: 0px;
-                                    alignment: center;
-                                    spacing: 2px;
+                                    spacing: 3px;
 
                                     Text {
                                         text: "Library & Poster Tools";
                                         color: Theme.text-primary;
-                                        font-size: 13px;
+                                        font-size: 14px;
                                         font-weight: 700;
                                     }
 
@@ -1759,15 +1766,16 @@ export component AppWindow inherits Window {
                                     }
                                 }
 
-                                FlexboxLayout {
+                                HorizontalLayout {
                                     spacing: 8px;
+                                    alignment: start;
 
                                     AppButton {
                                         label: AppState.is-tmdb-fetching ? "Fetching Posters..." : "Fetch Missing Posters";
                                         icon: @image-url("assets/icons/star.svg");
                                         has-icon: true;
                                         variant: "primary";
-                                        btn-height: 32px;
+                                        btn-height: 34px;
                                         enabled: AppState.tmdb-api-key != "" && !AppState.is-tmdb-fetching;
                                         clicked => { Actions.refresh-tmdb(); }
                                     }
@@ -1777,22 +1785,22 @@ export component AppWindow inherits Window {
                                         icon: @image-url("assets/icons/sync.svg");
                                         has-icon: true;
                                         variant: "secondary";
-                                        btn-height: 32px;
+                                        btn-height: 34px;
                                         enabled: !AppState.is-busy-task;
                                         clicked => { Actions.reparse-library(); }
                                     }
 
                                     AppButton {
                                         label: "Prune Orphans";
-                                        variant: "ghost";
-                                        btn-height: 32px;
+                                        variant: "secondary";
+                                        btn-height: 34px;
                                         clicked => { Actions.prune-orphan-media(); }
                                     }
 
                                     AppButton {
                                         label: "Clear Posters";
                                         variant: "danger";
-                                        btn-height: 32px;
+                                        btn-height: 34px;
                                         clicked => { Actions.clear-poster-cache(); }
                                     }
                                 }
@@ -1800,7 +1808,7 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    // Spacious 2-Row Add Server Form
+                    // Spacious Labeled Add Server Form
                     Rectangle {
                         border-radius: Theme.radius-md;
                         background: Theme.surface;
@@ -1808,7 +1816,7 @@ export component AppWindow inherits Window {
                         border-color: Theme.border;
 
                         VerticalLayout {
-                            padding: 20px;
+                            padding: 18px;
                             spacing: 14px;
 
                             HorizontalLayout {
@@ -1824,7 +1832,7 @@ export component AppWindow inherits Window {
 
                                 if root.editing-srv-id != "" : AppButton {
                                     label: "Cancel Edit";
-                                    variant: "ghost";
+                                    variant: "secondary";
                                     btn-height: 30px;
                                     clicked => {
                                         root.editing-srv-id = "";
@@ -1844,93 +1852,124 @@ export component AppWindow inherits Window {
 
                             // Row 1: Primary Connection Details
                             HorizontalLayout {
-                                spacing: 10px;
+                                spacing: 12px;
 
-                                StyledInput {
+                                VerticalLayout {
                                     horizontal-stretch: 1;
-                                    placeholder: "Server Name (e.g. DhakaFlix)";
-                                    text <=> root.srv-name;
+                                    spacing: 5px;
+                                    Text { text: "Server Name"; color: Theme.text-muted; font-size: 11px; font-weight: 600; }
+                                    StyledInput {
+                                        placeholder: "e.g. DhakaFlix";
+                                        text <=> root.srv-name;
+                                    }
                                 }
 
-                                StyledInput {
+                                VerticalLayout {
                                     horizontal-stretch: 2;
-                                    placeholder: root.srv-kind == "FTP" ? "FTP Host (e.g. 172.16.50.4)" : "HTTP Directory URL (e.g. http://172.16.50.7/Movies/)";
-                                    text <=> root.srv-host;
-                                    edited(txt) => {
-                                        if Actions.detect-url-protocol(txt) != "" {
-                                            root.srv-kind = Actions.detect-url-protocol(txt);
+                                    spacing: 5px;
+                                    Text { text: root.srv-kind == "FTP" ? "FTP Host" : "HTTP Directory URL"; color: Theme.text-muted; font-size: 11px; font-weight: 600; }
+                                    StyledInput {
+                                        placeholder: root.srv-kind == "FTP" ? "e.g. 172.16.50.4" : "e.g. http://172.16.50.7/Movies/";
+                                        text <=> root.srv-host;
+                                        edited(txt) => {
+                                            if Actions.detect-url-protocol(txt) != "" {
+                                                root.srv-kind = Actions.detect-url-protocol(txt);
+                                            }
                                         }
                                     }
                                 }
 
-                                StyledInput {
-                                    width: 86px;
-                                    placeholder: "Port";
-                                    text <=> root.srv-port;
+                                VerticalLayout {
+                                    width: 92px;
+                                    spacing: 5px;
+                                    Text { text: "Port"; color: Theme.text-muted; font-size: 11px; font-weight: 600; }
+                                    StyledInput {
+                                        placeholder: root.srv-kind == "FTP" ? "21" : "80";
+                                        text <=> root.srv-port;
+                                    }
                                 }
                             }
 
-                            // Row 2: Optional Path, Auth & Exclude Rules
+                            // Row 2: Optional Path & Auth
                             HorizontalLayout {
-                                spacing: 10px;
+                                spacing: 12px;
 
-                                StyledInput {
+                                VerticalLayout {
                                     horizontal-stretch: 1;
-                                    placeholder: "Root path (default /)";
-                                    text <=> root.srv-root;
+                                    spacing: 5px;
+                                    Text { text: "Root Path"; color: Theme.text-muted; font-size: 11px; font-weight: 600; }
+                                    StyledInput {
+                                        placeholder: "/";
+                                        text <=> root.srv-root;
+                                    }
                                 }
 
-                                StyledInput {
+                                VerticalLayout {
                                     horizontal-stretch: 1;
-                                    placeholder: "Username (optional)";
-                                    text <=> root.srv-user;
+                                    spacing: 5px;
+                                    Text { text: "Username (optional)"; color: Theme.text-muted; font-size: 11px; font-weight: 600; }
+                                    StyledInput {
+                                        placeholder: "Anonymous";
+                                        text <=> root.srv-user;
+                                    }
                                 }
 
-                                StyledInput {
+                                VerticalLayout {
                                     horizontal-stretch: 1;
-                                    placeholder: "Password (optional)";
-                                    is-password: true;
-                                    text <=> root.srv-pass;
+                                    spacing: 5px;
+                                    Text { text: "Password (optional)"; color: Theme.text-muted; font-size: 11px; font-weight: 600; }
+                                    StyledInput {
+                                        placeholder: "••••••••";
+                                        is-password: true;
+                                        text <=> root.srv-pass;
+                                    }
                                 }
                             }
 
                             // Row 3: Exclude Folders & Submit
                             HorizontalLayout {
-                                spacing: 10px;
+                                spacing: 12px;
 
-                                StyledInput {
+                                VerticalLayout {
                                     horizontal-stretch: 1;
-                                    placeholder: "Exclude folders (comma-separated, e.g. Games, Software, Samples)";
-                                    text <=> root.srv-excludes;
+                                    spacing: 5px;
+                                    Text { text: "Exclude Folders (comma-separated)"; color: Theme.text-muted; font-size: 11px; font-weight: 600; }
+                                    StyledInput {
+                                        placeholder: "Games, Software, Samples, Extras";
+                                        text <=> root.srv-excludes;
+                                    }
                                 }
 
-                                AppButton {
-                                    label: root.editing-srv-id == "" ? "Add Server" : "Save Changes";
-                                    variant: "primary";
-                                    btn-height: 38px;
-                                    clicked => {
-                                        if root.srv-host != "" {
-                                            Actions.save-server(
-                                                root.editing-srv-id,
-                                                root.srv-name,
-                                                root.srv-kind,
-                                                root.srv-host,
-                                                root.srv-port,
-                                                root.srv-user,
-                                                root.srv-pass,
-                                                root.srv-root,
-                                                root.srv-excludes
-                                            );
-                                            root.editing-srv-id = "";
-                                            root.srv-name = "";
-                                            root.srv-host = "";
-                                            root.srv-port = "";
-                                            root.srv-user = "";
-                                            root.srv-pass = "";
-                                            root.srv-root = "/";
-                                            root.srv-excludes = "Games, Software, Samples, Extras";
-                                        } else {
-                                            Actions.save-server("", "", root.srv-kind, "", "", "", "", "", "");
+                                VerticalLayout {
+                                    alignment: end;
+                                    AppButton {
+                                        label: root.editing-srv-id == "" ? "Add Server" : "Save Changes";
+                                        variant: "primary";
+                                        btn-height: 38px;
+                                        clicked => {
+                                            if root.srv-host != "" {
+                                                Actions.save-server(
+                                                    root.editing-srv-id,
+                                                    root.srv-name,
+                                                    root.srv-kind,
+                                                    root.srv-host,
+                                                    root.srv-port,
+                                                    root.srv-user,
+                                                    root.srv-pass,
+                                                    root.srv-root,
+                                                    root.srv-excludes
+                                                );
+                                                root.editing-srv-id = "";
+                                                root.srv-name = "";
+                                                root.srv-host = "";
+                                                root.srv-port = "";
+                                                root.srv-user = "";
+                                                root.srv-pass = "";
+                                                root.srv-root = "/";
+                                                root.srv-excludes = "Games, Software, Samples, Extras";
+                                            } else {
+                                                Actions.save-server("", "", root.srv-kind, "", "", "", "", "", "");
+                                            }
                                         }
                                     }
                                 }
@@ -2037,44 +2076,46 @@ export component AppWindow inherits Window {
                                     }
                                 }
 
-                                HorizontalLayout {
+                                VerticalLayout {
                                     alignment: center;
-                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
 
-                                    AppButton {
-                                        label: "Browse";
-                                        icon: @image-url("assets/icons/folder.svg");
-                                        has-icon: true;
-                                        variant: "ghost";
-                                        btn-height: 32px;
-                                        clicked => { Actions.open-server-browser(srv.id); }
-                                    }
-                                    AppButton {
-                                        label: "Edit";
-                                        variant: "ghost";
-                                        btn-height: 32px;
-                                        clicked => {
-                                            root.editing-srv-id = srv.id;
-                                            root.srv-name = srv.name;
-                                            root.srv-kind = srv.kind;
-                                            root.srv-host = srv.host-or-url;
-                                            root.srv-port = srv.port;
-                                            root.srv-user = srv.username;
-                                            root.srv-pass = srv.password;
-                                            root.srv-root = srv.root-path;
-                                            root.srv-excludes = srv.exclude-folders;
+                                        AppButton {
+                                            label: "Browse";
+                                            icon: @image-url("assets/icons/folder.svg");
+                                            has-icon: true;
+                                            variant: "secondary";
+                                            btn-height: 32px;
+                                            clicked => { Actions.open-server-browser(srv.id); }
                                         }
+                                        AppButton {
+                                            label: "Edit";
+                                            variant: "secondary";
+                                            btn-height: 32px;
+                                            clicked => {
+                                                root.editing-srv-id = srv.id;
+                                                root.srv-name = srv.name;
+                                                root.srv-kind = srv.kind;
+                                                root.srv-host = srv.host-or-url;
+                                                root.srv-port = srv.port;
+                                                root.srv-user = srv.username;
+                                                root.srv-pass = srv.password;
+                                                root.srv-root = srv.root-path;
+                                                root.srv-excludes = srv.exclude-folders;
+                                            }
+                                        }
+                                        AppButton {
+                                            label: "Index";
+                                            icon: @image-url("assets/icons/sync.svg");
+                                            has-icon: true;
+                                            variant: "secondary";
+                                            btn-height: 32px;
+                                            enabled: !AppState.is-crawling;
+                                            clicked => { Actions.index-server(srv.id); }
+                                        }
+                                        AppButton { label: "Remove"; variant: "danger"; btn-height: 32px; clicked => { Actions.delete-server(srv.id); } }
                                     }
-                                    AppButton {
-                                        label: "Index";
-                                        icon: @image-url("assets/icons/sync.svg");
-                                        has-icon: true;
-                                        variant: "secondary";
-                                        btn-height: 32px;
-                                        enabled: !AppState.is-crawling;
-                                        clicked => { Actions.index-server(srv.id); }
-                                    }
-                                    AppButton { label: "Remove"; variant: "danger"; btn-height: 32px; clicked => { Actions.delete-server(srv.id); } }
                                 }
                             }
                         }
