@@ -820,11 +820,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         actions.on_play_local_file(move |path_str| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let p = PathBuf::from(path_str.as_str());
-            let title = p
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("Local Video")
-                .to_string();
+            let title = clean_local_video_title(&p);
             *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
 
             if builtin_available {
@@ -1902,11 +1898,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             } else if !local_path.is_empty() {
                 if let Some(prev_path) = find_adjacent_offline(&ui, &local_path, -1) {
                     let p = PathBuf::from(&prev_path);
-                    let title = p
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("Local Video")
-                        .to_string();
+                    let title = clean_local_video_title(&p);
                     let sidecar = find_local_sidecar_subtitle(&p);
                     open_direct_in_builtin(
                         &ui,
@@ -1945,11 +1937,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             } else if !local_path.is_empty() {
                 if let Some(next_path) = find_adjacent_offline(&ui, &local_path, 1) {
                     let p = PathBuf::from(&next_path);
-                    let title = p
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("Local Video")
-                        .to_string();
+                    let title = clean_local_video_title(&p);
                     let sidecar = find_local_sidecar_subtitle(&p);
                     open_direct_in_builtin(
                         &ui,
@@ -3240,12 +3228,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                         Instant::now(),
                     ));
                     let state_line = if p.tech_badge.is_empty() {
-                        "Streaming VeloFTP".to_string()
+                        "VeloFTP".to_string()
                     } else {
-                        format!("{} · Streaming VeloFTP", p.tech_badge)
+                        p.tech_badge.to_string()
                     };
                     discord_mk.set_watching(
-                        &format!("Streaming {cur_title}"),
+                        &cur_title,
                         &state_line,
                         cur_pos,
                         cur_dur,
@@ -5703,6 +5691,18 @@ fn spawn_update_check(
             }
         });
     });
+}
+
+fn clean_local_video_title(path: &Path) -> String {
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("Local Video");
+    let parsed = parser::parse_media_filename(file_name, &[]);
+    match (parsed.season, parsed.episode) {
+        (Some(s), Some(e)) => format!("{} S{:02}E{:02}", parsed.title, s, e),
+        _ => parsed.title,
+    }
 }
 
 fn lang_match_token(lang: &str) -> &'static str {
