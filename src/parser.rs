@@ -44,9 +44,52 @@ pub struct ParsedMedia {
 fn sxxexx_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)(?:^|[.\s_\-\[\(])(?:s(\d{1,2})[\s._-]*e(?:p)?(\d{1,4})|season[\s._-]*(\d{1,2})[\s._-]+e(?:p|pisode)?[\s._-]*(\d{1,4}))").ok()
+        Regex::new(r"(?i)(?:^|[.\s_\-\[\(])(?:s(\d{1,2})(?:[\s._-]*(?:part|pt|cour|p)[\s._-]*\d{1,2})?[\s._-]*e(?:p)?(\d{1,4})|season[\s._-]*(\d{1,2})(?:[\s._-]*(?:part|pt|cour)[\s._-]*\d{1,2})?[\s._-]+e(?:p|pisode)?[\s._-]*(\d{1,4}))").ok()
     })
     .as_ref()
+}
+
+/// Fallback episode-number extractor for unusual filenames inside a known show/season folder:
+/// 1) Glued E/EP markers like "Part1E38", "RemakeE02", "Cour2EP14"
+/// 2) Trailing episode numbers after stripping tags/quality like "Show Name 05 [1080p] [ABCD]"
+fn extract_episode_fallback(clean_stem: &str) -> Option<u16> {
+    static GLUED_E: OnceLock<Option<Regex>> = OnceLock::new();
+    let glued = GLUED_E.get_or_init(|| {
+        Regex::new(r"(?i)(?:part|pt|cour|remake|special|ova|sp|v|p|\d)[\s._-]*e(?:p)?(\d{1,4})(?:[.\s_\-\]\)]|$)").ok()
+    });
+    if let Some(caps) = glued.as_ref().and_then(|re| re.captures(clean_stem)) {
+        if let Some(n) = caps.get(1).and_then(|m| m.as_str().parse::<u16>().ok()) {
+            if n < 1900 {
+                return Some(n);
+            }
+        }
+    }
+
+    // Strip [tags], (tags), and quality/codec tail, then look for a trailing standalone episode number
+    let mut stripped = clean_stem.to_string();
+    if let Some(re) = bracket_tag_re() {
+        stripped = re.replace_all(&stripped, " ").to_string();
+    }
+    if let Some(re) = junk_tail_re() {
+        stripped = re.replace(&stripped, " ").to_string();
+    }
+    static PAREN_ANY: OnceLock<Option<Regex>> = OnceLock::new();
+    if let Some(re) = PAREN_ANY.get_or_init(|| Regex::new(r"\([^)]*\)").ok()) {
+        stripped = re.replace_all(&stripped, " ").to_string();
+    }
+    static TRAILING_NUM: OnceLock<Option<Regex>> = OnceLock::new();
+    if let Some(caps) = TRAILING_NUM
+        .get_or_init(|| Regex::new(r"(?:^|[\s._\-–—#])(\d{1,4})(?:v\d)?\s*$").ok())
+        .as_ref()
+        .and_then(|re| re.captures(stripped.trim()))
+    {
+        if let Some(n) = caps.get(1).and_then(|m| m.as_str().parse::<u16>().ok()) {
+            if n < 1900 {
+                return Some(n);
+            }
+        }
+    }
+    None
 }
 
 fn nxnn_re() -> Option<&'static Regex> {
@@ -474,6 +517,9 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
             }
         }
         // Any video inside a clear "Show / Season X" folder is ALWAYS an episode of that show!
+        if episode.is_none() {
+            episode = extract_episode_fallback(clean_stem);
+        }
         if episode.is_none() && show_folder_opt.is_some() {
             episode = Some(0);
         }
@@ -511,7 +557,7 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
         }
         if season.is_none() {
             season = Some(1);
-            episode = Some(0);
+            episode = extract_episode_fallback(clean_stem).or(Some(0));
         }
     }
 
@@ -1185,5 +1231,27 @@ mod tests {
         assert_eq!(hova.tmdb_key, "tv:higurashi when they cry");
         assert_eq!(h2.season, Some(2));
         assert_eq!(hova.season, Some(0));
+
+        // 10. Multi-part / Cour / trailing episode numbers: S02Part1E38, S02Part2E48, Show 05 [1080p]
+        let rmji = vec![
+            "Anime".to_string(),
+            "A Record of a Mortal's Journey to Immortality".to_string(),
+            "Season 2".to_string(),
+        ];
+        let r1 = parse_media_filename(
+            "A.Record.Of.A.Mortals.Journey.To.Immortality.(Fanren.Xiu.Xian.Zhuan.Modao.Zhengfeng).S02Part1E38.mkv",
+            &rmji,
+        );
+        let r2 = parse_media_filename(
+            "A.Record.Of.A.Mortals.Journey.To.Immortality.(Fanren.Xiu.Xian.Zhuan.Zai.Bie.Tiannan).S02Part2E48.mkv",
+            &rmji,
+        );
+        let r3 = parse_media_filename("Random Show Name 14 [1080p] [ABCD].mkv", &rmji);
+        assert_eq!(r1.season, Some(2));
+        assert_eq!(r1.episode, Some(38));
+        assert_eq!(r2.season, Some(2));
+        assert_eq!(r2.episode, Some(48));
+        assert_eq!(r3.season, Some(2));
+        assert_eq!(r3.episode, Some(14));
     }
 }

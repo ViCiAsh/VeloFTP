@@ -6170,6 +6170,43 @@ fn update_search_results(ui: &AppWindow, storage: &Storage, query: &str) {
         .set_search_results(ModelRc::new(VecModel::from(results)));
 }
 
+fn extract_episode_variant_tag(file_name: &str) -> Option<String> {
+    static PART_RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    let lower = file_name.to_lowercase();
+    let mut tags: Vec<String> = Vec::new();
+
+    if let Some(re) = PART_RE.get_or_init(|| {
+        regex::Regex::new(r"(?i)(?:^|[^a-z])(part|cour)[\s._-]*(\d{1,2})(?:$|[^0-9])").ok()
+    }) {
+        if let Some(caps) = re.captures(file_name) {
+            let kind = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+            let num = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+            let label = if kind.eq_ignore_ascii_case("cour") {
+                format!("Cour {num}")
+            } else {
+                format!("Part {num}")
+            };
+            tags.push(label);
+        }
+    }
+
+    if lower.contains("remake") {
+        tags.push("Remake".to_string());
+    } else if lower.contains("uncut") {
+        tags.push("Uncut".to_string());
+    } else if lower.contains("extended") {
+        tags.push("Extended".to_string());
+    } else if lower.contains("director") && lower.contains("cut") {
+        tags.push("Director's Cut".to_string());
+    }
+
+    if tags.is_empty() {
+        None
+    } else {
+        Some(tags.join(" · "))
+    }
+}
+
 fn open_detail_modal(
     ui: &AppWindow,
     storage: &Storage,
@@ -6189,7 +6226,11 @@ fn open_detail_modal(
             .filter(|i| i.kind == MediaKind::Episode && item_group_key(i) == id)
             .collect();
 
-        eps.sort_by_key(|e| (e.season.unwrap_or(0), e.episode.unwrap_or(0)));
+        eps.sort_by(|a, b| {
+            (a.season.unwrap_or(0), a.episode.unwrap_or(0))
+                .cmp(&(b.season.unwrap_or(0), b.episode.unwrap_or(0)))
+                .then_with(|| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()))
+        });
         if eps.is_empty() {
             return;
         }
@@ -6233,27 +6274,31 @@ fn open_detail_modal(
             .map(|e| {
                 let s = e.season.unwrap_or(0);
                 let ep = e.episode.unwrap_or(0);
-                let q = e.quality.clone().unwrap_or_default();
-                let sz = format_bytes(e.size_bytes);
-                let sub_tag = if e.sidecar_subtitle_path.is_some() {
-                    " · CC"
-                } else {
-                    ""
-                };
                 let code = if s == 0 {
                     if ep > 0 {
                         format!("Movie / Special #{ep:02}")
                     } else {
                         "Movie / Special".to_string()
                     }
-                } else {
+                } else if ep > 0 {
                     format!("S{s:02}E{ep:02}")
-                };
-                let label = if q.is_empty() {
-                    format!("{code} · {sz}{sub_tag}")
                 } else {
-                    format!("{code} · {q} · {sz}{sub_tag}")
+                    format!("Season {s}")
                 };
+                let mut parts: Vec<String> = vec![code];
+                if let Some(variant) = extract_episode_variant_tag(&e.file_name) {
+                    parts.push(variant);
+                }
+                if let Some(q) = e.quality.as_deref().filter(|q| !q.is_empty()) {
+                    parts.push(q.to_string());
+                }
+                if e.size_bytes > 0 {
+                    parts.push(format_bytes(e.size_bytes));
+                }
+                if e.sidecar_subtitle_path.is_some() {
+                    parts.push("CC".to_string());
+                }
+                let label = parts.join(" · ");
                 let (dl_state, dl_prog) = media_download_state(dl_mgr, &e.id);
                 EpisodeItemData {
                     media_id: e.id.clone().into(),
@@ -6317,11 +6362,17 @@ fn open_detail_modal(
             .filter(|i| i.kind != MediaKind::Episode && item_group_key(i) == key)
             .map(|v| {
                 let q = v.quality.clone().unwrap_or_else(|| v.extension.to_uppercase());
-                let sz = format_bytes(v.size_bytes);
+                let mut v_parts = vec![v.server_name.clone()];
+                if !q.is_empty() {
+                    v_parts.push(q);
+                }
+                if v.size_bytes > 0 {
+                    v_parts.push(format_bytes(v.size_bytes));
+                }
                 let (dl_state, dl_prog) = media_download_state(dl_mgr, &v.id);
                 VersionItemData {
                     media_id: v.id.clone().into(),
-                    label: format!("{} · {q} · {sz}", v.server_name).into(),
+                    label: v_parts.join(" · ").into(),
                     file_name: v.file_name.clone().into(),
                     download_state: dl_state,
                     download_progress: dl_prog,
