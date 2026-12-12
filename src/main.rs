@@ -212,7 +212,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_player(pstate);
     }
 
-    refresh_ui_models(&ui, &storage, &server_health);
+    ui.global::<AppState>()
+        .set_status_banner("Loading library...".into());
+    refresh_ui_models_async(
+        ui.as_weak(),
+        storage.clone(),
+        server_health.clone(),
+        rt.clone(),
+    );
 
     // Auto-hide Player HUD + Sleep Timer + Up-Next Countdown (500ms tick)
     let hud_timer = Timer::default();
@@ -5651,18 +5658,15 @@ fn refresh_ui_models_async(
     });
 }
 
-fn refresh_ui_models(ui: &AppWindow, storage: &Storage, health: &ServerHealthMap) {
-    let params = read_filter_params(ui);
-    let snap = compute_ui_snapshot_bg(storage, params);
-    apply_computed_ui_snapshot(ui, snap, health);
-}
-
 fn apply_computed_ui_snapshot(
     ui: &AppWindow,
     snap: ComputedUiSnapshot,
     health: &ServerHealthMap,
 ) {
     let state = ui.global::<AppState>();
+    if state.get_status_banner().as_str() == "Loading library..." {
+        state.set_status_banner("Ready".into());
+    }
     if snap.reset_server_filter {
         state.set_selected_server_filter("All Servers".into());
     }
