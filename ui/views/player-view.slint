@@ -184,6 +184,11 @@ export component PlayerView inherits Rectangle {
                 Actions.player-next-episode();
                 return accept;
             }
+            if event.text == Key.PageUp {
+                Actions.player-mouse-moved();
+                Actions.player-prev-episode();
+                return accept;
+            }
             if event.text == Key.PageDown {
                 Actions.player-mouse-moved();
                 Actions.player-next-chapter();
@@ -729,7 +734,7 @@ export component PlayerView inherits Rectangle {
                         }
                     }
 
-                    // CENTER: Primary Transport Controls (Skip Back · Play/Pause · Skip Fwd · Next Ep)
+                    // CENTER: Primary Transport Controls (Prev · Skip Back · Play/Pause · Skip Fwd · Next)
                     center-transport := HorizontalLayout {
                         x: (parent.width - self.preferred-width) / 2;
                         y: 0px;
@@ -737,6 +742,14 @@ export component PlayerView inherits Rectangle {
                         height: 100%;
                         spacing: 10px;
                         alignment: center;
+
+                        if AppState.player.has-prev-episode : HudIconBtn {
+                            icon: @image-url("../assets/icons/prev.svg");
+                            clicked => {
+                                key-scope.focus();
+                                Actions.player-prev-episode();
+                            }
+                        }
 
                         HudIconBtn {
                             icon: @image-url("../assets/icons/skip-back.svg");

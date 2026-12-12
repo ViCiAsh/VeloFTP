@@ -1722,11 +1722,85 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let bp = builtin_player.clone();
+        let osd = osd_epoch.clone();
+        actions.on_player_prev_episode(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let pstate = ui.global::<AppState>().get_player();
+            let cur_id = pstate.media_id.to_string();
+            let local_path = pstate.local_path.to_string();
+            if !cur_id.is_empty() {
+                if let Some(prev_item) = find_adjacent_media(&storage_c, &cur_id, -1) {
+                    let t = format_item_title(&prev_item);
+                    start_builtin_playback(&ui, &ui_weak, &storage_c, &bp, &prev_item, proxy_port);
+                    show_player_osd(&ui, &osd, &format!("Previous: {t}"));
+                }
+            } else if !local_path.is_empty() {
+                if let Some(prev_path) = find_adjacent_offline(&ui, &local_path, -1) {
+                    let p = PathBuf::from(&prev_path);
+                    let title = p
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Local Video")
+                        .to_string();
+                    let sidecar = find_local_sidecar_subtitle(&p);
+                    open_direct_in_builtin(
+                        &ui,
+                        &ui_weak,
+                        &storage_c,
+                        &bp,
+                        prev_path,
+                        title.clone(),
+                        "Offline Download".to_string(),
+                        proxy_port,
+                    );
+                    if let Some(sub_path) = sidecar {
+                        load_local_subtitle_into_ui(&ui, &bp, &sub_path);
+                    }
+                    show_player_osd(&ui, &osd, &format!("Previous: {title}"));
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let bp = builtin_player.clone();
+        let osd = osd_epoch.clone();
         actions.on_player_next_episode(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let cur_id = ui.global::<AppState>().get_player().media_id.to_string();
-            if let Some(next_ep) = find_next_episode(&storage_c, &cur_id) {
-                start_builtin_playback(&ui, &ui_weak, &storage_c, &bp, &next_ep, proxy_port);
+            let pstate = ui.global::<AppState>().get_player();
+            let cur_id = pstate.media_id.to_string();
+            let local_path = pstate.local_path.to_string();
+            if !cur_id.is_empty() {
+                if let Some(next_item) = find_adjacent_media(&storage_c, &cur_id, 1) {
+                    let t = format_item_title(&next_item);
+                    start_builtin_playback(&ui, &ui_weak, &storage_c, &bp, &next_item, proxy_port);
+                    show_player_osd(&ui, &osd, &format!("Next: {t}"));
+                }
+            } else if !local_path.is_empty() {
+                if let Some(next_path) = find_adjacent_offline(&ui, &local_path, 1) {
+                    let p = PathBuf::from(&next_path);
+                    let title = p
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Local Video")
+                        .to_string();
+                    let sidecar = find_local_sidecar_subtitle(&p);
+                    open_direct_in_builtin(
+                        &ui,
+                        &ui_weak,
+                        &storage_c,
+                        &bp,
+                        next_path,
+                        title.clone(),
+                        "Offline Download".to_string(),
+                        proxy_port,
+                    );
+                    if let Some(sub_path) = sidecar {
+                        load_local_subtitle_into_ui(&ui, &bp, &sub_path);
+                    }
+                    show_player_osd(&ui, &osd, &format!("Next: {title}"));
+                }
             }
         });
     }
@@ -3219,7 +3293,15 @@ fn open_direct_in_builtin(
     pstate.stereo_mode = stereo as i32;
     pstate.stereo_label = stereo_mode_label(stereo).into();
     pstate.subtitle_text = SharedString::default();
-    pstate.has_next_episode = false;
+    let has_prev_off = find_adjacent_offline(ui, &stream_url, -1).is_some();
+    let has_next_off = find_adjacent_offline(ui, &stream_url, 1).is_some();
+    pstate.has_prev_episode = has_prev_off;
+    pstate.has_next_episode = has_next_off;
+    pstate.local_path = if Path::new(&stream_url).is_file() {
+        stream_url.clone().into()
+    } else {
+        SharedString::default()
+    };
     pstate.season_episodes = ModelRc::new(VecModel::from(Vec::<EpisodeItemData>::new()));
     pstate.has_chapters = false;
     pstate.chapter_ratios = ModelRc::new(VecModel::from(Vec::<f32>::new()));
@@ -3266,7 +3348,8 @@ fn start_builtin_playback(
     record_item_watch(ui, storage, item, resume_pos, 0.0);
 
     let stereo = detect_3d_mode(&format!("{} {}", item.file_name, item.remote_path));
-    let has_next = find_next_episode(storage, &item.id).is_some();
+    let has_prev = find_adjacent_media(storage, &item.id, -1).is_some();
+    let has_next = find_adjacent_media(storage, &item.id, 1).is_some();
     let season_eps = build_season_episodes_for_player(storage, item);
     let mut pstate = ui.global::<AppState>().get_player();
     pstate.open = true;
@@ -3290,7 +3373,9 @@ fn start_builtin_playback(
     pstate.selected_audio_idx = 0;
     pstate.subtitle_text = SharedString::default();
     pstate.sub_delay_text = "+0.0s".into();
+    pstate.has_prev_episode = has_prev;
     pstate.has_next_episode = has_next;
+    pstate.local_path = SharedString::default();
     pstate.season_episodes = ModelRc::new(VecModel::from(season_eps));
     pstate.has_chapters = false;
     pstate.chapter_ratios = ModelRc::new(VecModel::from(Vec::<f32>::new()));
@@ -3534,6 +3619,69 @@ fn format_duration(secs: f64) -> String {
     } else {
         format!("{m:02}:{s:02}")
     }
+}
+
+fn find_adjacent_media(
+    storage: &Storage,
+    current_media_id: &str,
+    delta: isize,
+) -> Option<MediaItem> {
+    let current = storage.get_media(current_media_id).ok()??;
+    let all = storage.list_media().ok()?;
+
+    let mut list: Vec<MediaItem> = if current.kind == MediaKind::Episode {
+        let key = item_group_key(&current);
+        let mut eps: Vec<MediaItem> = all
+            .into_iter()
+            .filter(|i| i.kind == MediaKind::Episode && item_group_key(i) == key)
+            .collect();
+        eps.sort_by_key(|e| (e.season.unwrap_or(0), e.episode.unwrap_or(0), e.file_name.clone()));
+        eps
+    } else {
+        let mut vids: Vec<MediaItem> = all
+            .into_iter()
+            .filter(|i| i.kind != MediaKind::Episode && i.category == current.category)
+            .collect();
+        vids.sort_by(|a, b| {
+            a.title
+                .to_lowercase()
+                .cmp(&b.title.to_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        vids
+    };
+
+    if list.len() < 2 {
+        return None;
+    }
+    let idx = list.iter().position(|e| e.id == current_media_id)? as isize;
+    let target = idx + delta;
+    if target < 0 || (target as usize) >= list.len() {
+        return None;
+    }
+    Some(list.swap_remove(target as usize))
+}
+
+fn find_adjacent_offline(ui: &AppWindow, current_path: &str, delta: isize) -> Option<String> {
+    let model = ui.global::<AppState>().get_offline_videos();
+    let len = model.row_count();
+    if len < 2 {
+        return None;
+    }
+    let mut found_idx: Option<isize> = None;
+    for i in 0..len {
+        if let Some(row) = model.row_data(i) {
+            if row.path.as_str() == current_path {
+                found_idx = Some(i as isize);
+                break;
+            }
+        }
+    }
+    let target = found_idx? + delta;
+    if target < 0 || (target as usize) >= len {
+        return None;
+    }
+    model.row_data(target as usize).map(|r| r.path.to_string())
 }
 
 fn find_next_episode(storage: &Storage, current_media_id: &str) -> Option<MediaItem> {

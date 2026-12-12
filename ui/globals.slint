@@ -229,7 +229,9 @@ export struct PlayerState {
     stereo-label: string,
     loop-enabled: bool,
     frame: image,
+    has-prev-episode: bool,
     has-next-episode: bool,
+    local-path: string,
     status-text: string,
     toast-text: string,
     fullscreen: bool,
@@ -522,6 +524,7 @@ export global Actions {
     callback player-search-online-subs(string);
     callback player-download-online-sub(string);
     callback player-adjust-sub-delay(float);
+    callback player-prev-episode();
     callback player-next-episode();
     callback player-toggle-fullscreen();
     callback player-close();
