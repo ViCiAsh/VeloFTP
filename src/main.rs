@@ -2777,38 +2777,42 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
-    // Refresh TMDB metadata
+    // Refresh TMDB metadata (with live progress & cancellation)
+    let tmdb_cancel = Arc::new(AtomicBool::new(false));
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let health_c = server_health.clone();
         let rt_c = rt.clone();
+        let tmdb_cancel_c = tmdb_cancel.clone();
         actions.on_refresh_tmdb(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             let settings = storage_c.get_settings().unwrap_or_default();
-            if settings.tmdb_api_key.trim().is_empty() {
+            let api_key = settings.tmdb_api_key.trim().to_string();
+            if api_key.is_empty() {
                 ui.global::<AppState>()
                     .set_status_banner("Enter & save a TMDB API key first".into());
                 return;
             }
-            ui.global::<AppState>()
-                .set_status_banner("Fetching TMDB posters & metadata...".into());
-
-            let ui_w = ui_weak.clone();
-            let storage_bg = storage_c.clone();
-            let h_c = health_c.clone();
-            rt_c.spawn(async move {
-                let items = storage_bg.list_media().unwrap_or_default();
-                let count =
-                    tmdb::enrich_missing_tmdb(&storage_bg, &settings.tmdb_api_key, &items).await;
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = ui_w.upgrade() {
-                        refresh_ui_models(&ui, &storage_bg, &h_c);
-                        ui.global::<AppState>()
-                            .set_status_banner(format!("TMDB updated {count} titles").into());
-                    }
-                });
-            });
+            spawn_tmdb_enrichment_task(
+                ui_weak.clone(),
+                storage_c.clone(),
+                health_c.clone(),
+                rt_c.clone(),
+                api_key,
+                tmdb_cancel_c.clone(),
+            );
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let tmdb_cancel_c = tmdb_cancel.clone();
+        actions.on_stop_tmdb_fetch(move || {
+            tmdb_cancel_c.store(true, Ordering::Relaxed);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.global::<AppState>()
+                    .set_tmdb_progress_text("Stopping TMDB poster fetch...".into());
+            }
         });
     }
 
@@ -3221,8 +3225,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let rt_c = rt.clone();
         actions.on_reparse_library(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                ui.global::<AppState>()
-                    .set_status_banner("Re-parsing library titles & merging seasons...".into());
+                let st = ui.global::<AppState>();
+                st.set_is_busy_task(true);
+                st.set_busy_task_text("Re-parsing library titles & merging seasons...".into());
+                st.set_status_banner("Re-parsing library titles & merging seasons...".into());
             }
             let storage_bg = storage_c.clone();
             let health_bg = health_c.clone();
@@ -3289,9 +3295,12 @@ fn main() -> Result<(), Box<dyn Error>> {
 
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_w.upgrade() {
+                        let st = ui.global::<AppState>();
+                        st.set_is_busy_task(false);
+                        st.set_busy_task_text(SharedString::default());
                         refresh_ui_models(&ui, &storage_bg, &health_bg);
                         trigger_motion_entrance(&ui, false, true);
-                        ui.global::<AppState>().set_status_banner(
+                        st.set_status_banner(
                             format!("Re-parsed {total} items — matching anime & series merged").into(),
                         );
                     }
@@ -4330,6 +4339,113 @@ fn find_next_episode(storage: &Storage, current_media_id: &str) -> Option<MediaI
 }
 
 static CRAWL_ACTIVE: AtomicBool = AtomicBool::new(false);
+static TMDB_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+fn spawn_tmdb_enrichment_task(
+    ui_weak: Weak<AppWindow>,
+    storage: Storage,
+    health: ServerHealthMap,
+    rt: Arc<tokio::runtime::Runtime>,
+    api_key: String,
+    cancel: Arc<AtomicBool>,
+) {
+    let api_key = api_key.trim().to_string();
+    if api_key.is_empty() {
+        return;
+    }
+    if TMDB_ACTIVE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    cancel.store(false, Ordering::Relaxed);
+
+    let ui_start = ui_weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = ui_start.upgrade() {
+            let st = ui.global::<AppState>();
+            st.set_is_tmdb_fetching(true);
+            st.set_tmdb_progress_text("TMDB Posters: Scanning library for missing posters...".into());
+        }
+    });
+
+    rt.spawn(async move {
+        let storage_list = storage.clone();
+        let items = tokio::task::spawn_blocking(move || storage_list.list_media().unwrap_or_default())
+            .await
+            .unwrap_or_default();
+
+        let last_ui = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(2)));
+        let last_refresh = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(5)));
+        let ui_prog = ui_weak.clone();
+        let st_prog = storage.clone();
+        let h_prog = health.clone();
+
+        let count = tmdb::enrich_missing_tmdb_with_progress(
+            &storage,
+            &api_key,
+            &items,
+            &cancel,
+            move |done, total, title, updated| {
+                let should_push_text = {
+                    let mut g = last_ui.lock().unwrap_or_else(|e| e.into_inner());
+                    if done == total || g.elapsed() >= Duration::from_millis(180) {
+                        *g = Instant::now();
+                        true
+                    } else {
+                        false
+                    }
+                };
+                let should_refresh = {
+                    let mut g = last_refresh.lock().unwrap_or_else(|e| e.into_inner());
+                    if updated > 0 && g.elapsed() >= Duration::from_millis(1600) {
+                        *g = Instant::now();
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if !should_push_text && !should_refresh {
+                    return;
+                }
+                let msg = format!("TMDB Posters: {done}/{total} ({updated} matched) · {title}");
+                let ui_w = ui_prog.clone();
+                let st_r = st_prog.clone();
+                let h_r = h_prog.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        let st = ui.global::<AppState>();
+                        if should_push_text {
+                            st.set_tmdb_progress_text(msg.into());
+                        }
+                        if should_refresh {
+                            refresh_ui_models(&ui, &st_r, &h_r);
+                        }
+                    }
+                });
+            },
+        )
+        .await;
+
+        let was_cancelled = cancel.load(Ordering::Relaxed);
+        TMDB_ACTIVE.store(false, Ordering::SeqCst);
+
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let st = ui.global::<AppState>();
+                st.set_is_tmdb_fetching(false);
+                st.set_tmdb_progress_text(SharedString::default());
+                refresh_ui_models(&ui, &storage, &health);
+                st.set_status_banner(
+                    if was_cancelled {
+                        format!("TMDB fetch stopped ({count} posters updated)")
+                    } else {
+                        format!("TMDB updated {count} titles")
+                    }
+                    .into(),
+                );
+            }
+        });
+    });
+}
 
 fn spawn_crawl_task(
     ui_weak: Weak<AppWindow>,
@@ -4358,13 +4474,12 @@ fn spawn_crawl_task(
         let tmdb_key = settings.tmdb_api_key.trim().to_string();
         let mut total_files = 0usize;
 
-        // Live streaming pipeline: persists discovered videos & runs TMDB enrichment
-        // concurrently while crawling, pushing live UI updates as titles arrive.
+        // Live streaming pipeline: persists discovered videos & refreshes UI every ~500ms.
+        // TMDB enrichment runs in a separate background task after crawl so it NEVER blocks live indexing!
         let (batch_tx, mut batch_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<MediaItem>>();
         let live_storage = storage.clone();
         let live_health = health.clone();
         let live_ui = ui_weak.clone();
-        let live_tmdb_key = tmdb_key.clone();
         let live_worker = tokio::spawn(async move {
             let mut last_refresh = Instant::now() - Duration::from_secs(2);
             while let Some(mut batch) = batch_rx.recv().await {
@@ -4386,7 +4501,7 @@ fn spawn_crawl_task(
                 .await;
 
                 // Push newly discovered videos to the UI right away
-                if last_refresh.elapsed() >= Duration::from_millis(650) {
+                if last_refresh.elapsed() >= Duration::from_millis(500) {
                     last_refresh = Instant::now();
                     let ui_w = live_ui.clone();
                     let st_r = live_storage.clone();
@@ -4396,23 +4511,6 @@ fn spawn_crawl_task(
                             refresh_ui_models(&ui, &st_r, &h_r);
                         }
                     });
-                }
-
-                // Concurrently enrich with TMDB posters & ratings while still indexing
-                if !live_tmdb_key.is_empty() {
-                    let enriched =
-                        tmdb::enrich_missing_tmdb(&live_storage, &live_tmdb_key, &batch).await;
-                    if enriched > 0 {
-                        last_refresh = Instant::now();
-                        let ui_w = live_ui.clone();
-                        let st_r = live_storage.clone();
-                        let h_r = live_health.clone();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(ui) = ui_w.upgrade() {
-                                refresh_ui_models(&ui, &st_r, &h_r);
-                            }
-                        });
-                    }
                 }
             }
         });
@@ -4490,13 +4588,14 @@ fn spawn_crawl_task(
 
         let was_cancelled = crawl_control.is_cancelled();
 
-        // Wait for any in-flight live TMDB poster fetches to finish
+        // Wait for live DB batch worker to finish saving
         drop(batch_tx);
         let _ = live_worker.await;
         CRAWL_ACTIVE.store(false, Ordering::SeqCst);
 
+        let ui_end = ui_weak.clone();
         let _ = slint::invoke_from_event_loop(move || {
-            if let Some(ui) = ui_weak.upgrade() {
+            if let Some(ui) = ui_end.upgrade() {
                 let st = ui.global::<AppState>();
                 st.set_is_crawling(false);
                 st.set_crawl_paused(false);
@@ -4510,6 +4609,9 @@ fn spawn_crawl_task(
                     }
                     .into(),
                 );
+                if !tmdb_key.is_empty() && !was_cancelled {
+                    ui.global::<Actions>().invoke_refresh_tmdb();
+                }
             }
         });
     });

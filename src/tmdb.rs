@@ -49,14 +49,32 @@ struct GenreObj {
     name: String,
 }
 
+#[allow(dead_code)]
 pub async fn enrich_missing_tmdb(storage: &Storage, api_key: &str, items: &[MediaItem]) -> usize {
-    let api_key = api_key.trim();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    enrich_missing_tmdb_with_progress(storage, api_key, items, &cancel, |_, _, _, _| {}).await
+}
+
+pub async fn enrich_missing_tmdb_with_progress<F>(
+    storage: &Storage,
+    api_key: &str,
+    items: &[MediaItem],
+    cancel: &std::sync::atomic::AtomicBool,
+    on_progress: F,
+) -> usize
+where
+    F: Fn(usize, usize, &str, usize) + Send + Sync + 'static,
+{
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let api_key = api_key.trim().to_string();
     if api_key.is_empty() {
         return 0;
     }
 
     let client = match Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(12))
         .build()
     {
         Ok(c) => c,
@@ -64,8 +82,7 @@ pub async fn enrich_missing_tmdb(storage: &Storage, api_key: &str, items: &[Medi
     };
 
     let mut seen_keys = std::collections::HashSet::new();
-    let mut updated = 0usize;
-
+    let mut pending: Vec<(String, MediaItem)> = Vec::new();
     for item in items {
         let Some(key) = item.tmdb_key.as_deref() else {
             continue;
@@ -76,15 +93,54 @@ pub async fn enrich_missing_tmdb(storage: &Storage, api_key: &str, items: &[Medi
         if let Ok(Some(_)) = storage.get_tmdb(key) {
             continue;
         }
-
-        match fetch_and_cache(&client, storage, api_key, key, item).await {
-            Ok(true) => updated += 1,
-            Ok(false) => {}
-            Err(e) => warn!("TMDB fetch failed for '{}': {e:#}", item.title),
-        }
+        pending.push((key.to_string(), item.clone()));
     }
 
-    updated
+    let total = pending.len();
+    if total == 0 {
+        return 0;
+    }
+
+    let done = Arc::new(AtomicUsize::new(0));
+    let updated = Arc::new(AtomicUsize::new(0));
+    let sem = Arc::new(tokio::sync::Semaphore::new(4));
+    let cb = Arc::new(on_progress);
+    let mut set = tokio::task::JoinSet::new();
+
+    for (key, item) in pending {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let Ok(permit) = sem.clone().acquire_owned().await else {
+            break;
+        };
+        if cancel.load(Ordering::Relaxed) {
+            drop(permit);
+            break;
+        }
+        let client = client.clone();
+        let storage = storage.clone();
+        let api_key = api_key.clone();
+        let done_c = done.clone();
+        let upd_c = updated.clone();
+        let cb_c = cb.clone();
+        set.spawn(async move {
+            let _permit = permit;
+            match fetch_and_cache(&client, &storage, &api_key, &key, &item).await {
+                Ok(true) => {
+                    upd_c.fetch_add(1, Ordering::Relaxed);
+                }
+                Ok(false) => {}
+                Err(e) => warn!("TMDB fetch failed for '{}': {e:#}", item.title),
+            }
+            let d = done_c.fetch_add(1, Ordering::Relaxed) + 1;
+            let u = upd_c.load(Ordering::Relaxed);
+            cb_c(d, total, &item.title, u);
+        });
+    }
+
+    while set.join_next().await.is_some() {}
+    updated.load(Ordering::Relaxed)
 }
 
 async fn fetch_and_cache(

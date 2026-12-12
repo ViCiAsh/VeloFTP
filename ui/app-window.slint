@@ -653,13 +653,44 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    if root.width >= 680px : Text {
-                        text: AppState.status-banner;
-                        color: Theme.text-muted;
-                        font-size: 12px;
-                        font-weight: 500;
-                        vertical-alignment: center;
-                        overflow: elide;
+                    if root.width >= 680px : Rectangle {
+                        private property <bool> any-active: AppState.is-crawling || AppState.is-tmdb-fetching || AppState.is-busy-task;
+                        height: 28px;
+                        border-radius: 14px;
+                        background: any-active ? Theme.accent-soft : transparent;
+                        border-width: any-active ? 1px : 0px;
+                        border-color: Theme.accent;
+
+                        HorizontalLayout {
+                            padding-left: any-active ? 10px : 0px;
+                            padding-right: any-active ? 10px : 0px;
+                            spacing: 7px;
+
+                            if any-active : VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 7px;
+                                    height: 7px;
+                                    border-radius: 3.5px;
+                                    background: AppState.crawl-paused ? #F59E0B : Theme.accent;
+                                }
+                            }
+
+                            Text {
+                                text: AppState.is-crawling
+                                    ? (AppState.crawl-paused ? "Paused · \{AppState.status-banner}" : AppState.status-banner)
+                                    : AppState.is-tmdb-fetching
+                                        ? AppState.tmdb-progress-text
+                                        : AppState.is-busy-task
+                                            ? AppState.busy-task-text
+                                            : AppState.status-banner;
+                                color: any-active ? Theme.text-primary : Theme.text-muted;
+                                font-size: 12px;
+                                font-weight: any-active ? 600 : 500;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
                     }
 
                     if AppState.update-available && root.width >= 760px : VerticalLayout {
@@ -1545,6 +1576,88 @@ export component AppWindow inherits Window {
                             }
                         }
 
+                        // Live TMDB Poster Enrichment Banner
+                        if AppState.is-tmdb-fetching : Rectangle {
+                            height: 48px;
+                            border-radius: Theme.radius-md;
+                            background: Theme.accent-soft;
+                            border-width: 1px;
+                            border-color: Theme.accent;
+
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 12px;
+                                spacing: 10px;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 8px;
+                                        height: 8px;
+                                        border-radius: 4px;
+                                        background: Theme.accent;
+                                    }
+                                }
+
+                                Text {
+                                    text: AppState.tmdb-progress-text;
+                                    color: Theme.text-primary;
+                                    font-size: 12.5px;
+                                    font-weight: 600;
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    AppButton {
+                                        label: "Stop";
+                                        variant: "danger";
+                                        btn-height: 28px;
+                                        clicked => { Actions.stop-tmdb-fetch(); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Live Background Maintenance Banner (Re-Parse / Prune / Backup)
+                        if AppState.is-busy-task : Rectangle {
+                            height: 44px;
+                            border-radius: Theme.radius-md;
+                            background: Theme.surface-elevated;
+                            border-width: 1px;
+                            border-color: Theme.border-strong;
+
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 10px;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 8px;
+                                        height: 8px;
+                                        border-radius: 4px;
+                                        background: Theme.accent;
+                                    }
+                                }
+
+                                Text {
+                                    text: AppState.busy-task-text;
+                                    color: Theme.text-primary;
+                                    font-size: 12.5px;
+                                    font-weight: 600;
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
                         // Library & Poster Tools Strip (Fetch Missing Posters, Re-Parse Titles, Maintenance)
                         Rectangle {
                             border-radius: Theme.radius-md;
@@ -1586,21 +1699,22 @@ export component AppWindow inherits Window {
                                     spacing: 8px;
 
                                     AppButton {
-                                        label: "Fetch Missing Posters";
+                                        label: AppState.is-tmdb-fetching ? "Fetching Posters..." : "Fetch Missing Posters";
                                         icon: @image-url("assets/icons/star.svg");
                                         has-icon: true;
                                         variant: "primary";
                                         btn-height: 32px;
-                                        enabled: AppState.tmdb-api-key != "";
+                                        enabled: AppState.tmdb-api-key != "" && !AppState.is-tmdb-fetching;
                                         clicked => { Actions.refresh-tmdb(); }
                                     }
 
                                     AppButton {
-                                        label: "Re-Parse All Titles";
+                                        label: AppState.is-busy-task ? "Working..." : "Re-Parse All Titles";
                                         icon: @image-url("assets/icons/sync.svg");
                                         has-icon: true;
                                         variant: "secondary";
                                         btn-height: 32px;
+                                        enabled: !AppState.is-busy-task;
                                         clicked => { Actions.reparse-library(); }
                                     }
 

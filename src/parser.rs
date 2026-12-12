@@ -146,12 +146,24 @@ fn junk_tail_re() -> Option<&'static Regex> {
     .as_ref()
 }
 
-/// Matches episode filenames that start with a leading episode number (including bare numbers like "01", "001", "12v2"):
-/// e.g. "00 - Pilot", "001 Puss Gets the Boot", "001-Ordinary Academy Life", "01. Episode", "01", "01v2"
+/// Matches episode filenames that start with a leading episode number:
+/// e.g. "00 - Pilot", "001 Puss Gets the Boot", "001-Ordinary Academy Life",
+/// "05) Teresa of the Faint Smile", "06[BDrip]", "20A ME!ME!ME! Chronic", "01", "01v2"
 fn leading_ep_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^(\d{1,4})(?:v\d)?(?:(?:\s*[-._–—:]\s*|\s+).*)?$").ok())
-        .as_ref()
+    RE.get_or_init(|| {
+        Regex::new(r"^(\d{1,4})(?:v\d|[A-Za-z])?(?:(?:\s*[-._–—:\)]\s*|\s+|[\[\(]).*)?$").ok()
+    })
+    .as_ref()
+}
+
+/// Matches anime/show extras like "NCOP 1", "NCED 01", "OP1", "ED2", "PV", "Omake" inside a show folder
+fn anime_extra_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)^(?:ncop|nced|op|ed|pv|cm|omake|menu|preview)(?:[\s._-]*(\d{1,2}))?(?:[\s._\-\[\(].*)?$").ok()
+    })
+    .as_ref()
 }
 
 /// Matches parenthetical TV/Anime folder suffixes like "(TV Series 1940–1967)", "(TV Cartoon 2021-2022)", "(2014)", "(Complete)"
@@ -414,6 +426,15 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
                     split_at = dcaps.get(1).map(|m| m.end());
                 }
             }
+        } else if let Some(xcaps) = anime_extra_re().and_then(|re| re.captures(stem.trim())) {
+            season = Some(0);
+            episode = Some(
+                xcaps
+                    .get(1)
+                    .and_then(|m| m.as_str().parse::<u16>().ok())
+                    .unwrap_or(0),
+            );
+            use_folder_title = true;
         }
     }
 
@@ -896,5 +917,20 @@ mod tests {
 
         // 6. "&" vs "and" normalization
         assert_eq!(normalize_group_key("Tom & Jerry"), normalize_group_key("Tom and Jerry"));
+
+        // 7. Paren separators, tight tags, lettered episodes, and NCOP/NCED extras
+        let claymore = vec!["Anime".to_string(), "Claymore (2007)".to_string()];
+        let c1 = parse_media_filename("05) Teresa of the Faint Smile.mkv", &claymore);
+        let c2 = parse_media_filename("06[BDrip].mkv", &claymore);
+        let c3 = parse_media_filename("20A ME!ME!ME! Chronic.mkv", &claymore);
+        let c4 = parse_media_filename("NCOP 1 [1080p].mkv", &claymore);
+        assert_eq!(c1.tmdb_key, "tv:claymore");
+        assert_eq!(c1.episode, Some(5));
+        assert_eq!(c2.tmdb_key, "tv:claymore");
+        assert_eq!(c2.episode, Some(6));
+        assert_eq!(c3.tmdb_key, "tv:claymore");
+        assert_eq!(c3.episode, Some(20));
+        assert_eq!(c4.tmdb_key, "tv:claymore");
+        assert_eq!(c4.season, Some(0));
     }
 }
