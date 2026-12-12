@@ -172,6 +172,8 @@ pub struct AppSettings {
     pub show_skip_intro: bool,
     #[serde(default = "default_skip_intro_seconds")]
     pub skip_intro_seconds: i32,
+    #[serde(default = "default_show_chapter_markers")]
+    pub show_chapter_markers: bool,
     pub autoplay_next: bool,
     pub hw_accel: bool,
     pub audio_preset: String,
@@ -217,6 +219,7 @@ impl Default for AppSettings {
             skip_seconds: 10,
             show_skip_intro: true,
             skip_intro_seconds: 85,
+            show_chapter_markers: true,
             autoplay_next: true,
             hw_accel: true,
             audio_preset: "Normal".to_string(),
@@ -246,6 +249,10 @@ fn default_show_skip_intro() -> bool {
 
 fn default_skip_intro_seconds() -> i32 {
     85
+}
+
+fn default_show_chapter_markers() -> bool {
+    true
 }
 
 fn default_lang_pref() -> String {

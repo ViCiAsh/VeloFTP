@@ -2814,6 +2814,12 @@ export component AppWindow inherits Window {
                             toggled => { Actions.save-all-settings(); }
                         }
 
+                        StyledToggle {
+                            label: "Show chapter markers on player seek bar";
+                            checked <=> AppState.show-chapter-markers;
+                            toggled => { Actions.save-all-settings(); }
+                        }
+
                         VerticalLayout {
                             spacing: 6px;
                             Text { text: "Scheduled Auto-Sync (Background Library Indexing)"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }

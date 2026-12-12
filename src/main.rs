@@ -154,6 +154,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let intro_secs = settings.skip_intro_seconds.clamp(5, 600);
         state.set_skip_intro_seconds(intro_secs);
         state.set_skip_intro_secs_text(intro_secs.to_string().into());
+        state.set_show_chapter_markers(settings.show_chapter_markers);
         state.set_autoplay_next(settings.autoplay_next);
         state.set_hw_accel(settings.hw_accel);
         state.set_auto_sync_hours(settings.auto_sync_hours);
@@ -585,14 +586,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         let storage_c = storage.clone();
         let dl_c = download_mgr.clone();
         let show_id_ref = active_show_id.clone();
+        let rt_c = rt.clone();
         actions.on_open_detail(move |id, kind| {
-            let Some(ui) = ui_weak.upgrade() else { return };
             if kind == "Show" {
                 *show_id_ref.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.to_string());
             } else {
                 *show_id_ref.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
-            open_detail_modal(&ui, &storage_c, &dl_c, id.as_str(), kind.as_str(), None);
+            open_detail_modal_async(
+                ui_weak.clone(),
+                storage_c.clone(),
+                dl_c.clone(),
+                id.to_string(),
+                kind.to_string(),
+                None,
+                rt_c.clone(),
+            );
         });
     }
 
@@ -658,11 +667,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         let storage_c = storage.clone();
         let dl_c = download_mgr.clone();
         let show_id_ref = active_show_id.clone();
+        let rt_c = rt.clone();
         actions.on_select_season(move |season| {
-            let Some(ui) = ui_weak.upgrade() else { return };
             let maybe_id = show_id_ref.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if let Some(show_id) = maybe_id {
-                open_detail_modal(&ui, &storage_c, &dl_c, &show_id, "Show", Some(season));
+                open_detail_modal_async(
+                    ui_weak.clone(),
+                    storage_c.clone(),
+                    dl_c.clone(),
+                    show_id,
+                    "Show".to_string(),
+                    Some(season),
+                    rt_c.clone(),
+                );
             }
         });
     }
@@ -1901,6 +1918,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 st.set_skip_intro_secs_text(
                                     restored.skip_intro_seconds.clamp(5, 600).to_string().into(),
                                 );
+                                st.set_show_chapter_markers(restored.show_chapter_markers);
                                 st.set_autoplay_next(restored.autoplay_next);
                                 st.set_hw_accel(restored.hw_accel);
                                 st.set_auto_sync_hours(restored.auto_sync_hours);
@@ -2268,6 +2286,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let health_c = server_health.clone();
+        let rt_c = rt.clone();
         actions.on_save_server(
             move |edit_id, name, kind_str, host, port_str, user, pass, root, excludes| {
                 let Some(ui) = ui_weak.upgrade() else { return };
@@ -2335,7 +2354,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                         .set_status_banner(format!("Failed to save server: {e}").into());
                     return;
                 }
-                refresh_ui_models(&ui, &storage_c, &health_c);
+                refresh_ui_models_async(
+                    ui_weak.clone(),
+                    storage_c.clone(),
+                    health_c.clone(),
+                    rt_c.clone(),
+                );
                 ui.global::<AppState>().set_status_banner(
                     if is_edit {
                         format!("Updated server '{}'", server.name)
@@ -2485,10 +2509,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let health_c = server_health.clone();
+        let rt_c = rt.clone();
         actions.on_import_servers(move || {
             let ui_w = ui_weak.clone();
             let storage_bg = storage_c.clone();
             let h_c = health_c.clone();
+            let rt_bg = rt_c.clone();
             std::thread::spawn(move || {
                 if let Some(path) = rfd::FileDialog::new()
                     .set_title("Import Server Presets")
@@ -2515,7 +2541,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                     };
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = ui_w.upgrade() {
-                            refresh_ui_models(&ui, &storage_bg, &h_c);
+                            refresh_ui_models_async(
+                                ui_w.clone(),
+                                storage_bg,
+                                h_c,
+                                rt_bg,
+                            );
                             ui.global::<AppState>().set_status_banner(msg.into());
                         }
                     });
@@ -2746,6 +2777,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let skip_seconds = state.get_skip_seconds();
             let show_skip_intro = state.get_show_skip_intro();
             let skip_intro_seconds = state.get_skip_intro_seconds().clamp(5, 600);
+            let show_chapter_markers = state.get_show_chapter_markers();
             let autoplay_next = state.get_autoplay_next();
             let hw_accel = state.get_hw_accel();
             let audio_preset = state.get_player().audio_preset.to_string();
@@ -2793,6 +2825,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     skip_seconds,
                     show_skip_intro,
                     skip_intro_seconds,
+                    show_chapter_markers,
                     autoplay_next,
                     hw_accel,
                     audio_preset: if audio_preset.is_empty() {
@@ -2988,6 +3021,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let health_c = server_health.clone();
+        let rt_c = rt.clone();
         actions.on_create_playlist(move |name| {
             let trimmed = name.trim();
             if trimmed.is_empty() {
@@ -3001,7 +3035,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             if storage_c.upsert_playlist(&pl).is_ok() {
                 ui.global::<AppState>().set_selected_playlist_id(pl.id.into());
-                refresh_ui_models(&ui, &storage_c, &health_c);
+                refresh_ui_models_async(
+                    ui_weak.clone(),
+                    storage_c.clone(),
+                    health_c.clone(),
+                    rt_c.clone(),
+                );
                 ui.global::<AppState>()
                     .set_status_banner(format!("Created playlist '{trimmed}'").into());
             }
@@ -3011,11 +3050,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let health_c = server_health.clone();
+        let rt_c = rt.clone();
         actions.on_delete_playlist(move |pl_id| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let _ = storage_c.delete_playlist(pl_id.as_str());
             ui.global::<AppState>().set_selected_playlist_id(SharedString::default());
-            refresh_ui_models(&ui, &storage_c, &health_c);
+            refresh_ui_models_async(
+                ui_weak.clone(),
+                storage_c.clone(),
+                health_c.clone(),
+                rt_c.clone(),
+            );
             ui.global::<AppState>().set_status_banner("Playlist deleted".into());
         });
     }
@@ -3023,10 +3068,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let health_c = server_health.clone();
+        let rt_c = rt.clone();
         actions.on_select_playlist(move |pl_id| {
             let Some(ui) = ui_weak.upgrade() else { return };
             ui.global::<AppState>().set_selected_playlist_id(pl_id);
-            refresh_ui_models(&ui, &storage_c, &health_c);
+            refresh_ui_models_async(
+                ui_weak.clone(),
+                storage_c.clone(),
+                health_c.clone(),
+                rt_c.clone(),
+            );
             trigger_motion_entrance(&ui, false, true);
         });
     }
@@ -3034,10 +3085,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let health_c = server_health.clone();
+        let rt_c = rt.clone();
         actions.on_toggle_playlist_item(move |pl_id, item_key| {
             let Some(ui) = ui_weak.upgrade() else { return };
             if let Ok(added) = storage_c.toggle_playlist_item(pl_id.as_str(), item_key.as_str()) {
-                refresh_ui_models(&ui, &storage_c, &health_c);
+                refresh_ui_models_async(
+                    ui_weak.clone(),
+                    storage_c.clone(),
+                    health_c.clone(),
+                    rt_c.clone(),
+                );
                 ui.global::<AppState>().set_status_banner(
                     if added { "Added to playlist" } else { "Removed from playlist" }.into(),
                 );
@@ -3098,7 +3155,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         actions.on_fix_match_apply(move |tmdb_id, media_type| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let api_key = storage_c.get_settings().unwrap_or_default().tmdb_api_key;
-            let det = ui.global::<AppState>().get_detail();
+            let mut det = ui.global::<AppState>().get_detail();
             let item_key = det.item_key.to_string();
             let is_show = det.is_show;
             let open_id = if is_show {
@@ -3107,13 +3164,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                 det.primary_media_id.to_string()
             };
             let sel_season = det.selected_season;
+            det.fix_match_status = "Applying match...".into();
+            ui.global::<AppState>().set_detail(det);
 
             let ui_w = ui_weak.clone();
             let st_bg = storage_c.clone();
             let dl_bg = dl_c.clone();
             let h_bg = health_c.clone();
+            let rt_bg = rt_c.clone();
             let mtype = media_type.to_string();
             rt_c.spawn(async move {
+                let prev_meta = st_bg.get_tmdb(&item_key).ok().flatten();
                 let res = tmdb::apply_manual_tmdb_match(
                     &st_bg,
                     &api_key,
@@ -3126,15 +3187,26 @@ fn main() -> Result<(), Box<dyn Error>> {
                     if let Some(ui) = ui_w.upgrade() {
                         match res {
                             Ok(meta) => {
-                                IMAGE_CACHE.with(|c| c.borrow_mut().clear());
-                                refresh_ui_models(&ui, &st_bg, &h_bg);
-                                open_detail_modal(
-                                    &ui,
-                                    &st_bg,
-                                    &dl_bg,
-                                    &open_id,
-                                    if is_show { "Show" } else { "Movie" },
+                                if let Some(prev) = prev_meta {
+                                    evict_image_cache_path(prev.poster_local_path.as_deref());
+                                    evict_image_cache_path(prev.backdrop_local_path.as_deref());
+                                }
+                                evict_image_cache_path(meta.poster_local_path.as_deref());
+                                evict_image_cache_path(meta.backdrop_local_path.as_deref());
+                                refresh_ui_models_async(
+                                    ui_w.clone(),
+                                    st_bg.clone(),
+                                    h_bg,
+                                    rt_bg.clone(),
+                                );
+                                open_detail_modal_async(
+                                    ui_w.clone(),
+                                    st_bg,
+                                    dl_bg,
+                                    open_id,
+                                    if is_show { "Show" } else { "Movie" }.to_string(),
                                     if is_show { Some(sel_season) } else { None },
+                                    rt_bg,
                                 );
                                 ui.global::<AppState>().set_status_banner(
                                     format!("Updated match to '{}'", meta.title).into(),
@@ -3508,10 +3580,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             let parsed_season = new_season_str.trim().parse::<u16>().ok();
             let cat_str = new_category_str.trim().to_string();
 
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut d = ui.global::<AppState>().get_detail();
+                d.fix_match_status = "Applying manual fix...".into();
+                ui.global::<AppState>().set_detail(d);
+            }
+
             let storage_bg = storage_c.clone();
             let health_bg = health_c.clone();
             let dl_bg = dl_mgr_c.clone();
             let active_show_bg = active_show_c.clone();
+            let rt_bg = rt_c.clone();
             let ui_w = ui_weak.clone();
             rt_c.spawn_blocking(move || {
                 let all_media = storage_bg.list_media().unwrap_or_default();
@@ -3584,28 +3663,35 @@ fn main() -> Result<(), Box<dyn Error>> {
 
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_w.upgrade() {
-                        refresh_ui_models(&ui, &storage_bg, &health_bg);
+                        refresh_ui_models_async(
+                            ui_w.clone(),
+                            storage_bg.clone(),
+                            health_bg,
+                            rt_bg.clone(),
+                        );
                         if updated_count > 0 {
                             if final_is_show {
                                 *active_show_bg.lock().unwrap_or_else(|e| e.into_inner()) =
                                     Some(final_group_key.clone());
-                                open_detail_modal(
-                                    &ui,
-                                    &storage_bg,
-                                    &dl_bg,
-                                    &final_group_key,
-                                    "Show",
+                                open_detail_modal_async(
+                                    ui_w.clone(),
+                                    storage_bg,
+                                    dl_bg,
+                                    final_group_key,
+                                    "Show".to_string(),
                                     parsed_season.map(|s| s as i32),
+                                    rt_bg,
                                 );
                             } else if !first_updated_id.is_empty() {
                                 *active_show_bg.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                                open_detail_modal(
-                                    &ui,
-                                    &storage_bg,
-                                    &dl_bg,
-                                    &first_updated_id,
-                                    "Movie",
+                                open_detail_modal_async(
+                                    ui_w.clone(),
+                                    storage_bg,
+                                    dl_bg,
+                                    first_updated_id,
+                                    "Movie".to_string(),
                                     None,
+                                    rt_bg,
                                 );
                             }
                             ui.global::<AppState>().set_status_banner(
@@ -4847,6 +4933,16 @@ fn build_tmdb_map(storage: &Storage) -> HashMap<String, TmdbMetadata> {
         .collect()
 }
 
+fn evict_image_cache_path(path_opt: Option<&str>) {
+    if let Some(path_str) = path_opt {
+        if !path_str.is_empty() {
+            IMAGE_CACHE.with(|c| {
+                c.borrow_mut().remove(path_str);
+            });
+        }
+    }
+}
+
 fn load_image(path_opt: Option<&str>) -> (Image, bool) {
     let Some(path_str) = path_opt else {
         return (Image::default(), false);
@@ -5285,6 +5381,7 @@ fn build_category_blueprints(
 
 static UI_REFRESH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static SEARCH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DETAIL_OPEN_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 struct UiFilterParams {
     server_filter: String,
@@ -6207,14 +6304,56 @@ fn extract_episode_variant_tag(file_name: &str) -> Option<String> {
     }
 }
 
-fn open_detail_modal(
-    ui: &AppWindow,
+struct PreparedEpisodeRow {
+    media_id: String,
+    season: i32,
+    episode: i32,
+    label: String,
+    file_name: String,
+    server_name: String,
+    download_state: i32,
+    download_progress: f32,
+}
+
+struct PreparedVersionRow {
+    media_id: String,
+    label: String,
+    file_name: String,
+    download_state: i32,
+    download_progress: f32,
+}
+
+struct PreparedDetail {
+    is_show: bool,
+    item_key: String,
+    in_watchlist: bool,
+    is_watched: bool,
+    category_badge: String,
+    title: String,
+    meta_line: String,
+    overview: String,
+    server_name: String,
+    primary_media_id: String,
+    download_state: i32,
+    download_progress: f32,
+    poster_path: Option<String>,
+    backdrop_path: Option<String>,
+    seasons: Vec<i32>,
+    selected_season: i32,
+    episodes: Vec<PreparedEpisodeRow>,
+    versions: Vec<PreparedVersionRow>,
+    collection_title: String,
+    collection_items: Vec<CardBlueprint>,
+    similar_items: Vec<CardBlueprint>,
+}
+
+fn compute_detail_bg(
     storage: &Storage,
     dl_mgr: &DownloadManager,
     id: &str,
     kind: &str,
     season_override: Option<i32>,
-) {
+) -> Option<PreparedDetail> {
     let tmdb_map = build_tmdb_map(storage);
     let watchlist = storage.list_watchlist().unwrap_or_default();
     let watched = storage.list_watched().unwrap_or_default();
@@ -6232,11 +6371,10 @@ fn open_detail_modal(
                 .then_with(|| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()))
         });
         if eps.is_empty() {
-            return;
+            return None;
         }
 
         let seasons_set: BTreeSet<i32> = eps.iter().map(|e| e.season.unwrap_or(0) as i32).collect();
-        // Put numbered seasons (1, 2, 3...) first and Season 0 ("Movies & Specials") at the end
         let mut seasons: Vec<i32> = seasons_set.iter().copied().filter(|&s| s > 0).collect();
         if seasons_set.contains(&0) {
             seasons.push(0);
@@ -6247,9 +6385,6 @@ fn open_detail_modal(
 
         let meta = tmdb_map.get(id);
         let cat = eps[0].effective_category(meta);
-        let (poster, has_poster) = load_image(meta.and_then(|m| m.poster_local_path.as_deref()));
-        let (backdrop, has_backdrop) =
-            load_image(meta.and_then(|m| m.backdrop_local_path.as_deref()));
         let title = meta
             .map(|m| m.title.clone())
             .unwrap_or_else(|| eps[0].title.clone());
@@ -6268,7 +6403,7 @@ fn open_detail_modal(
             meta_parts.push(format!("{} Episodes", eps.len()));
         }
 
-        let ep_models: Vec<EpisodeItemData> = eps
+        let episodes: Vec<PreparedEpisodeRow> = eps
             .iter()
             .filter(|e| e.season.unwrap_or(0) as i32 == selected_season)
             .map(|e| {
@@ -6298,66 +6433,53 @@ fn open_detail_modal(
                 if e.sidecar_subtitle_path.is_some() {
                     parts.push("CC".to_string());
                 }
-                let label = parts.join(" · ");
                 let (dl_state, dl_prog) = media_download_state(dl_mgr, &e.id);
-                EpisodeItemData {
-                    media_id: e.id.clone().into(),
+                PreparedEpisodeRow {
+                    media_id: e.id.clone(),
                     season: s as i32,
                     episode: ep as i32,
-                    label: label.into(),
-                    file_name: e.file_name.clone().into(),
-                    server_name: e.server_name.clone().into(),
+                    label: parts.join(" · "),
+                    file_name: e.file_name.clone(),
+                    server_name: e.server_name.clone(),
                     download_state: dl_state,
                     download_progress: dl_prog,
                 }
             })
             .collect();
 
-        let detail = DetailData {
-            open: true,
+        Some(PreparedDetail {
             is_show: true,
-            item_key: id.into(),
+            item_key: id.to_string(),
             in_watchlist: watchlist.contains(id),
             is_watched: watched.contains(id),
-            category_badge: category_badge_for(cat).into(),
-            title: title.into(),
-            meta_line: meta_parts.join(" · ").into(),
-            overview: meta.map(|m| m.overview.clone()).unwrap_or_default().into(),
-            server_name: eps[0].server_name.clone().into(),
-            primary_media_id: SharedString::default(),
+            category_badge: category_badge_for(cat).to_string(),
+            title,
+            meta_line: meta_parts.join(" · "),
+            overview: meta.map(|m| m.overview.clone()).unwrap_or_default(),
+            server_name: eps[0].server_name.clone(),
+            primary_media_id: String::new(),
             download_state: 0,
             download_progress: 0.0,
-            poster,
-            has_poster,
-            backdrop,
-            has_backdrop,
-            seasons: ModelRc::new(VecModel::from(seasons)),
+            poster_path: meta.and_then(|m| m.poster_local_path.clone()),
+            backdrop_path: meta.and_then(|m| m.backdrop_local_path.clone()),
+            seasons,
             selected_season,
-            episodes: ModelRc::new(VecModel::from(ep_models)),
-            versions: ModelRc::new(VecModel::from(Vec::<VersionItemData>::new())),
-            similar_items: ModelRc::new(VecModel::from(Vec::<MediaCardData>::new())),
-            collection_title: SharedString::default(),
-            collection_items: ModelRc::new(VecModel::from(Vec::<MediaCardData>::new())),
-            fix_match_open: false,
-            fix_match_results: ModelRc::new(VecModel::from(Vec::<TmdbMatchOption>::new())),
-            fix_match_status: SharedString::default(),
-        };
-        ui.global::<AppState>().set_detail(detail);
-        refresh_playlist_flags(ui, storage, id);
+            episodes,
+            versions: Vec::new(),
+            collection_title: String::new(),
+            collection_items: Vec::new(),
+            similar_items: Vec::new(),
+        })
     } else if let Ok(Some(item)) = storage.get_media(id) {
         let key = item_group_key(&item);
         let meta = tmdb_map.get(&key);
         let cat = item.effective_category(meta);
-        let (poster, has_poster) = load_image(meta.and_then(|m| m.poster_local_path.as_deref()));
-        let (backdrop, has_backdrop) =
-            load_image(meta.and_then(|m| m.backdrop_local_path.as_deref()));
         let title = meta
             .map(|m| m.title.clone())
             .unwrap_or_else(|| item.title.clone());
 
-        // Find all duplicate versions / servers for this movie + Franchise & Similar items
         let all_items = storage.list_media().unwrap_or_default();
-        let versions: Vec<VersionItemData> = all_items
+        let versions: Vec<PreparedVersionRow> = all_items
             .iter()
             .filter(|i| i.kind != MediaKind::Episode && item_group_key(i) == key)
             .map(|v| {
@@ -6370,10 +6492,10 @@ fn open_detail_modal(
                     v_parts.push(format_bytes(v.size_bytes));
                 }
                 let (dl_state, dl_prog) = media_download_state(dl_mgr, &v.id);
-                VersionItemData {
-                    media_id: v.id.clone().into(),
-                    label: v_parts.join(" · ").into(),
-                    file_name: v.file_name.clone().into(),
+                PreparedVersionRow {
+                    media_id: v.id.clone(),
+                    label: v_parts.join(" · "),
+                    file_name: v.file_name.clone(),
                     download_state: dl_state,
                     download_progress: dl_prog,
                 }
@@ -6381,7 +6503,9 @@ fn open_detail_modal(
             .collect();
 
         let (collection_title, collection_items, similar_items) =
-            find_collection_and_similar(&item, &title, &key, meta, &all_items, &tmdb_map, &watched);
+            find_collection_and_similar_blueprints(
+                &item, &title, &key, meta, &all_items, &tmdb_map, &watched,
+            );
 
         let mut meta_parts = Vec::new();
         if let Some(y) = meta
@@ -6410,56 +6534,145 @@ fn open_detail_modal(
         }
 
         let (primary_dl_state, primary_dl_prog) = media_download_state(dl_mgr, &item.id);
-        let detail = DetailData {
-            open: true,
+        Some(PreparedDetail {
             is_show: false,
-            item_key: key.clone().into(),
+            item_key: key.clone(),
             in_watchlist: watchlist.contains(&key),
             is_watched: watched.contains(&key),
-            category_badge: category_badge_for(cat).into(),
-            title: title.into(),
-            meta_line: meta_parts.join(" · ").into(),
-            overview: meta.map(|m| m.overview.clone()).unwrap_or_default().into(),
-            server_name: item.server_name.into(),
-            primary_media_id: item.id.into(),
+            category_badge: category_badge_for(cat).to_string(),
+            title,
+            meta_line: meta_parts.join(" · "),
+            overview: meta.map(|m| m.overview.clone()).unwrap_or_default(),
+            server_name: item.server_name,
+            primary_media_id: item.id,
             download_state: primary_dl_state,
             download_progress: primary_dl_prog,
-            poster,
-            has_poster,
-            backdrop,
-            has_backdrop,
-            seasons: ModelRc::new(VecModel::from(Vec::<i32>::new())),
+            poster_path: meta.and_then(|m| m.poster_local_path.clone()),
+            backdrop_path: meta.and_then(|m| m.backdrop_local_path.clone()),
+            seasons: Vec::new(),
             selected_season: 0,
-            episodes: ModelRc::new(VecModel::from(Vec::<EpisodeItemData>::new())),
-            versions: ModelRc::new(VecModel::from(versions)),
-            similar_items: ModelRc::new(VecModel::from(similar_items)),
-            collection_title: collection_title.into(),
-            collection_items: ModelRc::new(VecModel::from(collection_items)),
-            fix_match_open: false,
-            fix_match_results: ModelRc::new(VecModel::from(Vec::<TmdbMatchOption>::new())),
-            fix_match_status: SharedString::default(),
-        };
-        ui.global::<AppState>().set_detail(detail);
-        refresh_playlist_flags(ui, storage, &key);
+            episodes: Vec::new(),
+            versions,
+            collection_title,
+            collection_items,
+            similar_items,
+        })
+    } else {
+        None
     }
 }
 
-fn refresh_playlist_flags(ui: &AppWindow, storage: &Storage, item_key: &str) {
-    let pls = storage.list_playlists().unwrap_or_default();
-    let models: Vec<PlaylistItemData> = pls
-        .into_iter()
-        .map(|p| PlaylistItemData {
-            id: p.id.into(),
-            name: p.name.into(),
-            count: p.item_keys.len() as i32,
-            contains_current: p.item_keys.iter().any(|k| k == item_key),
-        })
-        .collect();
-    ui.global::<AppState>()
-        .set_playlists(ModelRc::new(VecModel::from(models)));
+fn open_detail_modal_async(
+    ui_weak: Weak<AppWindow>,
+    storage: Storage,
+    dl_mgr: DownloadManager,
+    id: String,
+    kind: String,
+    season_override: Option<i32>,
+    rt: Arc<tokio::runtime::Runtime>,
+) {
+    let my_epoch = DETAIL_OPEN_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
+    rt.spawn_blocking(move || {
+        if DETAIL_OPEN_EPOCH.load(Ordering::SeqCst) != my_epoch {
+            return;
+        }
+        let Some(prep) = compute_detail_bg(&storage, &dl_mgr, &id, &kind, season_override) else {
+            return;
+        };
+        if DETAIL_OPEN_EPOCH.load(Ordering::SeqCst) != my_epoch {
+            return;
+        }
+        let pls = storage.list_playlists().unwrap_or_default();
+        let _ = slint::invoke_from_event_loop(move || {
+            if DETAIL_OPEN_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                return;
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                let (poster, has_poster) = load_image(prep.poster_path.as_deref());
+                let (backdrop, has_backdrop) = load_image(prep.backdrop_path.as_deref());
+                let ep_models: Vec<EpisodeItemData> = prep
+                    .episodes
+                    .into_iter()
+                    .map(|e| EpisodeItemData {
+                        media_id: e.media_id.into(),
+                        season: e.season,
+                        episode: e.episode,
+                        label: e.label.into(),
+                        file_name: e.file_name.into(),
+                        server_name: e.server_name.into(),
+                        download_state: e.download_state,
+                        download_progress: e.download_progress,
+                    })
+                    .collect();
+                let ver_models: Vec<VersionItemData> = prep
+                    .versions
+                    .into_iter()
+                    .map(|v| VersionItemData {
+                        media_id: v.media_id.into(),
+                        label: v.label.into(),
+                        file_name: v.file_name.into(),
+                        download_state: v.download_state,
+                        download_progress: v.download_progress,
+                    })
+                    .collect();
+                let coll_cards: Vec<MediaCardData> = prep
+                    .collection_items
+                    .into_iter()
+                    .map(CardBlueprint::into_media_card)
+                    .collect();
+                let sim_cards: Vec<MediaCardData> = prep
+                    .similar_items
+                    .into_iter()
+                    .map(CardBlueprint::into_media_card)
+                    .collect();
+                let item_key = prep.item_key;
+                let detail = DetailData {
+                    open: true,
+                    is_show: prep.is_show,
+                    item_key: item_key.clone().into(),
+                    in_watchlist: prep.in_watchlist,
+                    is_watched: prep.is_watched,
+                    category_badge: prep.category_badge.into(),
+                    title: prep.title.into(),
+                    meta_line: prep.meta_line.into(),
+                    overview: prep.overview.into(),
+                    server_name: prep.server_name.into(),
+                    primary_media_id: prep.primary_media_id.into(),
+                    download_state: prep.download_state,
+                    download_progress: prep.download_progress,
+                    poster,
+                    has_poster,
+                    backdrop,
+                    has_backdrop,
+                    seasons: ModelRc::new(VecModel::from(prep.seasons)),
+                    selected_season: prep.selected_season,
+                    episodes: ModelRc::new(VecModel::from(ep_models)),
+                    versions: ModelRc::new(VecModel::from(ver_models)),
+                    similar_items: ModelRc::new(VecModel::from(sim_cards)),
+                    collection_title: prep.collection_title.into(),
+                    collection_items: ModelRc::new(VecModel::from(coll_cards)),
+                    fix_match_open: false,
+                    fix_match_results: ModelRc::new(VecModel::from(Vec::<TmdbMatchOption>::new())),
+                    fix_match_status: SharedString::default(),
+                };
+                ui.global::<AppState>().set_detail(detail);
+                let pl_models: Vec<PlaylistItemData> = pls
+                    .into_iter()
+                    .map(|p| PlaylistItemData {
+                        id: p.id.into(),
+                        name: p.name.into(),
+                        count: p.item_keys.len() as i32,
+                        contains_current: p.item_keys.iter().any(|k| k == &item_key),
+                    })
+                    .collect();
+                ui.global::<AppState>()
+                    .set_playlists(ModelRc::new(VecModel::from(pl_models)));
+            }
+        });
+    });
 }
 
-fn find_collection_and_similar(
+fn find_collection_and_similar_blueprints(
     _item: &MediaItem,
     title: &str,
     self_key: &str,
@@ -6467,7 +6680,7 @@ fn find_collection_and_similar(
     all_items: &[MediaItem],
     tmdb_map: &HashMap<String, TmdbMetadata>,
     watched: &HashSet<String>,
-) -> (String, Vec<MediaCardData>, Vec<MediaCardData>) {
+) -> (String, Vec<CardBlueprint>, Vec<CardBlueprint>) {
     // 1. Franchise / Collection prefix (e.g., "Spider-Man", "The Avengers", "Harry Potter")
     let prefix_words: Vec<&str> = title
         .split(|c: char| !c.is_alphanumeric() && c != '-')
@@ -6510,12 +6723,13 @@ fn find_collection_and_similar(
         }
     }
 
-    let coll_cards: Vec<MediaCardData> = build_category_cards(&coll_refs, tmdb_map, watched, "Year")
-        .into_iter()
-        .take(5)
-        .collect();
-    let sim_cards: Vec<MediaCardData> =
-        build_category_cards(&sim_refs, tmdb_map, watched, "Rating")
+    let coll_cards: Vec<CardBlueprint> =
+        build_category_blueprints(&coll_refs, tmdb_map, watched, "Year")
+            .into_iter()
+            .take(5)
+            .collect();
+    let sim_cards: Vec<CardBlueprint> =
+        build_category_blueprints(&sim_refs, tmdb_map, watched, "Rating")
             .into_iter()
             .take(5)
             .collect();

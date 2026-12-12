@@ -611,9 +611,9 @@ export component PlayerView inherits Rectangle {
                                 0px,
                                 Math.max(0px, seek-wrap.width - self.width)
                             );
-                            y: AppState.player.hover-chapter-text != "" ? -46px : -32px;
+                            y: (AppState.show-chapter-markers && AppState.player.hover-chapter-text != "") ? -46px : -32px;
                             width: Math.max(tip-col.preferred-width + 18px, 60px);
-                            height: AppState.player.hover-chapter-text != "" ? 38px : 24px;
+                            height: (AppState.show-chapter-markers && AppState.player.hover-chapter-text != "") ? 38px : 24px;
                             border-radius: 6px;
                             background: #101018EE;
                             border-width: 1px;
@@ -625,7 +625,7 @@ export component PlayerView inherits Rectangle {
                                 padding-right: 8px;
                                 spacing: 1px;
 
-                                if AppState.player.hover-chapter-text != "" : Text {
+                                if AppState.show-chapter-markers && AppState.player.hover-chapter-text != "" : Text {
                                     text: AppState.player.hover-chapter-text;
                                     color: Theme.warning;
                                     font-size: 10px;
@@ -664,6 +664,7 @@ export component PlayerView inherits Rectangle {
                         }
 
                         for ratio in AppState.player.chapter-ratios : Rectangle {
+                            visible: AppState.show-chapter-markers;
                             x: parent.width * Math.clamp(ratio, 0.0, 1.0) - 1px;
                             y: 8px;
                             width: 2px;
@@ -1402,6 +1403,12 @@ export component PlayerView inherits Rectangle {
                         StyledToggle {
                             label: "Show Skip Intro Button";
                             checked <=> AppState.show-skip-intro;
+                            toggled => { Actions.save-all-settings(); }
+                        }
+
+                        StyledToggle {
+                            label: "Show Chapter Markers";
+                            checked <=> AppState.show-chapter-markers;
                             toggled => { Actions.save-all-settings(); }
                         }
 
