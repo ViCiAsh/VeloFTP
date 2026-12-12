@@ -40,62 +40,70 @@ pub struct ParsedMedia {
     pub tmdb_key: String,
 }
 
-fn sxxexx_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
+fn sxxexx_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)(?:^|[.\s_\-\[])s(\d{1,2})[\s._-]*e(\d{1,3})(?:[.\s_\-\]]|$)").unwrap()
+        Regex::new(r"(?i)(?:^|[.\s_\-\[])s(\d{1,2})[\s._-]*e(\d{1,3})(?:[.\s_\-\]]|$)").ok()
     })
+    .as_ref()
 }
 
-fn nxnn_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)(?:^|[.\s_\-])(\d{1,2})x(\d{1,3})(?:[.\s_\-]|$)").unwrap())
+fn nxnn_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)(?:^|[.\s_\-])(\d{1,2})x(\d{1,3})(?:[.\s_\-]|$)").ok())
+        .as_ref()
 }
 
-fn fansub_ep_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
+fn fansub_ep_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"^\[([^\]]+)\]\s*(.+?)\s*-\s*(\d{1,4})(?:v\d)?\s*(?:[\[\(]|$)").unwrap()
+        Regex::new(r"^\[([^\]]+)\]\s*(.+?)\s*-\s*(\d{1,4})(?:v\d)?\s*(?:[\[\(]|$)").ok()
     })
+    .as_ref()
 }
 
-fn season_folder_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)season[\s._-]*(\d{1,2})").unwrap())
+fn season_folder_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)season[\s._-]*(\d{1,2})").ok())
+        .as_ref()
 }
 
-fn ep_only_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
+fn ep_only_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)(?:^|[.\s_\-])e(?:p|pisode)?[\s._-]*(\d{1,3})(?:[.\s_\-]|$)").unwrap()
+        Regex::new(r"(?i)(?:^|[.\s_\-])e(?:p|pisode)?[\s._-]*(\d{1,3})(?:[.\s_\-]|$)").ok()
     })
+    .as_ref()
 }
 
-fn year_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?:^|[.\s_\-\(\[])((?:19|20)\d{2})(?:[.\s_\-\)\]]|$)").unwrap())
+fn year_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?:^|[.\s_\-\(\[])((?:19|20)\d{2})(?:[.\s_\-\)\]]|$)").ok())
+        .as_ref()
 }
 
-fn quality_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
+fn quality_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)\b(2160p|4k|1080p|720p|480p|bluray|bdrip|web-dl|webrip|hdrip|remux)\b")
-            .unwrap()
+        Regex::new(r"(?i)\b(2160p|4k|1080p|720p|480p|bluray|bdrip|web-dl|webrip|hdrip|remux)\b").ok()
     })
+    .as_ref()
 }
 
-fn anime_group_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
+fn anime_group_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)^\[(subsplease|erai-raws|horriblesubs|judas|ember|asw|commie|guzza|nyaa|clem|dkb|mtbb|damedesuyo|golumpa)\]").unwrap()
+        Regex::new(r"(?i)^\[(subsplease|erai-raws|horriblesubs|judas|ember|asw|commie|guzza|nyaa|clem|dkb|mtbb|damedesuyo|golumpa)\]").ok()
     })
+    .as_ref()
 }
 
-fn junk_tail_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
+fn junk_tail_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)\b(2160p|4k|1080p|720p|480p|bluray|bdrip|web-dl|webrip|hdrip|hdtv|remux|x264|x265|h264|h265|hevc|av1|10bit|hi10p|aac|ac3|dts|ddp5|flac|yify|rarbg|amzn|nf|proper|repack|extended|unrated|dual[\s._-]?audio|multi[\s._-]?sub|hindi|english|japanese)\b.*$").unwrap()
+        Regex::new(r"(?i)\b(2160p|4k|1080p|720p|480p|bluray|bdrip|web-dl|webrip|hdrip|hdtv|remux|x264|x265|h264|h265|hevc|av1|10bit|hi10p|aac|ac3|dts|ddp5|flac|yify|rarbg|amzn|nf|proper|repack|extended|unrated|dual[\s._-]?audio|multi[\s._-]?sub|hindi|english|japanese)\b.*$").ok()
     })
+    .as_ref()
 }
 
 pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> ParsedMedia {
@@ -104,18 +112,20 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
         None => file_name,
     };
 
-    let quality = quality_re().find(stem).map(|m| m.as_str().to_string());
+    let quality = quality_re()
+        .and_then(|re| re.find(stem))
+        .map(|m| m.as_str().to_string());
     let folder_hint = detect_folder_category(parent_folders);
-    let is_anime_group = anime_group_re().is_match(stem);
+    let is_anime_group = anime_group_re().map(|re| re.is_match(stem)).unwrap_or(false);
 
     // 0. Check fansub anime format: "[SubsPlease] Solo Leveling - 05 (1080p) [ABCD].mkv"
-    if let Some(caps) = fansub_ep_re().captures(stem) {
+    if let Some(caps) = fansub_ep_re().and_then(|re| re.captures(stem)) {
         let raw_title = caps.get(2).map(|m| m.as_str()).unwrap_or(stem);
         let ep: Option<u16> = caps.get(3).and_then(|m| m.as_str().parse().ok());
         let season = parent_folders
             .iter()
             .rev()
-            .find_map(|f| season_folder_re().captures(f).and_then(|c| c.get(1)))
+            .find_map(|f| season_folder_re().and_then(|re| re.captures(f)).and_then(|c| c.get(1)))
             .and_then(|m| m.as_str().parse().ok())
             .or(Some(1));
         let title = clean_title(raw_title);
@@ -136,21 +146,21 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
     let mut episode: Option<u16> = None;
     let mut split_at: Option<usize> = None;
 
-    if let Some(caps) = sxxexx_re().captures(stem) {
+    if let Some(caps) = sxxexx_re().and_then(|re| re.captures(stem)) {
         season = caps.get(1).and_then(|m| m.as_str().parse().ok());
         episode = caps.get(2).and_then(|m| m.as_str().parse().ok());
         split_at = caps.get(0).map(|m| m.start());
-    } else if let Some(caps) = nxnn_re().captures(stem) {
+    } else if let Some(caps) = nxnn_re().and_then(|re| re.captures(stem)) {
         season = caps.get(1).and_then(|m| m.as_str().parse().ok());
         episode = caps.get(2).and_then(|m| m.as_str().parse().ok());
         split_at = caps.get(0).map(|m| m.start());
     } else if let Some(s_folder) = parent_folders
         .iter()
         .rev()
-        .find_map(|f| season_folder_re().captures(f).and_then(|c| c.get(1)))
+        .find_map(|f| season_folder_re().and_then(|re| re.captures(f)).and_then(|c| c.get(1)))
     {
         season = s_folder.as_str().parse().ok();
-        if let Some(ecaps) = ep_only_re().captures(stem) {
+        if let Some(ecaps) = ep_only_re().and_then(|re| re.captures(stem)) {
             episode = ecaps.get(1).and_then(|m| m.as_str().parse().ok());
             split_at = ecaps.get(0).map(|m| m.start());
         }
@@ -173,7 +183,10 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
 
     if is_episode && clean_title(&candidate).is_empty() {
         for folder in parent_folders.iter().rev() {
-            if !season_folder_re().is_match(folder) && !folder.is_empty() {
+            let is_season_dir = season_folder_re()
+                .map(|re| re.is_match(folder))
+                .unwrap_or(false);
+            if !is_season_dir && !folder.is_empty() {
                 candidate = folder.clone();
                 break;
             }
@@ -181,18 +194,20 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
     }
 
     let mut year: Option<u16> = None;
-    if let Some(ycaps) = year_re().captures(&candidate) {
+    if let Some(ycaps) = year_re().and_then(|re| re.captures(&candidate)) {
         if let Some(ym) = ycaps.get(1) {
             year = ym.as_str().parse().ok();
             if let Some(full) = ycaps.get(0) {
                 candidate = candidate[..full.start()].to_string();
             }
         }
-    } else if let Some(ycaps) = year_re().captures(stem) {
+    } else if let Some(ycaps) = year_re().and_then(|re| re.captures(stem)) {
         year = ycaps.get(1).and_then(|m| m.as_str().parse().ok());
     }
 
-    candidate = junk_tail_re().replace(&candidate, "").to_string();
+    if let Some(re) = junk_tail_re() {
+        candidate = re.replace(&candidate, "").to_string();
+    }
     let title = clean_title(&candidate);
     let final_title = if title.is_empty() {
         clean_title(stem)

@@ -128,14 +128,18 @@ pub struct SubtitleCue {
     pub text: String,
 }
 
-fn html_tag_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"<[^>]+>|\{\\[^}]+\}").unwrap())
+fn html_tag_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"<[^>]+>|\{\\[^}]+\}").ok())
+        .as_ref()
 }
 
 fn clean_subtitle_text(raw: &str) -> String {
     let with_newlines = raw.replace("\\N", "\n").replace("\\n", "\n");
-    let stripped = html_tag_re().replace_all(&with_newlines, "");
+    let stripped = match html_tag_re() {
+        Some(re) => re.replace_all(&with_newlines, "").into_owned(),
+        None => with_newlines,
+    };
     stripped
         .replace("&amp;", "&")
         .replace("&lt;", "<")

@@ -24,6 +24,7 @@ dirs = "6"
 uuid = { version = "1", features = ["v4", "serde"] }
 anyhow = "1"
 tracing = "0.1"
+tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 async-trait = "0.1"
 rodio = { version = "0.23", default-features = false, features = ["playback"] }
@@ -40,5 +41,8 @@ winresource = "0.1"
 debug = "line-tables-only"
 
 [profile.release]
+opt-level = 3
 codegen-units = 1
 lto = true
+strip = true
+panic = "abort"

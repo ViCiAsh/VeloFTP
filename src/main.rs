@@ -40,13 +40,58 @@ thread_local! {
 
 type ServerHealthMap = Arc<Mutex<HashMap<String, (String, bool)>>>;
 
+fn init_logging_and_crash_hook() -> Option<tracing_appender::non_blocking::WorkerGuard> {
+    let logs_dir = dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("VeloFTP")
+        .join("logs");
+    let _ = std::fs::create_dir_all(&logs_dir);
+
+    let crash_dir = logs_dir.clone();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "Unknown panic payload".to_string()
+        };
+        let loc = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown location".to_string());
+        let bt = std::backtrace::Backtrace::force_capture();
+        let ts = now_unix_ts();
+        let report = format!(
+            "=== VeloFTP Crash Report (ts={ts}) ===\nLocation: {loc}\nMessage: {payload}\nBacktrace:\n{bt}\n\n"
+        );
+        error!("PANIC at {loc}: {payload}");
+        let crash_file = crash_dir.join("crash.log");
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&crash_file)
+        {
+            use std::io::Write;
+            let _ = f.write_all(report.as_bytes());
+        }
+    }));
+
+    let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+
+    let file_appender = tracing_appender::rolling::daily(&logs_dir, "veloftp.log");
+    let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(env_filter)
+        .with_ansi(false)
+        .with_writer(non_blocking)
+        .try_init();
+    Some(guard)
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
+    let _log_guard = init_logging_and_crash_hook();
 
     let storage = Storage::open_default()?;
     let rt = Arc::new(tokio::runtime::Runtime::new()?);
@@ -161,7 +206,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
             // 1. Sleep timer check
             let sleep_hit = {
-                let mut dl = deadline_c.lock().unwrap();
+                let mut dl = deadline_c.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(t) = *dl {
                     if Instant::now() >= t {
                         *dl = None;
@@ -219,7 +264,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             if p.active_drawer == 0
                 && p.hud_visible
-                && activity.lock().unwrap().elapsed() >= Duration::from_secs(3)
+                && activity.lock().unwrap_or_else(|e| e.into_inner()).elapsed() >= Duration::from_secs(3)
             {
                 p.hud_visible = false;
                 state.set_player(p);
@@ -242,9 +287,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             if hours <= 0 || st.get_is_crawling() {
                 return;
             }
-            let elapsed = last_sync_c.lock().unwrap().elapsed();
+            let elapsed = last_sync_c.lock().unwrap_or_else(|e| e.into_inner()).elapsed();
             if elapsed >= Duration::from_secs((hours as u64) * 3600) {
-                *last_sync_c.lock().unwrap() = Instant::now();
+                *last_sync_c.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
                 if let Ok(servers) = storage_c.list_servers() {
                     if !servers.is_empty() {
                         spawn_crawl_task(
@@ -329,9 +374,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         actions.on_open_detail(move |id, kind| {
             let Some(ui) = ui_weak.upgrade() else { return };
             if kind == "Show" {
-                *show_id_ref.lock().unwrap() = Some(id.to_string());
+                *show_id_ref.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.to_string());
             } else {
-                *show_id_ref.lock().unwrap() = None;
+                *show_id_ref.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
             open_detail_modal(&ui, &storage_c, &dl_c, id.as_str(), kind.as_str(), None);
         });
@@ -389,7 +434,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let show_id_ref = active_show_id.clone();
         actions.on_select_season(move |season| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let maybe_id = show_id_ref.lock().unwrap().clone();
+            let maybe_id = show_id_ref.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if let Some(show_id) = maybe_id {
                 open_detail_modal(&ui, &storage_c, &dl_c, &show_id, "Show", Some(season));
             }
@@ -421,7 +466,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .set_status_banner("Media item not found".into());
                 return;
             };
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
 
             if builtin_available {
                 start_builtin_playback(&ui, &ui_weak, &storage_c, &bp, &item, proxy_port);
@@ -591,7 +636,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .and_then(|s| s.to_str())
                 .unwrap_or("Local Video")
                 .to_string();
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
 
             if builtin_available {
                 open_direct_in_builtin(
@@ -617,7 +662,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let act = last_hud_activity.clone();
         actions.on_player_mouse_moved(move || {
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             if let Some(ui) = ui_weak.upgrade() {
                 let mut p = ui.global::<AppState>().get_player();
                 if !p.locked && !p.hud_visible {
@@ -632,7 +677,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
         actions.on_player_toggle_pause(move || {
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
             let paused = bp.toggle_pause();
             let mut pstate = ui.global::<AppState>().get_player();
@@ -648,7 +693,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
         actions.on_player_seek(move |target| {
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
             let cur_id = ui.global::<AppState>().get_player().media_id.to_string();
             let item_opt = storage_c.get_media(&cur_id).ok().flatten();
@@ -668,7 +713,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
         actions.on_player_skip(move |delta| {
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
             let cur_id = ui.global::<AppState>().get_player().media_id.to_string();
             let item_opt = storage_c.get_media(&cur_id).ok().flatten();
@@ -689,7 +734,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
         actions.on_player_skip_intro(move || {
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
             let cur_id = ui.global::<AppState>().get_player().media_id.to_string();
             let item_opt = storage_c.get_media(&cur_id).ok().flatten();
@@ -710,7 +755,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
         actions.on_player_next_chapter(move || {
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
             if let Some(target) = bp.next_chapter_secs() {
                 let cur_id = ui.global::<AppState>().get_player().media_id.to_string();
@@ -768,7 +813,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
         actions.on_player_set_speed(move |spd| {
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut pstate = ui.global::<AppState>().get_player();
             pstate.speed = spd;
@@ -794,7 +839,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
         actions.on_player_step_speed(move |dir| {
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
             const SPEEDS: [f32; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
             let mut pstate = ui.global::<AppState>().get_player();
@@ -927,7 +972,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
         actions.on_player_select_audio(move |idx| {
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut pstate = ui.global::<AppState>().get_player();
             pstate.selected_audio_idx = idx;
@@ -951,7 +996,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
         actions.on_player_cycle_audio(move || {
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut pstate = ui.global::<AppState>().get_player();
             let count = pstate.audio_tracks.row_count();
@@ -985,7 +1030,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
         actions.on_player_select_subtitle(move |sub_id| {
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
             bp.select_subtitle_track(sub_id.as_str());
             let mut pstate = ui.global::<AppState>().get_player();
@@ -999,7 +1044,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
         actions.on_player_cycle_subtitle(move || {
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut pstate = ui.global::<AppState>().get_player();
             let count = pstate.subtitle_tracks.row_count();
@@ -1429,7 +1474,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     } else {
                         "Offline".to_string()
                     };
-                    h_map.lock().unwrap().insert(server.id.clone(), (text, ok));
+                    h_map.lock().unwrap_or_else(|e| e.into_inner()).insert(server.id.clone(), (text, ok));
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = ui_w.upgrade() {
                             refresh_servers_only(&ui, &storage_bg, &h_map);
@@ -1533,7 +1578,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 server.root_path.clone()
             };
             {
-                let mut st = stack_c.lock().unwrap();
+                let mut st = stack_c.lock().unwrap_or_else(|e| e.into_inner());
                 st.clear();
                 st.push(root.clone());
             }
@@ -1554,7 +1599,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Some(server) = servers.into_iter().find(|s| s.id == sid) else { return };
             let next_path = path.to_string();
             let can_up = {
-                let mut st = stack_c.lock().unwrap();
+                let mut st = stack_c.lock().unwrap_or_else(|e| e.into_inner());
                 st.push(next_path.clone());
                 st.len() > 1
             };
@@ -1572,7 +1617,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Ok(servers) = storage_c.list_servers() else { return };
             let Some(server) = servers.into_iter().find(|s| s.id == sid) else { return };
             let (prev_path, can_up) = {
-                let mut st = stack_c.lock().unwrap();
+                let mut st = stack_c.lock().unwrap_or_else(|e| e.into_inner());
                 if st.len() > 1 {
                     st.pop();
                 }
@@ -1595,7 +1640,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let encoded = percent_encode_query(remote_path.as_str());
             let stream_url =
                 format!("http://127.0.0.1:{proxy_port}/stream-direct/{sid}?path={encoded}");
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
 
             if builtin_available {
                 open_direct_in_builtin(
@@ -1840,7 +1885,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
         actions.on_player_cycle_ab_repeat(move || {
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
             let label = bp.cycle_ab_repeat();
             let mut p = ui.global::<AppState>().get_player();
@@ -1856,15 +1901,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         actions.on_player_set_sleep_timer(move |mins| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let label = if mins == 0 {
-                *dl_ref.lock().unwrap() = None;
+                *dl_ref.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 end_ep_ref.store(false, Ordering::Relaxed);
                 "Off".to_string()
             } else if mins < 0 {
-                *dl_ref.lock().unwrap() = None;
+                *dl_ref.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 end_ep_ref.store(true, Ordering::Relaxed);
                 "End of Ep".to_string()
             } else {
-                *dl_ref.lock().unwrap() = Some(Instant::now() + Duration::from_secs((mins as u64) * 60));
+                *dl_ref.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + Duration::from_secs((mins as u64) * 60));
                 end_ep_ref.store(false, Ordering::Relaxed);
                 format!("{mins}m")
             };
@@ -1880,7 +1925,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
         actions.on_player_set_audio_preset(move |preset| {
-            *act.lock().unwrap() = Instant::now();
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut p = ui.global::<AppState>().get_player();
             p.audio_preset = preset.clone();
@@ -3174,7 +3219,7 @@ fn build_category_cards(
 
 fn refresh_servers_only(ui: &AppWindow, storage: &Storage, health: &ServerHealthMap) {
     let server_list = storage.list_servers().unwrap_or_default();
-    let h_guard = health.lock().unwrap();
+    let h_guard = health.lock().unwrap_or_else(|e| e.into_inner());
     let servers: Vec<ServerItemData> = server_list
         .into_iter()
         .map(|s| {
@@ -3638,7 +3683,7 @@ fn refresh_downloads(
                 }
                 DownloadStatus::Paused => ("Paused".to_string(), false, true, false),
                 DownloadStatus::Completed => {
-                    if completed_toasts.lock().unwrap().insert(t.id.clone()) {
+                    if completed_toasts.lock().unwrap_or_else(|e| e.into_inner()).insert(t.id.clone()) {
                         newly_completed = Some(t.title.clone());
                     }
                     ("Completed".to_string(), false, false, true)

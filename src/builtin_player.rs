@@ -156,7 +156,7 @@ impl BuiltinPlayer {
         self.stop();
 
         let generation = {
-            let mut st = self.state.lock().unwrap();
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.generation += 1;
             st.url = url.clone();
             st.sidecar_sub_url = sidecar_sub_url.clone();
@@ -167,7 +167,7 @@ impl BuiltinPlayer {
             st.ab_start = None;
             st.ab_end = None;
             st.sub_delay_secs = 0.0;
-            st.sub_cues.lock().unwrap().clear();
+            st.sub_cues.lock().unwrap_or_else(|e| e.into_inner()).clear();
             st.paused.store(false, Ordering::Relaxed);
             st.generation
         };
@@ -194,7 +194,7 @@ impl BuiltinPlayer {
                 .unwrap_or_else(|| "off".to_string());
 
             let (cues_ref, sub_gen, my_sub_gen) = {
-                let mut st = state_arc.lock().unwrap();
+                let mut st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
                 if st.generation != generation {
                     return;
                 }
@@ -243,7 +243,7 @@ impl BuiltinPlayer {
     }
 
     pub fn toggle_pause(&self) -> bool {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let next = !st.paused.load(Ordering::Relaxed);
         st.paused.store(next, Ordering::Relaxed);
         if let Some(ap) = st.audio_player.as_ref() {
@@ -258,7 +258,7 @@ impl BuiltinPlayer {
 
     pub fn set_volume(&self, vol: f32) {
         let clamped = vol.clamp(0.0, 1.5);
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.volume = clamped;
         let effective = if st.muted { 0.0 } else { clamped };
         if let Some(ap) = st.audio_player.as_ref() {
@@ -267,7 +267,7 @@ impl BuiltinPlayer {
     }
 
     pub fn set_muted(&self, muted: bool) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.muted = muted;
         let effective = if muted { 0.0 } else { st.volume };
         if let Some(ap) = st.audio_player.as_ref() {
@@ -276,27 +276,27 @@ impl BuiltinPlayer {
     }
 
     pub fn set_loop(&self, enabled: bool) {
-        self.state.lock().unwrap().loop_playback = enabled;
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).loop_playback = enabled;
     }
 
     pub fn set_hw_accel(&self, enabled: bool) {
-        self.state.lock().unwrap().hw_accel = enabled;
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).hw_accel = enabled;
     }
 
     pub fn set_audio_preset(&self, preset: &str, callbacks: PlaybackCallbacks) {
         let pos = self.current_position_secs();
         {
-            let mut st = self.state.lock().unwrap();
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.audio_preset = preset.to_string();
         }
-        if !self.state.lock().unwrap().url.is_empty() {
+        if !self.state.lock().unwrap_or_else(|e| e.into_inner()).url.is_empty() {
             self.seek(pos, callbacks);
         }
     }
 
     pub fn cycle_ab_repeat(&self) -> String {
         let cur = self.current_position_secs();
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         match (st.ab_start, st.ab_end) {
             (None, _) => {
                 st.ab_start = Some(cur);
@@ -328,7 +328,7 @@ impl BuiltinPlayer {
     }
 
     pub fn chapter_title_at(&self, secs: f64) -> String {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.chapters
             .iter()
             .rev()
@@ -341,7 +341,7 @@ impl BuiltinPlayer {
         let clamped = speed.clamp(0.5, 2.0);
         let pos = self.current_position_secs();
         {
-            let mut st = self.state.lock().unwrap();
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.speed = clamped;
         }
         self.seek(pos, callbacks);
@@ -350,7 +350,7 @@ impl BuiltinPlayer {
     pub fn set_stereo_mode(&self, mode: u8, callbacks: PlaybackCallbacks) {
         let pos = self.current_position_secs();
         {
-            let mut st = self.state.lock().unwrap();
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.stereo_mode = mode % 3;
         }
         self.seek(pos, callbacks);
@@ -359,7 +359,7 @@ impl BuiltinPlayer {
     pub fn select_audio_track(&self, idx: usize, callbacks: PlaybackCallbacks) {
         let pos = self.current_position_secs();
         {
-            let mut st = self.state.lock().unwrap();
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if idx < st.audio_track_count {
                 st.selected_audio_idx = idx;
             }
@@ -369,10 +369,10 @@ impl BuiltinPlayer {
 
     pub fn select_subtitle_track(&self, sub_id: &str) {
         let (url, sidecar, cues_ref, sub_gen, my_sub_gen) = {
-            let mut st = self.state.lock().unwrap();
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.selected_sub_id = sub_id.to_string();
             st.sub_enabled = sub_id != "off";
-            st.sub_cues.lock().unwrap().clear();
+            st.sub_cues.lock().unwrap_or_else(|e| e.into_inner()).clear();
             let g = st.sub_generation.fetch_add(1, Ordering::Relaxed) + 1;
             (
                 st.url.clone(),
@@ -406,10 +406,10 @@ impl BuiltinPlayer {
             .to_string();
         let id = format!("file:{}", p.display());
         let (cues_ref, sub_gen, my_sub_gen) = {
-            let mut st = self.state.lock().unwrap();
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.selected_sub_id = id.clone();
             st.sub_enabled = true;
-            st.sub_cues.lock().unwrap().clear();
+            st.sub_cues.lock().unwrap_or_else(|e| e.into_inner()).clear();
             let g = st.sub_generation.fetch_add(1, Ordering::Relaxed) + 1;
             (st.sub_cues.clone(), st.sub_generation.clone(), g)
         };
@@ -418,14 +418,14 @@ impl BuiltinPlayer {
     }
 
     pub fn adjust_subtitle_delay(&self, delta_secs: f64) -> f64 {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.sub_delay_secs = ((st.sub_delay_secs + delta_secs) * 10.0).round() / 10.0;
         st.sub_delay_secs
     }
 
     pub fn seek(&self, target_secs: f64, callbacks: PlaybackCallbacks) {
         let (seek_to, generation) = {
-            let mut st = self.state.lock().unwrap();
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if st.url.is_empty() {
                 return;
             }
@@ -450,7 +450,7 @@ impl BuiltinPlayer {
     }
 
     pub fn current_position_secs(&self) -> f64 {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let samples = st.audio_samples_played.load(Ordering::Relaxed);
         let raw_elapsed = samples as f64 / (SAMPLE_RATE as f64 * CHANNELS as f64);
         st.base_seek_secs + raw_elapsed * st.speed
@@ -458,7 +458,7 @@ impl BuiltinPlayer {
 
     pub fn next_chapter_secs(&self) -> Option<f64> {
         let cur = self.current_position_secs();
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.chapters
             .iter()
             .find(|c| c.start_secs > cur + 2.0)
@@ -466,8 +466,8 @@ impl BuiltinPlayer {
     }
 
     pub fn take_snapshot(&self, title: &str) -> Result<std::path::PathBuf> {
-        let frame_arc = self.state.lock().unwrap().last_frame.clone();
-        let guard = frame_arc.lock().unwrap();
+        let frame_arc = self.state.lock().unwrap_or_else(|e| e.into_inner()).last_frame.clone();
+        let guard = frame_arc.lock().unwrap_or_else(|e| e.into_inner());
         let Some((bytes, w, h)) = guard.as_ref() else {
             return Err(anyhow!("No video frame available yet"));
         };
@@ -493,7 +493,7 @@ impl BuiltinPlayer {
     }
 
     pub fn stop(&self) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.generation += 1;
         st.sub_generation.fetch_add(1, Ordering::Relaxed);
         kill_children(&mut st);
@@ -519,7 +519,7 @@ fn insert_cues_sorted(cues_ref: &Arc<Mutex<Vec<SubtitleCue>>>, new_cues: Vec<Sub
     if new_cues.is_empty() {
         return;
     }
-    let mut guard = cues_ref.lock().unwrap();
+    let mut guard = cues_ref.lock().unwrap_or_else(|e| e.into_inner());
     let needs_sort = guard
         .last()
         .map(|last| new_cues.iter().any(|c| c.start_secs < last.start_secs))
@@ -569,7 +569,7 @@ fn spawn_subtitle_loader(
             if let Ok(raw) = std::fs::read_to_string(path) {
                 let parsed = parse_subtitles(&raw);
                 if !parsed.is_empty() && sub_gen.load(Ordering::Relaxed) == my_sub_gen {
-                    *cues_ref.lock().unwrap() = parsed;
+                    *cues_ref.lock().unwrap_or_else(|e| e.into_inner()) = parsed;
                     return;
                 }
             }
@@ -651,7 +651,7 @@ fn start_streams(
         cues_ref,
         last_frame_ref,
     ) = {
-        let st = state_arc.lock().unwrap();
+        let st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
         if st.generation != generation {
             return Ok(());
         }
@@ -722,7 +722,7 @@ fn start_streams(
                     let src = PcmStreamSource::new(astdout, samples_counter.clone());
                     player.append(src);
 
-                    let mut st = state_arc.lock().unwrap();
+                    let mut st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
                     if st.generation != generation {
                         let _ = achild.kill();
                         return Ok(());
@@ -784,7 +784,7 @@ fn start_streams(
         .ok_or_else(|| anyhow!("Missing ffmpeg video stdout"))?;
 
     {
-        let mut st = state_arc.lock().unwrap();
+        let mut st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
         if st.generation != generation {
             let _ = vchild.kill();
             return Ok(());
@@ -802,14 +802,14 @@ fn start_streams(
     let mut last_progress = Instant::now();
 
     loop {
-        if state_arc.lock().unwrap().generation != generation {
+        if state_arc.lock().unwrap_or_else(|e| e.into_inner()).generation != generation {
             break;
         }
 
         if paused.load(Ordering::Relaxed) {
             let p_start = Instant::now();
             while paused.load(Ordering::Relaxed) {
-                if state_arc.lock().unwrap().generation != generation {
+                if state_arc.lock().unwrap_or_else(|e| e.into_inner()).generation != generation {
                     return Ok(());
                 }
                 std::thread::sleep(Duration::from_millis(30));
@@ -855,7 +855,7 @@ fn start_streams(
             }
             let current_pos = seek_secs + media_clock;
             let (sub_on, sub_delay, ab_loop_back) = {
-                let st = state_arc.lock().unwrap();
+                let st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
                 let ab_back = match (st.ab_start, st.ab_end) {
                     (Some(a), Some(b)) if current_pos >= b => Some(a),
                     _ => None,
@@ -864,7 +864,7 @@ fn start_streams(
             };
             if let Some(a_secs) = ab_loop_back {
                 {
-                    let mut st = state_arc.lock().unwrap();
+                    let mut st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
                     if st.generation != generation {
                         return Ok(());
                     }
@@ -874,7 +874,7 @@ fn start_streams(
                 return start_streams(state_arc, generation, a_secs, callbacks);
             }
             let sub_line = if sub_on {
-                let cues = cues_ref.lock().unwrap();
+                let cues = cues_ref.lock().unwrap_or_else(|e| e.into_inner());
                 active_subtitle_at(&cues, current_pos - sub_delay)
             } else {
                 String::new()
@@ -884,13 +884,13 @@ fn start_streams(
     }
 
     let should_loop = {
-        let st = state_arc.lock().unwrap();
+        let st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
         st.generation == generation && st.loop_playback
     };
 
     if should_loop {
         let _ = start_streams(state_arc, generation, 0.0, callbacks);
-    } else if state_arc.lock().unwrap().generation == generation {
+    } else if state_arc.lock().unwrap_or_else(|e| e.into_inner()).generation == generation {
         (callbacks.on_ended)();
     }
 
@@ -1207,11 +1207,11 @@ impl Source for PcmStreamSource {
     }
 
     fn channels(&self) -> ChannelCount {
-        NonZeroU16::new(CHANNELS).unwrap()
+        NonZeroU16::MIN.saturating_add(CHANNELS.saturating_sub(1))
     }
 
     fn sample_rate(&self) -> SampleRate {
-        NonZeroU32::new(SAMPLE_RATE).unwrap()
+        NonZeroU32::MIN.saturating_add(SAMPLE_RATE.saturating_sub(1))
     }
 
     fn total_duration(&self) -> Option<Duration> {

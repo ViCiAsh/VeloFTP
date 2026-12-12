@@ -65,8 +65,8 @@ impl DownloadManager {
     }
 
     pub fn list_tasks(&self) -> Vec<DownloadTask> {
-        let order = self.order.lock().unwrap();
-        let tasks = self.tasks.lock().unwrap();
+        let order = self.order.lock().unwrap_or_else(|e| e.into_inner());
+        let tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
         order
             .iter()
             .rev()
@@ -75,13 +75,13 @@ impl DownloadManager {
     }
 
     pub fn cancel(&self, id: &str) {
-        if let Some(task) = self.tasks.lock().unwrap().get(id) {
+        if let Some(task) = self.tasks.lock().unwrap_or_else(|e| e.into_inner()).get(id) {
             task.cancel_flag.store(true, Ordering::Relaxed);
         }
     }
 
     pub fn pause(&self, id: &str) {
-        if let Some(task) = self.tasks.lock().unwrap().get(id) {
+        if let Some(task) = self.tasks.lock().unwrap_or_else(|e| e.into_inner()).get(id) {
             task.pause_flag.store(true, Ordering::Relaxed);
         }
     }
@@ -91,7 +91,7 @@ impl DownloadManager {
         F: Fn() + Send + Sync + 'static,
     {
         let maybe = {
-            let mut tasks = self.tasks.lock().unwrap();
+            let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(t) = tasks.get_mut(id) {
                 t.pause_flag.store(false, Ordering::Relaxed);
                 t.cancel_flag.store(false, Ordering::Relaxed);
@@ -145,8 +145,8 @@ impl DownloadManager {
         let dest_path = download_dir.join(&safe_name);
 
         {
-            let mut tasks = self.tasks.lock().unwrap();
-            let mut order = self.order.lock().unwrap();
+            let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+            let mut order = self.order.lock().unwrap_or_else(|e| e.into_inner());
             if !tasks.contains_key(&id) {
                 order.push(id.clone());
             }
@@ -195,7 +195,7 @@ impl DownloadManager {
             };
 
             if cancel_flag.load(Ordering::Relaxed) {
-                let mut tasks = tasks_map.lock().unwrap();
+                let mut tasks = tasks_map.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(t) = tasks.get_mut(&id) {
                     t.status = DownloadStatus::Cancelled;
                 }
@@ -205,7 +205,7 @@ impl DownloadManager {
             }
 
             {
-                let mut tasks = tasks_map.lock().unwrap();
+                let mut tasks = tasks_map.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(t) = tasks.get_mut(&id) {
                     t.status = DownloadStatus::Downloading;
                 }
@@ -220,7 +220,7 @@ impl DownloadManager {
                 pause_flag.clone(),
                 limit_ref,
                 |downloaded, total| {
-                    if let Some(t) = tasks_map.lock().unwrap().get_mut(&id) {
+                    if let Some(t) = tasks_map.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&id) {
                         t.downloaded_bytes = downloaded;
                         if total > 0 {
                             t.total_bytes = total;
@@ -238,7 +238,7 @@ impl DownloadManager {
             }
 
             {
-                let mut tasks = tasks_map.lock().unwrap();
+                let mut tasks = tasks_map.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(t) = tasks.get_mut(&id) {
                     t.status = match res {
                         Ok(()) => DownloadStatus::Completed,

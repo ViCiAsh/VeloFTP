@@ -113,7 +113,9 @@ fn decode_path(path: &str) -> String {
 
 fn parse_directory_links(dir_url: &Url, html: &str) -> Vec<RemoteEntry> {
     let doc = Html::parse_document(html);
-    let selector = Selector::parse("a").unwrap();
+    let Ok(selector) = Selector::parse("a") else {
+        return Vec::new();
+    };
 
     let mut dir_decoded = decode_path(dir_url.path());
     if !dir_decoded.ends_with('/') {
