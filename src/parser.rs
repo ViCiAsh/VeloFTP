@@ -350,12 +350,20 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
     let folder_hint = detect_folder_category(parent_folders);
     let is_anime_group = anime_group_re().map(|re| re.is_match(stem)).unwrap_or(false);
 
-    let folder_season = parent_folders
-        .iter()
-        .rev()
-        .find_map(|f| extract_season_from_folder(f));
+    let show_folder_info = find_show_folder_with_index(parent_folders);
+    let show_folder_opt = show_folder_info.as_ref().map(|(_, name)| name.clone());
+    let sub_after_show = show_folder_info
+        .as_ref()
+        .map(|(idx, _)| &parent_folders[idx + 1..])
+        .unwrap_or(&[]);
+    let subfolder_season = extract_subfolder_season_or_special(sub_after_show);
+    let folder_season = subfolder_season.or_else(|| {
+        parent_folders
+            .iter()
+            .rev()
+            .find_map(|f| extract_season_from_folder(f))
+    });
     let companion_show = detect_companion_show_folder(parent_folders);
-    let show_folder_opt = find_show_folder(parent_folders);
     let in_episodic_folder = show_folder_opt.is_some()
         && (folder_season.is_some() || is_episodic_folder_context(parent_folders))
         && !is_movie_folder_context(parent_folders);
@@ -719,10 +727,102 @@ fn is_generic_container_folder(name: &str) -> bool {
     )
 }
 
-fn find_show_folder(parent_folders: &[String]) -> Option<String> {
-    for folder in parent_folders.iter().rev() {
+fn is_library_root_folder(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if alpha_bucket_re().map(|re| re.is_match(trimmed)).unwrap_or(false) {
+        return true;
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if low.starts_with("dhaka-flix")
+        || low.contains("anime & cartoon")
+        || low.contains("anime-tv series")
+        || (low.contains("tv series") && (low.contains('♥') || low.contains('★') || low.contains('♦') || low.contains("—") || low.contains("a -")))
+    {
+        return true;
+    }
+    matches!(
+        low.as_str(),
+        "anime"
+            | "anime series"
+            | "anime movies"
+            | "cartoons"
+            | "cartoon"
+            | "tv shows"
+            | "tv series"
+            | "series"
+            | "web series"
+            | "korean drama"
+            | "k-drama"
+            | "english movies"
+            | "hindi movies"
+            | "bangla movies"
+            | "south indian movies"
+            | "animation movies"
+            | "3d movies"
+    )
+}
+
+/// Finds the canonical Show folder by walking TOP-DOWN right after the last library/bucket root
+/// (e.g. after "Anime-TV Series ♦ N — S"), so nested arc/season subfolders like
+/// "(2) Nodame Cantabile Paris-Hen", "03 - When They Cry-Kai (Season 2)", or "1 - Kanto League"
+/// are treated as seasons/arcs of the parent show instead of separate shows!
+fn find_show_folder_with_index(parent_folders: &[String]) -> Option<(usize, String)> {
+    let start_idx = parent_folders
+        .iter()
+        .rposition(|f| is_library_root_folder(f))
+        .map(|i| i + 1)
+        .unwrap_or(0);
+
+    for (offset, folder) in parent_folders[start_idx..].iter().enumerate() {
         if !is_generic_container_folder(folder) {
-            return Some(folder.clone());
+            return Some((start_idx + offset, folder.clone()));
+        }
+    }
+    None
+}
+
+fn find_show_folder(parent_folders: &[String]) -> Option<String> {
+    find_show_folder_with_index(parent_folders).map(|(_, name)| name)
+}
+
+fn leading_arc_season_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^\(?(\d{1,2})\)?(?:\s*[-._–—:\)]\s*|\s+)").ok())
+        .as_ref()
+}
+
+/// Extracts season number (or 0 for OVA/Specials/Movies) from subfolders nested BELOW the show folder:
+/// e.g. "03 - When They Cry-Kai (Season 2)" -> Some(2),
+///      "04 - When They Cry-Rei (OVA-Part 1)" -> Some(0),
+///      "(2) Nodame Cantabile Paris-Hen" -> Some(2),
+///      "1 - Kanto League" -> Some(1).
+fn extract_subfolder_season_or_special(subfolders: &[String]) -> Option<u16> {
+    for sub in subfolders.iter().rev() {
+        let low = sub.to_ascii_lowercase();
+        let tokens: Vec<&str> = low
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|t| !t.is_empty())
+            .collect();
+        if pure_specials_folder_re().map(|re| re.is_match(sub.trim())).unwrap_or(false)
+            || tokens.iter().any(|t| {
+                matches!(
+                    *t,
+                    "ova" | "ovas" | "oad" | "oads" | "special" | "specials" | "movie" | "movies" | "extra" | "extras" | "bonus"
+                )
+            })
+        {
+            return Some(0);
+        }
+        if let Some(sn) = extract_season_from_folder(sub) {
+            return Some(sn);
+        }
+        if let Some(caps) = leading_arc_season_re().and_then(|re| re.captures(sub.trim())) {
+            if let Some(sn) = caps.get(1).and_then(|m| m.as_str().parse::<u16>().ok()) {
+                return Some(sn);
+            }
         }
     }
     None
@@ -1032,5 +1132,58 @@ mod tests {
         assert_eq!(b1.title, "Angel Beats");
         assert_eq!(b1.tmdb_key, "tv:angel beats");
         assert_eq!(b1.episode, Some(9));
+
+        // 9. Nested arc / season / OVA subfolders under ONE canonical show folder (top-down show resolution)
+        let nodame_1 = vec![
+            "DHAKA-FLIX-10".to_string(),
+            "Anime & Cartoon TV Series".to_string(),
+            "Anime-TV Series ♦  N  —  S".to_string(),
+            "Nodame kantabire (TV Cartoon 2007– ) 720p".to_string(),
+            "1) Nodame Cantabile".to_string(),
+        ];
+        let nodame_2 = vec![
+            "DHAKA-FLIX-10".to_string(),
+            "Anime & Cartoon TV Series".to_string(),
+            "Anime-TV Series ♦  N  —  S".to_string(),
+            "Nodame kantabire (TV Cartoon 2007– ) 720p".to_string(),
+            "(2) Nodame Cantabile Paris-Hen".to_string(),
+        ];
+        let nodame_3 = vec![
+            "DHAKA-FLIX-10".to_string(),
+            "Anime & Cartoon TV Series".to_string(),
+            "Anime-TV Series ♦  N  —  S".to_string(),
+            "Nodame kantabire (TV Cartoon 2007– ) 720p".to_string(),
+            "(3) Nodame Cantabile Finale".to_string(),
+        ];
+        let n1 = parse_media_filename("01.mkv", &nodame_1);
+        let n2 = parse_media_filename("01.mkv", &nodame_2);
+        let n3 = parse_media_filename("01.mkv", &nodame_3);
+        assert_eq!(n1.tmdb_key, "tv:nodame kantabire");
+        assert_eq!(n2.tmdb_key, "tv:nodame kantabire");
+        assert_eq!(n3.tmdb_key, "tv:nodame kantabire");
+        assert_eq!(n1.season, Some(1));
+        assert_eq!(n2.season, Some(2));
+        assert_eq!(n3.season, Some(3));
+
+        let higu_s2 = vec![
+            "DHAKA-FLIX-10".to_string(),
+            "Anime & Cartoon TV Series".to_string(),
+            "Anime-TV Series ♥  G  —  M".to_string(),
+            "Higurashi When They Cry (TV Series 2006–)".to_string(),
+            "03 - When They Cry-Kai (Season 2)".to_string(),
+        ];
+        let higu_ova = vec![
+            "DHAKA-FLIX-10".to_string(),
+            "Anime & Cartoon TV Series".to_string(),
+            "Anime-TV Series ♥  G  —  M".to_string(),
+            "Higurashi When They Cry (TV Series 2006–)".to_string(),
+            "04 - When They Cry-Rei (OVA-Part 1)".to_string(),
+        ];
+        let h2 = parse_media_filename("01.mkv", &higu_s2);
+        let hova = parse_media_filename("01.mkv", &higu_ova);
+        assert_eq!(h2.tmdb_key, "tv:higurashi when they cry");
+        assert_eq!(hova.tmdb_key, "tv:higurashi when they cry");
+        assert_eq!(h2.season, Some(2));
+        assert_eq!(hova.season, Some(0));
     }
 }
