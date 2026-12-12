@@ -366,13 +366,43 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
     {
-        actions.on_win_drag(move || {
-            tray_startup::start_native_nc_action(2); // HTCAPTION
+        let ui_weak = ui.as_weak();
+        actions.on_win_drag(move |dx_logical, dy_logical| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let win = ui.window();
+            if win.is_maximized() {
+                win.set_maximized(false);
+                ui.global::<AppState>().set_win_maximized(false);
+                return;
+            }
+            let sf = win.scale_factor();
+            let dx = (dx_logical * sf).round() as i32;
+            let dy = (dy_logical * sf).round() as i32;
+            if dx != 0 || dy != 0 {
+                let pos = win.position();
+                win.set_position(slint::PhysicalPosition::new(pos.x + dx, pos.y + dy));
+            }
         });
     }
     {
-        actions.on_win_resize(move |hit| {
-            tray_startup::start_native_nc_action(hit.max(0) as usize);
+        let ui_weak = ui.as_weak();
+        actions.on_win_resize(move |dw_logical, dh_logical| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let win = ui.window();
+            if win.is_maximized() {
+                return;
+            }
+            let sf = win.scale_factor();
+            let dw = (dw_logical * sf).round() as i32;
+            let dh = (dh_logical * sf).round() as i32;
+            if dw != 0 || dh != 0 {
+                let cur = win.size();
+                let min_w = (560.0 * sf).round() as i32;
+                let min_h = (480.0 * sf).round() as i32;
+                let new_w = (cur.width as i32 + dw).max(min_w) as u32;
+                let new_h = (cur.height as i32 + dh).max(min_h) as u32;
+                win.set_size(slint::PhysicalSize::new(new_w, new_h));
+            }
         });
     }
     {

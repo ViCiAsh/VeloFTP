@@ -612,13 +612,21 @@ export component AppWindow inherits Window {
             // Minimal Top Bar (Draggable Custom Titlebar + Search + Status + Custom Window Controls)
             Rectangle {
                 height: 58px;
+                vertical-stretch: 0;
                 background: Theme.bg;
 
-                // Native Windows Aero-Snap drag & double-click maximize strip
+                // Pure-Slint titlebar drag & double-click maximize strip (never grabs OS mouse capture)
                 TouchArea {
-                    pointer-event(ev) => {
-                        if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                            Actions.win-drag();
+                    x: 0px;
+                    y: 0px;
+                    width: 100%;
+                    height: 100%;
+                    moved => {
+                        if self.pressed {
+                            Actions.win-drag(
+                                (self.mouse-x - self.pressed-x) / 1px,
+                                (self.mouse-y - self.pressed-y) / 1px
+                            );
                         }
                     }
                     double-clicked => {
@@ -2288,16 +2296,16 @@ export component AppWindow inherits Window {
         height: 100%;
     }
 
-    // Frameless edge resize handles (active only when windowed & not in player)
+    // Frameless edge resize handles (pure Slint, active only when windowed & not in player)
     if !AppState.win-maximized && !AppState.player.open : TouchArea {
         x: parent.width - 5px;
-        y: 48px;
+        y: 58px;
         width: 5px;
-        height: parent.height - 58px;
+        height: parent.height - 68px;
         mouse-cursor: ew-resize;
-        pointer-event(ev) => {
-            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                Actions.win-resize(11); // HTRIGHT
+        moved => {
+            if self.pressed {
+                Actions.win-resize((self.mouse-x - self.pressed-x) / 1px, 0.0);
             }
         }
     }
@@ -2308,9 +2316,9 @@ export component AppWindow inherits Window {
         width: parent.width - 20px;
         height: 5px;
         mouse-cursor: ns-resize;
-        pointer-event(ev) => {
-            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                Actions.win-resize(15); // HTBOTTOM
+        moved => {
+            if self.pressed {
+                Actions.win-resize(0.0, (self.mouse-y - self.pressed-y) / 1px);
             }
         }
     }
@@ -2321,9 +2329,12 @@ export component AppWindow inherits Window {
         width: 10px;
         height: 10px;
         mouse-cursor: nwse-resize;
-        pointer-event(ev) => {
-            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                Actions.win-resize(17); // HTBOTTOMRIGHT
+        moved => {
+            if self.pressed {
+                Actions.win-resize(
+                    (self.mouse-x - self.pressed-x) / 1px,
+                    (self.mouse-y - self.pressed-y) / 1px
+                );
             }
         }
     }

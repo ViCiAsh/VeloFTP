@@ -429,8 +429,8 @@ export global Actions {
     callback win-minimize();
     callback win-toggle-maximize();
     callback win-close();
-    callback win-drag();
-    callback win-resize(int);
+    callback win-drag(float, float);
+    callback win-resize(float, float);
     callback quit-app();
     callback dismiss-download-toast();
     callback search-changed(string);
