@@ -17,24 +17,36 @@ impl FtpSource {
     }
 
     pub async fn connect(&self) -> Result<AsyncFtpStream> {
-        let raw = self
-            .config
-            .host_or_url
-            .trim()
-            .trim_start_matches("ftp://")
-            .trim_end_matches('/');
-        // Strip any trailing path if someone pasted "host/movies"
-        let host_port = raw.split('/').next().unwrap_or(raw);
-        let (host, embedded_port) = match host_port.rsplit_once(':') {
-            Some((h, p)) => (h, p.parse::<u16>().ok()),
-            None => (host_port, None),
+        let raw = self.config.host_or_url.trim();
+        let with_scheme = if raw.to_ascii_lowercase().starts_with("ftp://") {
+            raw.to_string()
+        } else {
+            format!("ftp://{raw}")
+        };
+        let (host, embedded_port) = if let Ok(u) = url::Url::parse(&with_scheme) {
+            let h = u.host_str().unwrap_or(raw).to_string();
+            (h, u.port())
+        } else {
+            let stripped = raw
+                .trim_start_matches("ftp://")
+                .trim_start_matches("FTP://")
+                .trim_end_matches('/');
+            let host_port = stripped.split('/').next().unwrap_or(stripped);
+            match host_port.rsplit_once(':') {
+                Some((h, p)) => (h.to_string(), p.parse::<u16>().ok()),
+                None => (host_port.to_string(), None),
+            }
         };
         let port = self.config.port.or(embedded_port).unwrap_or(21);
         let addr = format!("{host}:{port}");
 
-        let mut ftp = AsyncFtpStream::connect(&addr)
-            .await
-            .with_context(|| format!("Failed to connect to FTP server {addr}"))?;
+        let mut ftp = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            AsyncFtpStream::connect(&addr),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("Timed out connecting to FTP server {addr}"))?
+        .with_context(|| format!("Failed to connect to FTP server {addr}"))?;
 
         let user = self
             .config
@@ -49,11 +61,17 @@ impl FtpSource {
             .filter(|s| !s.is_empty())
             .unwrap_or("anonymous@ftpconnect.local");
 
-        ftp.login(user, pass)
+        tokio::time::timeout(std::time::Duration::from_secs(15), ftp.login(user, pass))
             .await
+            .map_err(|_| anyhow::anyhow!("FTP login timed out on {addr}"))?
             .with_context(|| format!("FTP login failed for user '{user}' on {addr}"))?;
 
-        ftp.transfer_type(FileType::Binary).await?;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            ftp.transfer_type(FileType::Binary),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("FTP TYPE command timed out on {addr}"))??;
         Ok(ftp)
     }
 }
@@ -82,19 +100,35 @@ impl MediaSource for FtpSource {
         for attempt in 0..2u32 {
             match self.connect().await {
                 Ok(mut ftp) => {
-                    if let Err(e) = ftp.cwd(target).await {
+                    if let Err(e) = tokio::time::timeout(
+                        std::time::Duration::from_secs(15),
+                        ftp.cwd(target),
+                    )
+                    .await
+                    .map_err(|_| anyhow::anyhow!("FTP CWD timed out for '{target}'"))
+                    .and_then(|r| r.with_context(|| format!("FTP CWD failed for '{target}'")))
+                    {
                         let _ = ftp.quit().await;
-                        return Err(e).with_context(|| format!("FTP CWD failed for '{target}'"));
+                        return Err(e);
                     }
-                    match ftp.list(None).await {
-                        Ok(lines) => {
+                    match tokio::time::timeout(
+                        std::time::Duration::from_secs(25),
+                        ftp.list(None),
+                    )
+                    .await
+                    {
+                        Ok(Ok(lines)) => {
                             let _ = ftp.quit().await;
                             lines_opt = Some(lines);
                             break;
                         }
-                        Err(e) => {
+                        Ok(Err(e)) => {
                             let _ = ftp.quit().await;
                             last_err = Some(anyhow::anyhow!("FTP LIST failed for '{target}': {e}"));
+                        }
+                        Err(_) => {
+                            let _ = ftp.quit().await;
+                            last_err = Some(anyhow::anyhow!("FTP LIST timed out for '{target}'"));
                         }
                     }
                 }
@@ -147,8 +181,8 @@ impl MediaSource for FtpSource {
     }
 }
 
-/// Fallback parser for Windows/IIS DOS listings ("01-12-24 03:45PM <DIR> Movies")
-/// and non-standard Unix `LIST` lines where `suppaftp`'s strict parser fails.
+/// Fallback parser for Windows/IIS DOS listings ("01-12-24 03:45PM <DIR> Movies" and
+/// "01-12-24 03:45PM 12345678 Movie.mkv") and non-standard Unix `LIST` lines where `suppaftp` fails.
 fn parse_ftp_list_fallback(line: &str) -> Option<(String, bool, u64)> {
     let trimmed = line.trim();
     if trimmed.is_empty() || trimmed.starts_with("total ") {
@@ -162,28 +196,66 @@ fn parse_ftp_list_fallback(line: &str) -> Option<(String, bool, u64)> {
             return Some((name.to_string(), true, 0));
         }
     }
+    // DOS file format: "01-12-24  03:45PM         12345678 Movie Name.mkv"
+    if trimmed.as_bytes().first().map(|b| b.is_ascii_digit()).unwrap_or(false) {
+        let mut iter = trimmed.split_whitespace();
+        let _date = iter.next()?;
+        let _time = iter.next()?;
+        if let Some(size_tok) = iter.next() {
+            if let Ok(sz) = size_tok.parse::<u64>() {
+                // Find the size token in the original line to preserve exact filename spaces
+                if let Some(pos) = trimmed.find(size_tok) {
+                    let name = trimmed[pos + size_tok.len()..].trim_start();
+                    if !name.is_empty() {
+                        return Some((name.to_string(), false, sz));
+                    }
+                }
+            }
+        }
+    }
 
     // Unix format: perms links owner group size month day time_or_year name...
     let first = trimmed.chars().next()?;
     if matches!(first, 'd' | '-' | 'l') {
-        let mut parts = trimmed.split_whitespace();
-        let _perms = parts.next()?;
-        for _ in 0..7 {
-            parts.next()?;
+        let mut tok_count = 0usize;
+        let mut size_bytes = 0u64;
+        let mut name_start = None;
+        let bytes = trimmed.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            if tok_count == 8 {
+                name_start = Some(i);
+                break;
+            }
+            let start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if tok_count == 4 {
+                size_bytes = trimmed[start..i].parse::<u64>().unwrap_or(0);
+            }
+            tok_count += 1;
         }
-        let rest: Vec<&str> = parts.collect();
-        if !rest.is_empty() {
-            let mut name = rest.join(" ");
+        if let Some(idx) = name_start {
+            let mut name = trimmed[idx..].trim_end().to_string();
             if first == 'l' {
                 if let Some((link_name, _target)) = name.split_once(" -> ") {
                     name = link_name.trim().to_string();
                 }
             }
-            let is_dir = first == 'd'
-                || (first == 'l'
-                    && !crate::parser::is_video_file(&name)
-                    && !crate::parser::is_subtitle_file(&name));
-            return Some((name, is_dir, 0));
+            if !name.is_empty() {
+                let is_dir = first == 'd'
+                    || (first == 'l'
+                        && !crate::parser::is_video_file(&name)
+                        && !crate::parser::is_subtitle_file(&name));
+                return Some((name, is_dir, size_bytes));
+            }
         }
     }
 

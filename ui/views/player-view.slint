@@ -871,13 +871,13 @@ export component PlayerView inherits Rectangle {
         // CLEAN FROSTED RIGHT DRAWERS (Smooth Slide-In & Fade)
         // =========================================================
         drawer := Rectangle {
-            private property <bool> drawer-open: !AppState.player.locked && AppState.player.active-drawer != 0;
+            private property <bool> drawer-open: !AppState.player.locked && !AppState.player.pip-mode && AppState.player.active-drawer != 0;
             x: drawer-open
                 ? (parent.width - self.width - 16px)
                 : (Theme.reduced-motion ? (parent.width - self.width - 16px) : (parent.width + 16px));
             y: 72px;
-            width: Math.min(368px, parent.width - 32px);
-            height: parent.height - 194px;
+            width: Math.min(368px, Math.max(0px, parent.width - 32px));
+            height: Math.max(0px, parent.height - 194px);
             border-radius: 16px;
             background: #101018F5;
             border-width: 1px;

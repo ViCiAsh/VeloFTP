@@ -389,7 +389,7 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
                 }
             }
         }
-    } else if find_show_folder(parent_folders).is_some() {
+    } else if find_show_folder(parent_folders).is_some() && !is_movie_folder_context(parent_folders) {
         // Episode inside a series/anime folder with no explicit "Season X" subfolder:
         // e.g. "001 Puss Gets the Boot.mkv", "001-Ordinary Academy Life.mkv", "00 - Pilot.mkv", "01.mkv", "Naruto - 01.mkv"
         if let Some(lcaps) = leading_ep_re().and_then(|re| re.captures(stem.trim())) {
@@ -472,15 +472,27 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
     }
 
     if year.is_none() {
-        if let Some(ycaps) = year_re().and_then(|re| re.captures(&candidate)) {
-            if let Some(ym) = ycaps.get(1) {
-                year = ym.as_str().parse().ok();
-                if let Some(full) = ycaps.get(0) {
-                    candidate = candidate[..full.start()].to_string();
+        // Prefer the LAST year match so titles starting with a year ("2001 A Space Odyssey 1968",
+        // "1917 2019", "Blade Runner 2049 2017") keep their title intact.
+        if let Some(re) = year_re() {
+            let matches: Vec<_> = re.captures_iter(&candidate).collect();
+            let chosen = matches
+                .iter()
+                .rev()
+                .find(|c| c.get(0).map(|m| m.start() > 0).unwrap_or(false))
+                .or_else(|| matches.last());
+            if let Some(ycaps) = chosen {
+                if let Some(ym) = ycaps.get(1) {
+                    year = ym.as_str().parse().ok();
+                    if let Some(full) = ycaps.get(0) {
+                        if full.start() > 0 {
+                            candidate = candidate[..full.start()].to_string();
+                        }
+                    }
                 }
+            } else if let Some(ycaps) = re.captures_iter(stem).last() {
+                year = ycaps.get(1).and_then(|m| m.as_str().parse().ok());
             }
-        } else if let Some(ycaps) = year_re().and_then(|re| re.captures(stem)) {
-            year = ycaps.get(1).and_then(|m| m.as_str().parse().ok());
         }
     }
 
@@ -544,6 +556,14 @@ fn is_generic_container_folder(name: &str) -> bool {
         return true;
     }
     if alpha_bucket_re().map(|re| re.is_match(trimmed)).unwrap_or(false) {
+        return true;
+    }
+    // Pure year folders like "2012", "(1995)", "[2020]"
+    let unparen = trimmed.trim_matches(|c| c == '(' || c == ')' || c == '[' || c == ']').trim();
+    if unparen.len() == 4
+        && unparen.chars().all(|c| c.is_ascii_digit())
+        && (unparen.starts_with("19") || unparen.starts_with("20"))
+    {
         return true;
     }
     let low = trimmed.to_ascii_lowercase();
@@ -658,25 +678,62 @@ fn clean_folder_show_title(folder: &str) -> (String, Option<u16>, Option<u16>) {
     (s.trim().to_string(), year, sn)
 }
 
+/// Returns true if the parent path is clearly a Movies library root (e.g. "English Movies", "3D Movies")
+/// and NOT a TV/Anime series folder, preventing movies like "300 (2006)" or "3 Idiots" from being parsed as episodes.
+fn is_movie_folder_context(parent_folders: &[String]) -> bool {
+    let mut saw_movies = false;
+    for f in parent_folders {
+        let low = f.to_ascii_lowercase();
+        if low.contains("anime")
+            || low.contains("series")
+            || low.contains("tv show")
+            || low.contains("cartoon")
+            || low.contains("drama")
+            || low.contains("season")
+        {
+            return false;
+        }
+        if low.contains("movie") || low.contains("film") {
+            saw_movies = true;
+        }
+    }
+    saw_movies
+}
+
 fn detect_folder_category(parent_folders: &[String]) -> Option<MediaCategory> {
     for f in parent_folders {
         let low = f.to_ascii_lowercase();
-        if low.contains("anime") || low.contains("donghua") {
+        let tokens: Vec<&str> = low
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|t| !t.is_empty())
+            .collect();
+        if tokens.iter().any(|t| *t == "anime" || *t == "donghua") {
             return Some(MediaCategory::Anime);
         }
-        if low.contains("documentar") || low == "docs" || low == "docu" {
+        if tokens
+            .iter()
+            .any(|t| *t == "documentary" || *t == "documentaries" || *t == "docs" || *t == "docu")
+        {
             return Some(MediaCategory::Documentary);
         }
-        if low.contains("tutorial")
-            || low.contains("course")
-            || low.contains("sport")
-            || low.contains("wwe")
-            || low.contains("ufc")
-            || low.contains("concert")
-            || low == "other"
-            || low == "others"
-            || low == "misc"
-        {
+        if tokens.iter().any(|t| {
+            matches!(
+                *t,
+                "tutorial"
+                    | "tutorials"
+                    | "course"
+                    | "courses"
+                    | "sport"
+                    | "sports"
+                    | "wwe"
+                    | "ufc"
+                    | "concert"
+                    | "concerts"
+                    | "other"
+                    | "others"
+                    | "misc"
+            )
+        }) {
             return Some(MediaCategory::Other);
         }
     }

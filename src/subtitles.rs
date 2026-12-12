@@ -57,7 +57,10 @@ pub async fn search_online_subtitles(
         ));
     }
 
-    let client = Client::builder().user_agent("VeloFTP v0.1").build()?;
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent("VeloFTP v1.1")
+        .build()?;
     let resp = client
         .get("https://api.opensubtitles.com/api/v1/subtitles")
         .header("Api-Key", api_key)
@@ -100,7 +103,10 @@ pub async fn download_online_subtitle(
 ) -> Result<PathBuf> {
     let api_key = api_key.trim();
     let fid: u64 = file_id.parse()?;
-    let client = Client::builder().user_agent("VeloFTP v0.1").build()?;
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent("VeloFTP v1.1")
+        .build()?;
 
     let resp = client
         .post("https://api.opensubtitles.com/api/v1/download")
@@ -114,7 +120,14 @@ pub async fn download_online_subtitle(
     }
 
     let dl: OsDownloadResp = resp.json().await?;
-    let srt_bytes = client.get(&dl.link).send().await?.bytes().await?;
+    let srt_resp = client.get(&dl.link).send().await?;
+    if !srt_resp.status().is_success() {
+        return Err(anyhow!(
+            "Subtitle file download error: HTTP {}",
+            srt_resp.status()
+        ));
+    }
+    let srt_bytes = srt_resp.bytes().await?;
     tokio::fs::create_dir_all(&cache_dir).await?;
     let dest = cache_dir.join(format!("opensub_{fid}.srt"));
     tokio::fs::write(&dest, &srt_bytes).await?;

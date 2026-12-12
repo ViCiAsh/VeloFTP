@@ -405,6 +405,14 @@ fn extract_exe_from_command(raw: &str) -> Option<String> {
         let end = rest.find('"')?;
         return Some(rest[..end].to_string());
     }
+    // Handle unquoted paths with spaces like: C:\Program Files\VideoLAN\VLC\vlc.exe %1
+    let low = trimmed.to_ascii_lowercase();
+    if let Some(idx) = low.find(".exe") {
+        let candidate = trimmed[..idx + 4].trim();
+        if !candidate.is_empty() {
+            return Some(candidate.to_string());
+        }
+    }
     trimmed.split_whitespace().next().map(|s| s.to_string())
 }
 

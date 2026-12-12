@@ -55,7 +55,10 @@ pub async fn enrich_missing_tmdb(storage: &Storage, api_key: &str, items: &[Medi
         return 0;
     }
 
-    let client = match Client::builder().build() {
+    let client = match Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+    {
         Ok(c) => c,
         Err(_) => return 0,
     };
@@ -131,10 +134,11 @@ async fn fetch_and_cache(
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
+    let file_prefix = format!("{safe_key}_{}", hit.id);
 
     let poster_local_path = match hit.poster_path.as_deref() {
         Some(p) => {
-            let dest = storage.posters_dir().join(format!("{safe_key}_poster.jpg"));
+            let dest = storage.posters_dir().join(format!("{file_prefix}_poster.jpg"));
             download_image(client, &format!("{TMDB_IMG_BASE}/w342{p}"), &dest).await
         }
         None => None,
@@ -142,7 +146,9 @@ async fn fetch_and_cache(
 
     let backdrop_local_path = match hit.backdrop_path.as_deref() {
         Some(p) => {
-            let dest = storage.posters_dir().join(format!("{safe_key}_backdrop.jpg"));
+            let dest = storage
+                .posters_dir()
+                .join(format!("{file_prefix}_backdrop.jpg"));
             download_image(client, &format!("{TMDB_IMG_BASE}/w780{p}"), &dest).await
         }
         None => None,

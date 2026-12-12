@@ -147,22 +147,33 @@ impl DownloadManager {
     }
 
     pub fn delete_file_and_remove(&self, id: &str) -> Result<()> {
-        let dest = {
+        let (dest, was_active) = {
             let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
-            let dest = tasks.get(id).map(|t| {
+            let info = tasks.get(id).map(|t| {
                 t.cancel_flag.store(true, Ordering::Relaxed);
-                t.dest_path.clone()
+                let active = matches!(
+                    t.status,
+                    DownloadStatus::Downloading | DownloadStatus::Queued
+                );
+                (t.dest_path.clone(), active)
             });
             tasks.remove(id);
-            dest
+            match info {
+                Some((p, a)) => (Some(p), a),
+                None => (None, false),
+            }
         };
         {
             let mut order = self.order.lock().unwrap_or_else(|e| e.into_inner());
             order.retain(|x| x != id);
         }
-        if let Some(path) = dest {
-            if path.exists() {
-                std::fs::remove_file(&path)?;
+        // If actively downloading, the cancelled worker drops the file handle and removes it cleanly
+        // (avoids Windows SHARING_VIOLATION). Otherwise remove immediately.
+        if !was_active {
+            if let Some(path) = dest {
+                if path.exists() {
+                    std::fs::remove_file(&path)?;
+                }
             }
         }
         Ok(())
@@ -197,7 +208,13 @@ impl DownloadManager {
         let maybe = {
             let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(t) = tasks.get_mut(id) {
-                if !t.can_retry {
+                let can_resume_status = matches!(
+                    t.status,
+                    DownloadStatus::Paused
+                        | DownloadStatus::Failed(_)
+                        | DownloadStatus::Cancelled
+                );
+                if !t.can_retry || !can_resume_status {
                     None
                 } else {
                     t.pause_flag.store(false, Ordering::Relaxed);
@@ -256,7 +273,10 @@ impl DownloadManager {
         {
             let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
             let mut order = self.order.lock().unwrap_or_else(|e| e.into_inner());
-            if !tasks.contains_key(&id) {
+            if let Some(prev) = tasks.get(&id) {
+                // Cancel any existing worker for this item so two workers never write the same file
+                prev.cancel_flag.store(true, Ordering::Relaxed);
+            } else {
                 order.push(id.clone());
             }
             tasks.insert(
@@ -427,7 +447,10 @@ where
 
     match server.kind {
         ServerKind::HttpIndex => {
-            let client = Client::new();
+            let client = Client::builder()
+                .danger_accept_invalid_certs(true)
+                .connect_timeout(Duration::from_secs(15))
+                .build()?;
             let mut req = client.get(&item.remote_path);
             if let Some(user) = server.username.as_deref().filter(|s| !s.is_empty()) {
                 req = req.basic_auth(user, server.password.as_deref());
@@ -435,7 +458,18 @@ where
             if existing_len > 0 {
                 req = req.header(header::RANGE, format!("bytes={existing_len}-"));
             }
-            let resp = req.send().await?;
+            let mut resp = req.send().await?;
+            if resp.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && existing_len > 0 {
+                if item.size_bytes > 0 && existing_len >= item.size_bytes {
+                    return Ok(());
+                }
+                // Restart from byte 0 if remote file shrank or doesn't support this range
+                let mut fresh_req = client.get(&item.remote_path);
+                if let Some(user) = server.username.as_deref().filter(|s| !s.is_empty()) {
+                    fresh_req = fresh_req.basic_auth(user, server.password.as_deref());
+                }
+                resp = fresh_req.send().await?;
+            }
             if !resp.status().is_success() {
                 return Err(anyhow!("HTTP {}", resp.status()));
             }
@@ -462,7 +496,10 @@ where
             };
 
             let mut stream = resp.bytes_stream();
-            while let Some(chunk) = stream.next().await {
+            while let Some(chunk) = tokio::time::timeout(Duration::from_secs(30), stream.next())
+                .await
+                .map_err(|_| anyhow!("Download timed out waiting for server data"))?
+            {
                 if cancel.load(Ordering::Relaxed) {
                     return Err(anyhow!("Cancelled"));
                 }

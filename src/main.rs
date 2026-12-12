@@ -391,14 +391,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         });
     }
+    let tray_available = Arc::new(AtomicBool::new(false));
     {
         let ui_weak = ui.as_weak();
         let bp_c = builtin_player.clone();
+        let tray_ok = tray_available.clone();
+        let pip_r = pip_saved_rect.clone();
         actions.on_win_close(move || {
             if let Some(ui) = ui_weak.upgrade() {
                 bp_c.stop();
-                close_builtin_player_ui(&ui);
-                if ui.global::<AppState>().get_close_to_tray() {
+                close_builtin_player_ui(&ui, Some(&pip_r));
+                if tray_ok.load(Ordering::Relaxed) && ui.global::<AppState>().get_close_to_tray() {
                     let _ = ui.hide();
                     return;
                 }
@@ -438,8 +441,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             let dh = (dh_logical * sf).round() as i32;
             if dw != 0 || dh != 0 {
                 let cur = win.size();
-                let min_w = (560.0 * sf).round() as i32;
-                let min_h = (480.0 * sf).round() as i32;
+                let is_pip = ui.global::<AppState>().get_player().pip_mode;
+                let (min_w_log, min_h_log) = if is_pip { (360.0, 202.0) } else { (560.0, 480.0) };
+                let min_w = (min_w_log * sf).round() as i32;
+                let min_h = (min_h_log * sf).round() as i32;
                 let new_w = (cur.width as i32 + dw).max(min_w) as u32;
                 let new_h = (cur.height as i32 + dh).max(min_h) as u32;
                 win.set_size(slint::PhysicalSize::new(new_w, new_h));
@@ -678,6 +683,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let bp = builtin_player.clone();
+        let pip_r = pip_saved_rect.clone();
         actions.on_request_external_play(move |media_id| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let id = media_id.to_string();
@@ -689,7 +695,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     player::find_supported_windows_default(&settings.custom_players)
                 {
                     bp.stop();
-                    close_builtin_player_ui(&ui);
+                    close_builtin_player_ui(&ui, Some(&pip_r));
                     let stream_url = format!("http://127.0.0.1:{proxy_port}/stream/{}", item.id);
                     let title = format_item_title(&item);
                     record_item_watch(&ui, &storage_c, &item, 0.0, 0.0);
@@ -729,12 +735,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let bp = builtin_player.clone();
+        let pip_r = pip_saved_rect.clone();
         actions.on_launch_external_app(move |exe_path, media_id| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let Ok(Some(item)) = storage_c.get_media(media_id.as_str()) else { return };
 
             bp.stop();
-            close_builtin_player_ui(&ui);
+            close_builtin_player_ui(&ui, Some(&pip_r));
             let mut picker = ui.global::<AppState>().get_external_picker();
             picker.open = false;
             ui.global::<AppState>().set_external_picker(picker);
@@ -926,7 +933,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             if let Some(ui) = ui_weak.upgrade() {
                 let mut p = ui.global::<AppState>().get_player();
-                if !p.locked && !p.hud_visible {
+                if !p.hud_visible {
                     p.hud_visible = true;
                     ui.global::<AppState>().set_player(p);
                 }
@@ -1034,16 +1041,20 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Some(ui) = ui_weak.upgrade() {
                 let st = ui.global::<AppState>();
                 st.set_sub_size_pct(clamped);
-                if parsed != clamped {
+                // Don't clobber partial typing like "1" or "20" on the way to "120" / "200";
+                // only clamp the text input immediately when exceeding the upper bound.
+                if parsed > 250 {
                     st.set_sub_size_pct_text(clamped.to_string().into());
                 }
             }
-            let storage_bg = storage_c.clone();
-            rt_c.spawn_blocking(move || {
-                let mut s = storage_bg.get_settings().unwrap_or_default();
-                s.sub_size_pct = clamped;
-                let _ = storage_bg.save_settings(&s);
-            });
+            if parsed >= 50 {
+                let storage_bg = storage_c.clone();
+                rt_c.spawn_blocking(move || {
+                    let mut s = storage_bg.get_settings().unwrap_or_default();
+                    s.sub_size_pct = clamped;
+                    let _ = storage_bg.save_settings(&s);
+                });
+            }
         });
     }
     {
@@ -1543,6 +1554,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 if was_max {
                     win.set_maximized(false);
+                    state.set_win_maximized(false);
                 }
                 *pip_rect.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some((win.position(), win.size(), was_max));
@@ -1561,6 +1573,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     win.set_position(pos);
                     if was_max {
                         win.set_maximized(true);
+                        state.set_win_maximized(true);
                     }
                 }
             }
@@ -1621,13 +1634,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .map(|d| d.subsec_nanos() as usize)
                 .unwrap_or(0);
             let chosen = &candidates[seed % candidates.len()];
-            let kind = if chosen.kind == MediaKind::Episode {
-                "show"
+            if chosen.kind == MediaKind::Episode {
+                ui.global::<Actions>()
+                    .invoke_open_detail(item_group_key(chosen).into(), "Show".into());
             } else {
-                "movie"
-            };
-            ui.global::<Actions>()
-                .invoke_open_detail(item_group_key(chosen).into(), kind.into());
+                ui.global::<Actions>()
+                    .invoke_open_detail(chosen.id.clone().into(), "Movie".into());
+            }
         });
     }
     {
@@ -1817,14 +1830,29 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 th.set_accent_override(restored.accent_override.into());
                                 th.set_card_density(restored.card_density.into());
                                 th.set_corner_style(restored.corner_style.into());
+                                if let Some(rm) = restored.reduced_motion {
+                                    th.set_reduced_motion(rm);
+                                }
                                 st.set_tmdb_api_key(restored.tmdb_api_key.into());
                                 st.set_opensubtitles_api_key(restored.opensubtitles_api_key.into());
+                                st.set_player_path(restored.player_path.into());
+                                st.set_max_crawl_depth(restored.max_crawl_depth.clamp(1, 12) as i32);
+                                st.set_auto_launch_windows_default(restored.auto_launch_windows_default);
                                 st.set_download_dir(restored.download_dir.into());
+                                st.set_sub_color(restored.sub_color.into());
+                                st.set_sub_bg_style(restored.sub_bg_style.into());
+                                st.set_sub_bold(restored.sub_bold);
+                                st.set_sub_italic(restored.sub_italic);
+                                st.set_skip_seconds(restored.skip_seconds);
                                 st.set_show_skip_intro(restored.show_skip_intro);
                                 st.set_skip_intro_seconds(restored.skip_intro_seconds.clamp(5, 600));
                                 st.set_skip_intro_secs_text(
                                     restored.skip_intro_seconds.clamp(5, 600).to_string().into(),
                                 );
+                                st.set_autoplay_next(restored.autoplay_next);
+                                st.set_hw_accel(restored.hw_accel);
+                                st.set_auto_sync_hours(restored.auto_sync_hours);
+                                st.set_download_speed_limit(restored.download_speed_limit_mbps);
                                 st.set_sub_size_pct(restored.sub_size_pct.clamp(50, 250));
                                 st.set_sub_size_pct_text(
                                     restored.sub_size_pct.clamp(50, 250).to_string().into(),
@@ -1836,6 +1864,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 st.set_preferred_audio_lang(restored.preferred_audio_lang.into());
                                 st.set_preferred_sub_lang(restored.preferred_sub_lang.into());
                                 discord_bg.set_enabled(restored.discord_rpc);
+                                let _ = tray_startup::set_windows_startup(restored.start_at_startup);
                                 st.set_status_banner(msg.into());
                                 refresh_ui_models(&ui, &storage_bg, &health_bg);
                                 ui.global::<Actions>().invoke_refresh_offline_videos();
@@ -1879,10 +1908,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let bp = builtin_player.clone();
+        let pip_r = pip_saved_rect.clone();
+        let sleep_dl = sleep_deadline.clone();
+        let sleep_ep = sleep_end_of_ep.clone();
+        let cancel_un = up_next_cancelled.clone();
         actions.on_player_close(move || {
             bp.stop();
+            *sleep_dl.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            sleep_ep.store(false, Ordering::Relaxed);
+            cancel_un.store(false, Ordering::Relaxed);
             if let Some(ui) = ui_weak.upgrade() {
-                close_builtin_player_ui(&ui);
+                close_builtin_player_ui(&ui, Some(&pip_r));
                 refresh_history(&ui, &storage_c);
             }
         });
@@ -2159,14 +2195,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         actions.on_open_download_folder(move |dest_path| {
+            let trimmed_dest = dest_path.trim();
+            if !trimmed_dest.is_empty() {
+                downloads::open_in_file_manager(Path::new(trimmed_dest));
+                return;
+            }
             let configured_dir = ui_weak
                 .upgrade()
                 .map(|ui| ui.global::<AppState>().get_download_dir().trim().to_string())
                 .unwrap_or_default();
             if !configured_dir.is_empty() {
                 downloads::open_in_file_manager(Path::new(&configured_dir));
-            } else if !dest_path.trim().is_empty() {
-                downloads::open_in_file_manager(Path::new(dest_path.as_str()));
             }
         });
     }
@@ -2697,22 +2736,38 @@ fn main() -> Result<(), Box<dyn Error>> {
                     preferred_sub_lang,
                 };
 
+                let startup_changed = start_at_startup != existing.start_at_startup;
+                let player_changed = player_path != existing.player_path;
+                let dl_dir_changed = settings.download_dir != existing.download_dir;
+
                 let save_res = storage_bg.save_settings(&settings);
-                if let Err(e) = tray_startup::set_windows_startup(start_at_startup) {
-                    error!("Failed updating Windows startup registry: {e:#}");
+                if startup_changed {
+                    if let Err(e) = tray_startup::set_windows_startup(start_at_startup) {
+                        error!("Failed updating Windows startup registry: {e:#}");
+                    }
                 }
-                let detected = player::detect_player(&player_path)
-                    .map(|p| format!("{} ({})", p.name, p.path.display()))
-                    .unwrap_or_else(|| "None detected".to_string());
+                let detected = if player_changed {
+                    Some(
+                        player::detect_player(&player_path)
+                            .map(|p| format!("{} ({})", p.name, p.path.display()))
+                            .unwrap_or_else(|| "None detected".to_string()),
+                    )
+                } else {
+                    None
+                };
 
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_w.upgrade() {
                         let st = ui.global::<AppState>();
-                        st.set_detected_player(detected.into());
+                        if let Some(det) = detected {
+                            st.set_detected_player(det.into());
+                        }
                         match save_res {
                             Ok(()) => {
                                 st.set_status_banner("Settings saved".into());
-                                ui.global::<Actions>().invoke_refresh_offline_videos();
+                                if dl_dir_changed {
+                                    ui.global::<Actions>().invoke_refresh_offline_videos();
+                                }
                             }
                             Err(e) => st.set_status_banner(format!("Save failed: {e}").into()),
                         }
@@ -3252,6 +3307,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let health_c = server_health.clone();
         let dl_mgr_c = download_mgr.clone();
         let rt_c = rt.clone();
+        let active_show_c = active_show_id.clone();
         actions.on_manual_fix_media(move |item_key, new_title, new_season_str, new_category_str| {
             let trimmed_title = new_title.trim().to_string();
             if trimmed_title.is_empty() {
@@ -3269,6 +3325,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let storage_bg = storage_c.clone();
             let health_bg = health_c.clone();
             let dl_bg = dl_mgr_c.clone();
+            let active_show_bg = active_show_c.clone();
             let ui_w = ui_weak.clone();
             rt_c.spawn_blocking(move || {
                 let all_media = storage_bg.list_media().unwrap_or_default();
@@ -3344,6 +3401,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                         refresh_ui_models(&ui, &storage_bg, &health_bg);
                         if updated_count > 0 {
                             if final_is_show {
+                                *active_show_bg.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    Some(final_group_key.clone());
                                 open_detail_modal(
                                     &ui,
                                     &storage_bg,
@@ -3353,6 +3412,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     parsed_season.map(|s| s as i32),
                                 );
                             } else if !first_updated_id.is_empty() {
+                                *active_show_bg.lock().unwrap_or_else(|e| e.into_inner()) = None;
                                 open_detail_modal(
                                     &ui,
                                     &storage_bg,
@@ -3377,6 +3437,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // System Tray Icon & Close-to-Tray Window Lifecycle
     let _tray_ctrl = tray_startup::TrayController::new().ok();
+    tray_available.store(_tray_ctrl.is_some(), Ordering::Relaxed);
     let media_keys_timer = Timer::default();
     {
         let ui_weak = ui.as_weak();
@@ -3472,11 +3533,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         let bp_c = builtin_player.clone();
+        let tray_ok = tray_available.clone();
+        let pip_r = pip_saved_rect.clone();
         ui.window().on_close_requested(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                if ui.global::<AppState>().get_close_to_tray() {
+                if tray_ok.load(Ordering::Relaxed) && ui.global::<AppState>().get_close_to_tray() {
                     bp_c.stop();
-                    close_builtin_player_ui(&ui);
+                    close_builtin_player_ui(&ui, Some(&pip_r));
                     return slint::CloseRequestResponse::HideWindow;
                 }
             }
@@ -3603,7 +3666,10 @@ fn category_badge_for(cat: MediaCategory) -> &'static str {
     }
 }
 
-fn close_builtin_player_ui(ui: &AppWindow) {
+fn close_builtin_player_ui(
+    ui: &AppWindow,
+    pip_saved_rect: Option<&Arc<Mutex<Option<(slint::PhysicalPosition, slint::PhysicalSize, bool)>>>>,
+) {
     let state = ui.global::<AppState>();
     let mut pstate = state.get_player();
     let was_fs = pstate.fullscreen || ui.window().is_fullscreen();
@@ -3614,6 +3680,8 @@ fn close_builtin_player_ui(ui: &AppWindow) {
     pstate.always_on_top = false;
     pstate.locked = false;
     pstate.active_drawer = 0;
+    pstate.up_next_visible = false;
+    pstate.sleep_timer_label = "Off".into();
     state.set_player(pstate);
     if was_fs {
         let win = ui.window();
@@ -3623,11 +3691,22 @@ fn close_builtin_player_ui(ui: &AppWindow) {
         }
     } else if was_pip {
         let win = ui.window();
-        let sf = win.scale_factor();
-        win.set_size(slint::PhysicalSize::new(
-            (1280.0 * sf).round() as u32,
-            (820.0 * sf).round() as u32,
-        ));
+        if let Some((pos, size, was_max)) =
+            pip_saved_rect.and_then(|r| r.lock().unwrap_or_else(|e| e.into_inner()).take())
+        {
+            win.set_size(size);
+            win.set_position(pos);
+            if was_max {
+                win.set_maximized(true);
+                state.set_win_maximized(true);
+            }
+        } else {
+            let sf = win.scale_factor();
+            win.set_size(slint::PhysicalSize::new(
+                (1280.0 * sf).round() as u32,
+                (820.0 * sf).round() as u32,
+            ));
+        }
     }
 }
 
@@ -3730,6 +3809,8 @@ fn open_direct_in_builtin(
     pstate.media_id = SharedString::default();
     pstate.title = title.clone().into();
     pstate.subtitle = subtitle.into();
+    pstate.tech_badge = SharedString::default();
+    pstate.frame = Image::default();
     pstate.paused = false;
     pstate.locked = false;
     pstate.hud_visible = true;
@@ -3739,9 +3820,19 @@ fn open_direct_in_builtin(
     pstate.elapsed_text = "00:00".into();
     pstate.remaining_text = "-00:00".into();
     pstate.total_text = "00:00".into();
+    pstate.speed = 1.0;
+    pstate.speed_label = "1.00x".into();
     pstate.stereo_mode = stereo as i32;
     pstate.stereo_label = stereo_mode_label(stereo).into();
+    pstate.selected_audio_idx = 0;
     pstate.subtitle_text = SharedString::default();
+    pstate.sub_delay_text = "+0.0s".into();
+    pstate.ab_label = "A–B".into();
+    pstate.up_next_visible = false;
+    pstate.hover_time_text = SharedString::default();
+    pstate.hover_chapter_text = SharedString::default();
+    pstate.online_sub_status = SharedString::default();
+    pstate.online_sub_results = ModelRc::new(VecModel::from(Vec::<TrackOptionData>::new()));
     let has_prev_off = find_adjacent_offline(ui, &stream_url, -1).is_some();
     let has_next_off = find_adjacent_offline(ui, &stream_url, 1).is_some();
     pstate.has_prev_episode = has_prev_off;
@@ -3806,6 +3897,7 @@ fn start_builtin_playback(
     pstate.title = display_title.clone().into();
     pstate.subtitle = item.server_name.clone().into();
     pstate.tech_badge = item.quality.clone().unwrap_or_default().into();
+    pstate.frame = Image::default();
     pstate.paused = false;
     pstate.locked = false;
     pstate.hud_visible = true;
@@ -3822,6 +3914,10 @@ fn start_builtin_playback(
     pstate.selected_audio_idx = 0;
     pstate.subtitle_text = SharedString::default();
     pstate.sub_delay_text = "+0.0s".into();
+    pstate.ab_label = "A–B".into();
+    pstate.up_next_visible = false;
+    pstate.hover_time_text = SharedString::default();
+    pstate.hover_chapter_text = SharedString::default();
     pstate.has_prev_episode = has_prev;
     pstate.has_next_episode = has_next;
     pstate.local_path = SharedString::default();
@@ -3829,6 +3925,7 @@ fn start_builtin_playback(
     pstate.has_chapters = false;
     pstate.chapter_ratios = ModelRc::new(VecModel::from(Vec::<f32>::new()));
     pstate.online_sub_status = SharedString::default();
+    pstate.online_sub_results = ModelRc::new(VecModel::from(Vec::<TrackOptionData>::new()));
     pstate.status_text = if resume_pos > 5.0 {
         format!("Resuming at {}...", format_duration(resume_pos)).into()
     } else {
@@ -3962,7 +4059,7 @@ fn make_playback_callbacks(
                             label: t.label.into(),
                         })
                         .collect();
-                    let stracks: Vec<TrackOptionData> = tech
+                    let mut stracks: Vec<TrackOptionData> = tech
                         .subtitle_tracks
                         .into_iter()
                         .map(|t| TrackOptionData {
@@ -3970,10 +4067,22 @@ fn make_playback_callbacks(
                             label: t.label.into(),
                         })
                         .collect();
+                    // Preserve any already-attached local/external `file:` subtitle track (e.g. offline sidecar .srt)
+                    let prev_sel_sub = p.selected_sub_id.clone();
+                    let had_local_file_sub = prev_sel_sub.as_str().starts_with("file:");
+                    for existing in p.subtitle_tracks.iter() {
+                        if existing.id.as_str().starts_with("file:")
+                            && !stracks.iter().any(|t| t.id == existing.id)
+                        {
+                            stracks.push(existing);
+                        }
+                    }
                     let pref_sub = ui.global::<AppState>().get_preferred_sub_lang().to_string();
                     let pref_audio = ui.global::<AppState>().get_preferred_audio_lang().to_string();
 
-                    let default_sub = if pref_sub == "Off" {
+                    let default_sub = if had_local_file_sub {
+                        prev_sel_sub
+                    } else if pref_sub == "Off" {
                         "off".into()
                     } else {
                         let sub_match = if pref_sub != "Default" {
@@ -4018,13 +4127,18 @@ fn make_playback_callbacks(
                     } else {
                         None
                     };
-                    let auto_sub_override: Option<SharedString> = if pref_sub != "Default" {
-                        Some(default_sub.clone())
-                    } else {
-                        None
-                    };
+                    let auto_sub_override: Option<SharedString> =
+                        if !had_local_file_sub && pref_sub != "Default" {
+                            Some(default_sub.clone())
+                        } else {
+                            None
+                        };
 
-                    let dur = p.duration_secs.max(1.0) as f64;
+                    let dur = if tech.duration_secs > 1.0 {
+                        tech.duration_secs
+                    } else {
+                        p.duration_secs.max(1.0) as f64
+                    };
                     let ratios: Vec<f32> = tech
                         .chapters
                         .iter()
@@ -4081,8 +4195,21 @@ fn make_playback_callbacks(
             let bp_end = bp.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_w.upgrade() {
-                    let autoplay = ui.global::<AppState>().get_autoplay_next();
-                    let cur_id = ui.global::<AppState>().get_player().media_id.to_string();
+                    let st = ui.global::<AppState>();
+                    let cur_p = st.get_player();
+                    // Honor Sleep Timer "End of Ep" by halting auto-play cleanly
+                    if cur_p.sleep_timer_label.as_str() == "End of Ep" {
+                        let mut p = cur_p;
+                        p.paused = true;
+                        p.hud_visible = true;
+                        p.up_next_visible = false;
+                        p.sleep_timer_label = "Off".into();
+                        p.status_text = "Sleep Timer: Stopped at end of episode".into();
+                        st.set_player(p);
+                        return;
+                    }
+                    let autoplay = st.get_autoplay_next();
+                    let cur_id = cur_p.media_id.to_string();
                     if autoplay && !cur_id.is_empty() {
                         if let Some(next_ep) = find_next_episode(&storage_end, &cur_id) {
                             start_builtin_playback(
@@ -4096,11 +4223,12 @@ fn make_playback_callbacks(
                             return;
                         }
                     }
-                    let mut p = ui.global::<AppState>().get_player();
+                    let mut p = st.get_player();
                     p.paused = true;
                     p.hud_visible = true;
+                    p.up_next_visible = false;
                     p.status_text = "Ended".into();
-                    ui.global::<AppState>().set_player(p);
+                    st.set_player(p);
                 }
             });
         }),
@@ -4201,6 +4329,8 @@ fn find_next_episode(storage: &Storage, current_media_id: &str) -> Option<MediaI
     eps.get(idx + 1).cloned()
 }
 
+static CRAWL_ACTIVE: AtomicBool = AtomicBool::new(false);
+
 fn spawn_crawl_task(
     ui_weak: Weak<AppWindow>,
     storage: Storage,
@@ -4209,13 +4339,19 @@ fn spawn_crawl_task(
     servers: Vec<ServerConfig>,
     crawl_control: crawler::CrawlControl,
 ) {
-    crawl_control.reset();
-    if let Some(ui) = ui_weak.upgrade() {
-        let st = ui.global::<AppState>();
-        st.set_is_crawling(true);
-        st.set_crawl_paused(false);
-        st.set_status_banner("Indexing servers...".into());
+    if CRAWL_ACTIVE.swap(true, Ordering::SeqCst) {
+        return;
     }
+    crawl_control.reset();
+    let ui_start = ui_weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = ui_start.upgrade() {
+            let st = ui.global::<AppState>();
+            st.set_is_crawling(true);
+            st.set_crawl_paused(false);
+            st.set_status_banner("Indexing servers...".into());
+        }
+    });
 
     rt.spawn(async move {
         let settings = storage.get_settings().unwrap_or_default();
@@ -4357,6 +4493,7 @@ fn spawn_crawl_task(
         // Wait for any in-flight live TMDB poster fetches to finish
         drop(batch_tx);
         let _ = live_worker.await;
+        CRAWL_ACTIVE.store(false, Ordering::SeqCst);
 
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = ui_weak.upgrade() {
@@ -4634,7 +4771,7 @@ fn refresh_ui_models(ui: &AppWindow, storage: &Storage, health: &ServerHealthMap
     let server_list = storage.list_servers().unwrap_or_default();
 
     let state = ui.global::<AppState>();
-    let server_filter = state.get_selected_server_filter().to_string();
+    let mut server_filter = state.get_selected_server_filter().to_string();
     let genre_filter = state.get_selected_genre_filter().to_string();
     let sort_mode = state.get_sort_mode().to_string();
     let unwatched_only = state.get_unwatched_only();
@@ -4642,6 +4779,12 @@ fn refresh_ui_models(ui: &AppWindow, storage: &Storage, health: &ServerHealthMap
     let mut filter_opts: Vec<SharedString> = vec!["All Servers".into()];
     for s in &server_list {
         filter_opts.push(s.name.clone().into());
+    }
+    if server_filter != "All Servers"
+        && !filter_opts.iter().any(|opt| opt.as_str() == server_filter)
+    {
+        server_filter = "All Servers".to_string();
+        state.set_selected_server_filter("All Servers".into());
     }
     state.set_server_filter_options(ModelRc::new(VecModel::from(filter_opts)));
 

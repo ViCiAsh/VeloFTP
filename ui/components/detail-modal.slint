@@ -209,6 +209,13 @@ export component DetailModal inherits Rectangle {
                                 root.fix-query = AppState.detail.title;
                                 root.manual-title = AppState.detail.title;
                                 root.manual-season = AppState.detail.is-show ? "\{AppState.detail.selected-season}" : "";
+                                root.manual-category = AppState.detail.category-badge == "ANIME"
+                                    ? "Anime"
+                                    : AppState.detail.category-badge == "SERIES"
+                                        ? "Series"
+                                        : AppState.detail.category-badge == "DOCU"
+                                            ? "Documentary"
+                                            : "Movie";
                                 AppState.detail.fix-match-open = !AppState.detail.fix-match-open;
                                 if AppState.detail.fix-match-open {
                                     Actions.fix-match-search(AppState.detail.title);
@@ -263,6 +270,13 @@ export component DetailModal inherits Rectangle {
                                 root.fix-query = AppState.detail.title;
                                 root.manual-title = AppState.detail.title;
                                 root.manual-season = AppState.detail.is-show ? "\{AppState.detail.selected-season}" : "";
+                                root.manual-category = AppState.detail.category-badge == "ANIME"
+                                    ? "Anime"
+                                    : AppState.detail.category-badge == "SERIES"
+                                        ? "Series"
+                                        : AppState.detail.category-badge == "DOCU"
+                                            ? "Documentary"
+                                            : "Movie";
                                 AppState.detail.fix-match-open = !AppState.detail.fix-match-open;
                                 if AppState.detail.fix-match-open {
                                     Actions.fix-match-search(AppState.detail.title);
@@ -290,7 +304,8 @@ export component DetailModal inherits Rectangle {
                 background: Theme.bg;
                 border-width: 1px;
                 border-color: Theme.border-strong;
-                height: 276px;
+                vertical-stretch: 1;
+                min-height: 220px;
                 clip: true;
 
                 VerticalLayout {
@@ -423,7 +438,7 @@ export component DetailModal inherits Rectangle {
             }
 
             // Multi-Source / Quality Version Picker for merged movies
-            if !AppState.detail.is-show && AppState.detail.versions.length > 1 : VerticalLayout {
+            if !AppState.detail.fix-match-open && !AppState.detail.is-show && AppState.detail.versions.length > 1 : VerticalLayout {
                 spacing: 8px;
                 vertical-stretch: 1;
 
@@ -481,7 +496,7 @@ export component DetailModal inherits Rectangle {
                 }
             }
 
-            if AppState.detail.is-show : VerticalLayout {
+            if !AppState.detail.fix-match-open && AppState.detail.is-show : VerticalLayout {
                 spacing: 10px;
                 vertical-stretch: 1;
 

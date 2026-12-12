@@ -28,7 +28,10 @@ pub async fn start_proxy(storage: Storage) -> Result<u16> {
 
     let state = Arc::new(ProxyState {
         storage,
-        http_client: Client::builder().build()?,
+        http_client: Client::builder()
+            .danger_accept_invalid_certs(true)
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .build()?,
     });
 
     let app = Router::new()
@@ -192,17 +195,27 @@ async fn stream_ftp(
         _ => known_size,
     };
 
-    let parsed_range = range_header
-        .as_deref()
-        .and_then(|r| parse_byte_range(r, total_size));
-
-    let (start, end, is_partial) = match parsed_range {
-        Some((s, e)) => (s, e, true),
+    let (start, end, is_partial) = match range_header.as_deref() {
+        Some(hdr) => match parse_byte_range(hdr, total_size) {
+            RangeParse::Valid(s, e) if total_size > 0 => (s, e, true),
+            RangeParse::Valid(s, _) => (s, u64::MAX, false),
+            RangeParse::Unsatisfiable => {
+                let mut rb = Response::builder().status(StatusCode::RANGE_NOT_SATISFIABLE);
+                if total_size > 0 {
+                    rb = rb.header(header::CONTENT_RANGE, format!("bytes */{total_size}"));
+                }
+                return rb
+                    .body(Body::empty())
+                    .unwrap_or_else(|_| StatusCode::RANGE_NOT_SATISFIABLE.into_response());
+            }
+            RangeParse::Invalid => (0, total_size.saturating_sub(1), false),
+        },
         None => (0, total_size.saturating_sub(1), false),
     };
 
     if start > 0 {
         if let Err(e) = ftp.resume_transfer(start as usize).await {
+            let _ = ftp.quit().await;
             return (
                 StatusCode::RANGE_NOT_SATISFIABLE,
                 format!("FTP REST failed: {e}"),
@@ -214,6 +227,7 @@ async fn stream_ftp(
     let data_stream = match ftp.retr_as_stream(remote_path).await {
         Ok(s) => s,
         Err(e) => {
+            let _ = ftp.quit().await;
             return (StatusCode::BAD_GATEWAY, format!("FTP RETR failed: {e}")).into_response();
         }
     };
@@ -230,7 +244,7 @@ async fn stream_ftp(
             HeaderValue::from_static("application/octet-stream"),
         );
 
-    let body = if total_size > 0 && end >= start {
+    let limit_len = if total_size > 0 && end >= start {
         let len = end - start + 1;
         builder = builder.header(header::CONTENT_LENGTH, len.to_string());
         if is_partial {
@@ -239,23 +253,55 @@ async fn stream_ftp(
                 format!("bytes {start}-{end}/{total_size}"),
             );
         }
-        Body::from_stream(ReaderStream::new(data_stream.take(len)))
+        Some(len)
     } else {
-        Body::from_stream(ReaderStream::new(data_stream))
+        None
     };
 
+    // Keep the FTP control connection (`ftp`) alive for the entire duration of the data stream
+    // so strict FTP servers (vsftpd, ProFTPD, FileZilla) do not RST the data transfer.
+    let (mut writer, reader) = tokio::io::duplex(256 * 1024);
+    tokio::spawn(async move {
+        let mut data_stream = data_stream;
+        let _ = if let Some(len) = limit_len {
+            let mut limited = (&mut data_stream).take(len);
+            tokio::io::copy(&mut limited, &mut writer).await
+        } else {
+            tokio::io::copy(&mut data_stream, &mut writer).await
+        };
+        drop(writer);
+        drop(data_stream);
+        let _ = ftp.quit().await;
+    });
+
     builder
-        .body(body)
+        .body(Body::from_stream(ReaderStream::new(reader)))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-fn parse_byte_range(header: &str, total_size: u64) -> Option<(u64, u64)> {
-    let spec = header.strip_prefix("bytes=")?.split(',').next()?.trim();
-    let (start_s, end_s) = spec.split_once('-')?;
+enum RangeParse {
+    Valid(u64, u64),
+    Unsatisfiable,
+    Invalid,
+}
+
+fn parse_byte_range(header: &str, total_size: u64) -> RangeParse {
+    let Some(spec) = header
+        .strip_prefix("bytes=")
+        .and_then(|s| s.split(',').next())
+        .map(|s| s.trim())
+    else {
+        return RangeParse::Invalid;
+    };
+    let Some((start_s, end_s)) = spec.split_once('-') else {
+        return RangeParse::Invalid;
+    };
     if start_s.is_empty() {
-        return None;
+        return RangeParse::Invalid;
     }
-    let start: u64 = start_s.parse().ok()?;
+    let Ok(start) = start_s.parse::<u64>() else {
+        return RangeParse::Invalid;
+    };
     let end = if end_s.is_empty() {
         if total_size > 0 {
             total_size - 1
@@ -263,10 +309,21 @@ fn parse_byte_range(header: &str, total_size: u64) -> Option<(u64, u64)> {
             u64::MAX
         }
     } else {
-        end_s.parse().ok()?
+        let Ok(e) = end_s.parse::<u64>() else {
+            return RangeParse::Invalid;
+        };
+        e
     };
     if total_size > 0 && start >= total_size {
-        return None;
+        return RangeParse::Unsatisfiable;
     }
-    Some((start, end.min(if total_size > 0 { total_size - 1 } else { end })))
+    if end < start {
+        return RangeParse::Unsatisfiable;
+    }
+    let clamped_end = if total_size > 0 {
+        end.min(total_size - 1)
+    } else {
+        end
+    };
+    RangeParse::Valid(start, clamped_end)
 }

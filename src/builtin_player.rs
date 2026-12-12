@@ -35,6 +35,7 @@ pub struct ChapterMarker {
 #[derive(Debug, Clone)]
 pub struct MediaTechInfo {
     pub badge: String,
+    pub duration_secs: f64,
     pub audio_tracks: Vec<TrackChoice>,
     pub subtitle_tracks: Vec<TrackChoice>,
     pub chapters: Vec<ChapterMarker>,
@@ -58,7 +59,11 @@ struct SessionState {
     src_height: u32,
     width: u32,
     height: u32,
+    probed: bool,
+    video_stream_idx: usize,
     has_audio: bool,
+    audio_active: bool,
+    last_position_secs: f64,
     audio_track_count: usize,
     selected_audio_idx: usize,
     stereo_mode: u8, // 0 = 2D, 1 = 3D SBS -> 2D, 2 = 3D OU -> 2D
@@ -103,7 +108,11 @@ impl BuiltinPlayer {
                 src_height: 1080,
                 width: 1920,
                 height: 1080,
+                probed: false,
+                video_stream_idx: 0,
                 has_audio: true,
+                audio_active: false,
+                last_position_secs: 0.0,
                 audio_track_count: 0,
                 selected_audio_idx: 0,
                 stereo_mode: 0,
@@ -203,7 +212,10 @@ impl BuiltinPlayer {
                 st.src_height = probe.src_height;
                 st.width = probe.width;
                 st.height = probe.height;
+                st.probed = probe.probed;
+                st.video_stream_idx = probe.video_stream_idx;
                 st.has_audio = probe.has_audio;
+                st.last_position_secs = start_at_secs.max(0.0);
                 st.audio_track_count = probe.audio_tracks.len();
                 st.chapters = probe.chapters.clone();
                 st.selected_sub_id = default_sub.clone();
@@ -214,6 +226,7 @@ impl BuiltinPlayer {
 
             (callbacks.on_tracks)(MediaTechInfo {
                 badge: probe.tech_badge.clone(),
+                duration_secs: probe.duration_secs,
                 audio_tracks: probe.audio_tracks,
                 subtitle_tracks: probe.subtitle_tracks,
                 chapters: probe.chapters,
@@ -451,9 +464,13 @@ impl BuiltinPlayer {
 
     pub fn current_position_secs(&self) -> f64 {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let samples = st.audio_samples_played.load(Ordering::Relaxed);
-        let raw_elapsed = samples as f64 / (SAMPLE_RATE as f64 * CHANNELS as f64);
-        st.base_seek_secs + raw_elapsed * st.speed
+        if st.audio_active {
+            let samples = st.audio_samples_played.load(Ordering::Relaxed);
+            let raw_elapsed = samples as f64 / (SAMPLE_RATE as f64 * CHANNELS as f64);
+            st.base_seek_secs + raw_elapsed * st.speed
+        } else {
+            st.last_position_secs
+        }
     }
 
     pub fn next_chapter_secs(&self) -> Option<f64> {
@@ -629,15 +646,20 @@ fn spawn_subtitle_loader(
 fn start_streams(
     state_arc: Arc<Mutex<SessionState>>,
     generation: u64,
-    seek_secs: f64,
+    initial_seek_secs: f64,
     callbacks: &PlaybackCallbacks,
 ) -> Result<()> {
+    let mut seek_secs = initial_seek_secs;
+
+    'restart: loop {
     let (
         url,
         src_width,
         src_height,
         width,
         height,
+        probed,
+        video_stream_idx,
         duration_secs,
         has_audio,
         audio_idx,
@@ -651,11 +673,14 @@ fn start_streams(
         cues_ref,
         last_frame_ref,
     ) = {
-        let st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
         if st.generation != generation {
             return Ok(());
         }
         st.audio_samples_played.store(0, Ordering::Relaxed);
+        st.audio_active = false;
+        st.base_seek_secs = seek_secs;
+        st.last_position_secs = seek_secs;
         let eff_vol = if st.muted { 0.0 } else { st.volume };
         (
             st.url.clone(),
@@ -663,6 +688,8 @@ fn start_streams(
             st.src_height,
             st.width,
             st.height,
+            st.probed,
+            st.video_stream_idx,
             st.duration_secs,
             st.has_audio,
             st.selected_audio_idx,
@@ -680,6 +707,7 @@ fn start_streams(
 
     let seek_arg = format!("{seek_secs:.3}");
 
+    let mut audio_active = false;
     if has_audio {
         let mut acmd = Command::new(resolve_bundled_tool("ffmpeg"));
         configure_no_window(&mut acmd);
@@ -726,13 +754,17 @@ fn start_streams(
                     let mut st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
                     if st.generation != generation {
                         let _ = achild.kill();
+                        let _ = achild.wait();
                         return Ok(());
                     }
                     st.audio_child = Some(achild);
                     st.audio_player = Some(player);
                     st._sink_handle = Some(sink_handle);
+                    st.audio_active = true;
+                    audio_active = true;
                 } else {
                     let _ = achild.kill();
+                    let _ = achild.wait();
                 }
             }
         }
@@ -743,11 +775,12 @@ fn start_streams(
     let vf_opt = match stereo_mode {
         1 => Some(format!("crop=iw/2:ih:0:0,scale={width}:{height}:flags=lanczos")),
         2 => Some(format!("crop=iw:ih/2:0:0,scale={width}:{height}:flags=lanczos")),
-        _ if width != src_width || height != src_height => {
+        _ if !probed || width != src_width || height != src_height => {
             Some(format!("scale={width}:{height}:flags=lanczos"))
         }
         _ => None, // Native 1:1 resolution (e.g. 1080p) — zero rescaling blur
     };
+    let vmap = format!("0:v:{video_stream_idx}");
     vcmd.args(["-loglevel", "error", "-ss", &seek_arg]);
     if hw_accel {
         vcmd.args(["-hwaccel", "auto"]);
@@ -756,7 +789,7 @@ fn start_streams(
         "-i",
         &url,
         "-map",
-        "0:v:0",
+        &vmap,
         "-an",
         "-sws_flags",
         "lanczos+accurate_rnd+full_chroma_int",
@@ -788,6 +821,7 @@ fn start_streams(
         let mut st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
         if st.generation != generation {
             let _ = vchild.kill();
+            let _ = vchild.wait();
             return Ok(());
         }
         st.video_child = Some(vchild);
@@ -826,7 +860,7 @@ fn start_streams(
         let frame_media_pts = frame_idx as f64 / TARGET_FPS;
         frame_idx += 1;
 
-        let media_clock = if has_audio {
+        let media_clock = if audio_active {
             let samples = samples_counter.load(Ordering::Relaxed);
             let wall_audio = samples as f64 / (SAMPLE_RATE as f64 * CHANNELS as f64);
             wall_audio * speed
@@ -856,7 +890,8 @@ fn start_streams(
             }
             let current_pos = seek_secs + media_clock;
             let (sub_on, sub_delay, ab_loop_back) = {
-                let st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+                let mut st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+                st.last_position_secs = current_pos;
                 let ab_back = match (st.ab_start, st.ab_end) {
                     (Some(a), Some(b)) if current_pos >= b => Some(a),
                     _ => None,
@@ -870,9 +905,9 @@ fn start_streams(
                         return Ok(());
                     }
                     kill_children(&mut st);
-                    st.base_seek_secs = a_secs;
                 }
-                return start_streams(state_arc, generation, a_secs, callbacks);
+                seek_secs = a_secs;
+                continue 'restart;
             }
             let sub_line = if sub_on {
                 let cues = cues_ref.lock().unwrap_or_else(|e| e.into_inner());
@@ -885,17 +920,23 @@ fn start_streams(
     }
 
     let should_loop = {
-        let st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
-        st.generation == generation && st.loop_playback
+        let mut st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+        let lp = st.generation == generation && st.loop_playback;
+        if lp {
+            kill_children(&mut st);
+        }
+        lp
     };
 
     if should_loop {
-        let _ = start_streams(state_arc, generation, 0.0, callbacks);
+        seek_secs = 0.0;
+        continue 'restart;
     } else if state_arc.lock().unwrap_or_else(|e| e.into_inner()).generation == generation {
         (callbacks.on_ended)();
     }
 
-    Ok(())
+    return Ok(());
+    }
 }
 
 struct ProbeInfo {
@@ -904,6 +945,8 @@ struct ProbeInfo {
     src_height: u32,
     width: u32,
     height: u32,
+    probed: bool,
+    video_stream_idx: usize,
     has_audio: bool,
     tech_badge: String,
     audio_tracks: Vec<TrackChoice>,
@@ -929,6 +972,8 @@ impl ProbeInfo {
             src_height: 1080,
             width: 1920,
             height: 1080,
+            probed: false,
+            video_stream_idx: 0,
             has_audio: true,
             tech_badge: "HD Stream".to_string(),
             audio_tracks: vec![TrackChoice {
@@ -1044,6 +1089,8 @@ fn probe_media(url: &str, sidecar_url: Option<&str>) -> Result<ProbeInfo> {
         });
     }
 
+    let mut video_ord = 0usize;
+    let mut video_stream_idx = 0usize;
     let mut audio_ord = 0usize;
     let mut sub_ord = 0usize;
 
@@ -1081,14 +1128,17 @@ fn probe_media(url: &str, sidecar_url: Option<&str>) -> Result<ProbeInfo> {
                             src_w = w;
                             src_h = h;
                             vcodec = codec;
+                            video_stream_idx = video_ord;
                             found_primary_video = true;
                         } else if !found_primary_video && (w > src_w || src_w == 1920) {
                             src_w = w;
                             src_h = h;
                             vcodec = codec;
+                            video_stream_idx = video_ord;
                         }
                     }
                 }
+                video_ord += 1;
             }
             Some("audio") => {
                 let ch = s.channels.map(|c| format!("{c}ch")).unwrap_or_default();
@@ -1162,6 +1212,8 @@ fn probe_media(url: &str, sidecar_url: Option<&str>) -> Result<ProbeInfo> {
         src_height: src_h,
         width: w,
         height: h,
+        probed: true,
+        video_stream_idx,
         has_audio,
         tech_badge,
         audio_tracks,

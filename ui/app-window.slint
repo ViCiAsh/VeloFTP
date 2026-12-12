@@ -1731,25 +1731,29 @@ export component AppWindow inherits Window {
                                     variant: "primary";
                                     btn-height: 38px;
                                     clicked => {
-                                        Actions.save-server(
-                                            root.editing-srv-id,
-                                            root.srv-name,
-                                            root.srv-kind,
-                                            root.srv-host,
-                                            root.srv-port,
-                                            root.srv-user,
-                                            root.srv-pass,
-                                            root.srv-root,
-                                            root.srv-excludes
-                                        );
-                                        root.editing-srv-id = "";
-                                        root.srv-name = "";
-                                        root.srv-host = "";
-                                        root.srv-port = "";
-                                        root.srv-user = "";
-                                        root.srv-pass = "";
-                                        root.srv-root = "/";
-                                        root.srv-excludes = "Games, Software, Samples, Extras";
+                                        if root.srv-host != "" {
+                                            Actions.save-server(
+                                                root.editing-srv-id,
+                                                root.srv-name,
+                                                root.srv-kind,
+                                                root.srv-host,
+                                                root.srv-port,
+                                                root.srv-user,
+                                                root.srv-pass,
+                                                root.srv-root,
+                                                root.srv-excludes
+                                            );
+                                            root.editing-srv-id = "";
+                                            root.srv-name = "";
+                                            root.srv-host = "";
+                                            root.srv-port = "";
+                                            root.srv-user = "";
+                                            root.srv-pass = "";
+                                            root.srv-root = "/";
+                                            root.srv-excludes = "Games, Software, Samples, Extras";
+                                        } else {
+                                            Actions.save-server("", "", root.srv-kind, "", "", "", "", "", "");
+                                        }
                                     }
                                 }
                             }
@@ -2617,11 +2621,13 @@ export component AppWindow inherits Window {
                         StyledToggle {
                             label: "Auto-open Windows default external player when supported";
                             checked <=> AppState.auto-launch-windows-default;
+                            toggled => { Actions.save-all-settings(); }
                         }
 
                         StyledToggle {
                             label: "Auto-play next episode in Built-in Player";
                             checked <=> AppState.autoplay-next;
+                            toggled => { Actions.save-all-settings(); }
                         }
 
                         StyledToggle {
@@ -2673,10 +2679,10 @@ export component AppWindow inherits Window {
 
                             FlexboxLayout {
                                 spacing: 6px;
-                                for d in [2, 3, 5, 7, 10] : ChoicePill {
+                                for d in [2, 3, 5, 8, 10, 12] : ChoicePill {
                                     label: "\{d} Levels";
                                     active: AppState.max-crawl-depth == d;
-                                    clicked => { AppState.max-crawl-depth = d; }
+                                    clicked => { AppState.max-crawl-depth = d; Actions.save-all-settings(); }
                                 }
                             }
                         }
@@ -3216,12 +3222,12 @@ export component AppWindow inherits Window {
         height: 100%;
     }
 
-    // Frameless edge resize handles (pure Slint, active only when windowed & not in player)
-    if !AppState.win-maximized && !AppState.player.open : TouchArea {
+    // Frameless edge resize handles (pure Slint, active when windowed or in PiP mode)
+    if !AppState.win-maximized && (!AppState.player.open || AppState.player.pip-mode) : TouchArea {
         x: parent.width - 5px;
         y: 58px;
         width: 5px;
-        height: parent.height - 68px;
+        height: Math.max(0px, parent.height - 68px);
         mouse-cursor: ew-resize;
         moved => {
             if self.pressed {
@@ -3230,10 +3236,10 @@ export component AppWindow inherits Window {
         }
     }
 
-    if !AppState.win-maximized && !AppState.player.open : TouchArea {
+    if !AppState.win-maximized && (!AppState.player.open || AppState.player.pip-mode) : TouchArea {
         x: 10px;
         y: parent.height - 5px;
-        width: parent.width - 20px;
+        width: Math.max(0px, parent.width - 20px);
         height: 5px;
         mouse-cursor: ns-resize;
         moved => {
@@ -3243,7 +3249,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    if !AppState.win-maximized && !AppState.player.open : TouchArea {
+    if !AppState.win-maximized && (!AppState.player.open || AppState.player.pip-mode) : TouchArea {
         x: parent.width - 10px;
         y: parent.height - 10px;
         width: 10px;

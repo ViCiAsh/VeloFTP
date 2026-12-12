@@ -289,10 +289,14 @@ fn parse_directory_links(dir_url: &Url, html: &str) -> Vec<RemoteEntry> {
             continue;
         }
 
-        // Detect directories even on servers that omit the trailing '/' (e.g. H5AI, Caddy, custom indexes)
+        // Detect directories even on servers that omit the trailing '/' (e.g. H5AI, Caddy, custom indexes),
+        // without misclassifying files that have unknown extensions (e.g. .opus, .md5, .part).
+        let has_file_ext = crate::parser::extension_of(&name)
+            .map(|ext| (2..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()))
+            .unwrap_or(false);
         let is_dir = resolved.path().ends_with('/')
             || link_text.ends_with('/')
-            || !is_known_non_dir_file(&name);
+            || (!has_file_ext && !is_known_non_dir_file(&name));
 
         let full_url = if is_dir && !resolved.path().ends_with('/') {
             let mut u = resolved.clone();

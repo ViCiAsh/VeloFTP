@@ -64,23 +64,29 @@ where
         .filter(|s| !s.is_empty())
         .collect();
 
-    // Seed parent_folders from the server's base URL / root path so even direct
-    // subfolder URLs (e.g. ".../Anime & Cartoon TV Series/86/") carry full folder context.
+    // Seed parent_folders from BOTH the server's base URL path AND root_path so
+    // servers like "http://172.16.50.7" with root_path "/Anime/Demon Slayer" carry full folder context.
     let initial_parents: Vec<String> = {
-        let raw_path = if let Ok(parsed_url) = url::Url::parse(&server.host_or_url) {
-            parsed_url.path().to_string()
-        } else {
-            start_path.to_string()
-        };
-        raw_path
-            .split('/')
-            .filter(|seg| !seg.is_empty())
-            .map(|seg| {
-                percent_encoding::percent_decode_str(seg)
+        let mut segs: Vec<String> = Vec::new();
+        if let Ok(parsed_url) = url::Url::parse(&server.host_or_url) {
+            for seg in parsed_url.path().split('/').filter(|s| !s.is_empty()) {
+                let dec = percent_encoding::percent_decode_str(seg)
                     .decode_utf8_lossy()
-                    .to_string()
-            })
-            .collect()
+                    .to_string();
+                if !dec.is_empty() {
+                    segs.push(dec);
+                }
+            }
+        }
+        for seg in start_path.split('/').filter(|s| !s.is_empty()) {
+            let dec = percent_encoding::percent_decode_str(seg)
+                .decode_utf8_lossy()
+                .to_string();
+            if !dec.is_empty() && segs.last().map(|s| s != &dec).unwrap_or(true) {
+                segs.push(dec);
+            }
+        }
+        segs
     };
 
     let mut queue: VecDeque<(String, usize, Vec<String>)> = VecDeque::new();

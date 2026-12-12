@@ -65,7 +65,7 @@ export component OnboardingModal inherits Rectangle {
     private property <string> srv-pass: "";
     private property <bool> server-added: false;
 
-    visible: root.open;
+    visible: self.opacity > 0.01;
     background: #000000B8;
     opacity: root.open ? 1.0 : 0.0;
 
@@ -76,7 +76,7 @@ export component OnboardingModal inherits Rectangle {
 
     Rectangle {
         width: Math.min(parent.width - 48px, 600px);
-        height: card-layout.preferred-height;
+        height: Math.min(parent.height - 32px, card-layout.preferred-height);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         border-radius: Theme.radius-lg;
@@ -474,6 +474,10 @@ export component OnboardingModal inherits Rectangle {
                                     "Games, Software, Samples, Extras"
                                 );
                                 root.server-added = true;
+                                root.srv-name = "";
+                                root.srv-host = "";
+                                root.srv-user = "";
+                                root.srv-pass = "";
                             }
                             root.step = 2;
                         }
@@ -487,6 +491,11 @@ export component OnboardingModal inherits Rectangle {
                         btn-height: 36px;
                         clicked => {
                             root.step = 0;
+                            root.server-added = false;
+                            root.srv-name = "";
+                            root.srv-host = "";
+                            root.srv-user = "";
+                            root.srv-pass = "";
                             Actions.complete-onboarding();
                         }
                     }

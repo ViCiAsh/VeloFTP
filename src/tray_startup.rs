@@ -137,6 +137,12 @@ pub fn set_windows_startup(enabled: bool) -> Result<()> {
         .collect();
     let value_name: Vec<u16> = "VeloFTP\0".encode_utf16().collect();
 
+    let exe_opt = if enabled {
+        Some(std::env::current_exe()?)
+    } else {
+        None
+    };
+
     let mut hkey: Hkey = std::ptr::null_mut();
     let open_res = unsafe {
         RegOpenKeyExW(
@@ -151,8 +157,7 @@ pub fn set_windows_startup(enabled: bool) -> Result<()> {
         return Err(anyhow!("Failed to open Windows Run key (code {open_res})"));
     }
 
-    let res = if enabled {
-        let exe = std::env::current_exe()?;
+    let res = if let Some(exe) = exe_opt {
         let cmd_str = format!("\"{}\"\0", exe.display());
         let wide: Vec<u16> = cmd_str.encode_utf16().collect();
         let byte_len = (wide.len() * 2) as u32;

@@ -440,7 +440,10 @@ impl Storage {
         let mut out = Vec::new();
         for entry in table.iter()? {
             let (_, val) = entry?;
-            out.push(serde_json::from_slice(val.value())?);
+            match serde_json::from_slice::<T>(val.value()) {
+                Ok(parsed) => out.push(parsed),
+                Err(e) => tracing::warn!("Skipping corrupt database entry: {e}"),
+            }
         }
         Ok(out)
     }
