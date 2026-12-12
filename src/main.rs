@@ -63,15 +63,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let toast_epoch = Arc::new(AtomicI64::new(0));
 
     let ui = AppWindow::new()?;
-    // Maximize once the OS window handle is mapped (works reliably across 1080p, 2K, 4K)
-    {
-        let ui_max = ui.as_weak();
-        Timer::single_shot(Duration::from_millis(25), move || {
-            if let Some(ui) = ui_max.upgrade() {
-                ui.window().set_maximized(true);
-            }
-        });
-    }
 
     // Initial settings, theme & player state
     {
@@ -1699,9 +1690,44 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
+    ui.show()?;
+    ui.window().set_maximized(true);
+    {
+        let ui_max = ui.as_weak();
+        Timer::single_shot(Duration::from_millis(100), move || {
+            if let Some(ui) = ui_max.upgrade() {
+                ui.window().set_maximized(true);
+            }
+            maximize_app_window_os();
+        });
+    }
     ui.run()?;
     builtin_player.stop();
     Ok(())
+}
+
+fn maximize_app_window_os() {
+    #[cfg(target_os = "windows")]
+    {
+        const SW_MAXIMIZE: i32 = 3;
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn FindWindowW(class_name: *const u16, window_name: *const u16) -> *mut std::ffi::c_void;
+            fn GetWindowThreadProcessId(hwnd: *mut std::ffi::c_void, process_id: *mut u32) -> u32;
+            fn ShowWindow(hwnd: *mut std::ffi::c_void, n_cmd_show: i32) -> i32;
+        }
+        let title: Vec<u16> = "VeloFTP\0".encode_utf16().collect();
+        unsafe {
+            let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+            if !hwnd.is_null() {
+                let mut pid: u32 = 0;
+                GetWindowThreadProcessId(hwnd, &mut pid as *mut u32);
+                if pid == std::process::id() {
+                    ShowWindow(hwnd, SW_MAXIMIZE);
+                }
+            }
+        }
+    }
 }
 
 fn load_live_browser_dir(
