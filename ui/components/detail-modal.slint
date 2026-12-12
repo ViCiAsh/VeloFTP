@@ -497,7 +497,7 @@ export component DetailModal inherits Rectangle {
                     }
 
                     for s in AppState.detail.seasons : AppButton {
-                        label: "Season \{s}";
+                        label: s == 0 ? "Movies & Specials" : "Season \{s}";
                         variant: AppState.detail.selected-season == s ? "primary" : "ghost";
                         btn-height: 30px;
                         clicked => { Actions.select-season(s); }

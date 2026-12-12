@@ -3,7 +3,8 @@ use regex::Regex;
 use std::sync::OnceLock;
 
 const VIDEO_EXTENSIONS: &[&str] = &[
-    "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "ts", "mpg", "mpeg",
+    "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "ts", "m2ts", "mts", "mpg", "mpeg",
+    "mpeg4", "vob", "ogm", "ogv", "3gp", "divx", "rmvb", "rm", "asf", "f4v", "mxf",
 ];
 
 const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "vtt", "ass", "ssa"];
@@ -43,29 +44,40 @@ pub struct ParsedMedia {
 fn sxxexx_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)(?:^|[.\s_\-\[])s(\d{1,2})[\s._-]*e(\d{1,3})(?:[.\s_\-\]]|$)").ok()
+        Regex::new(r"(?i)(?:^|[.\s_\-\[\(])(?:s(\d{1,2})[\s._-]*e(?:p)?(\d{1,4})|season[\s._-]*(\d{1,2})[\s._-]+e(?:p|pisode)?[\s._-]*(\d{1,4}))").ok()
     })
     .as_ref()
 }
 
 fn nxnn_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)(?:^|[.\s_\-])(\d{1,2})x(\d{1,3})(?:[.\s_\-]|$)").ok())
+    RE.get_or_init(|| Regex::new(r"(?i)(?:^|[.\s_\-\[\(])(\d{1,2})x(\d{1,3})(?:[.\s_\-\]\)]|$)").ok())
         .as_ref()
 }
 
 fn fansub_ep_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"^\[([^\]]+)\]\s*(.+?)\s*-\s*(\d{1,4})(?:v\d)?\s*(?:[\[\(]|$)").ok()
+        Regex::new(r"^\[([^\]]+)\]\s*(.+?)\s*[-–—]\s*(\d{1,4})(?:v\d)?\s*(?:[\[\(._\s-]|$)").ok()
+    })
+    .as_ref()
+}
+
+/// Unbracketed "Show Name - 001 [1080p]" or "Show Name - 12" inside anime/series folders
+fn dash_ep_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^(.+?)\s+[-–—]\s+(\d{1,4})(?:v\d)?(?:\s*[\[\(.\s_-]|$)").ok()
     })
     .as_ref()
 }
 
 fn season_folder_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)season[\s._-]*(\d{1,2})").ok())
-        .as_ref()
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:season[\s._-]*(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)\s+season|\bs(\d{1,2})\b)").ok()
+    })
+    .as_ref()
 }
 
 /// Matches a folder whose entire name is just a season container (e.g. "Season 1", "S02", "Season 01 [1080p]"),
@@ -73,7 +85,25 @@ fn season_folder_re() -> Option<&'static Regex> {
 fn pure_season_folder_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)^(?:season[\s._-]*|s)\d{1,2}(?:[\s._-]*(?:complete|full|part[\s._-]*\d+|\[[^\]]*\]|\([^)]*\)))*$").ok()
+        Regex::new(r"(?i)^(?:season[\s._-]*|s)\d{1,2}(?:[\s._-]*(?:complete|full|part[\s._-]*\d+|cour[\s._-]*\d+|\[[^\]]*\]|\([^)]*\)))*$").ok()
+    })
+    .as_ref()
+}
+
+/// Matches a folder whose entire name is a show-companion Specials/Movies/OVA container
+fn pure_specials_folder_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)^(?:movies?|films?|ovas?|oads?|specials?|extras?|bonus|season[\s._-]*0+|s00?)(?:[\s._-]*(?:&|and)?[\s._-]*(?:movies?|ovas?|specials?|extras?|\[[^\]]*\]|\([^)]*\)))*$").ok()
+    })
+    .as_ref()
+}
+
+/// Matches trailing companion markers on a show folder name: e.g. "Attack on Titan Movies", "Naruto OVA", "Bleach Specials"
+fn trailing_companion_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)[\s._:-]+(?:movies?(?:\s+collection)?|films?|ovas?|oads?|specials?|extras?)\s*$").ok()
     })
     .as_ref()
 }
@@ -81,7 +111,7 @@ fn pure_season_folder_re() -> Option<&'static Regex> {
 fn ep_only_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)(?:^|[.\s_\-])e(?:p|pisode)?[\s._-]*(\d{1,3})(?:[.\s_\-]|$)").ok()
+        Regex::new(r"(?i)(?:^|[.\s_\-\[\(])(?:e(?:p|pisode)?|ova|sp|special|#)[\s._-]*(\d{1,4})(?:[.\s_\-\]\)]|$)").ok()
     })
     .as_ref()
 }
@@ -116,15 +146,15 @@ fn junk_tail_re() -> Option<&'static Regex> {
     .as_ref()
 }
 
-/// Matches episode filenames that start with a leading episode number:
-/// e.g. "00 - Pilot", "001 Puss Gets the Boot", "001-Ordinary Academy Life", "01. Episode"
+/// Matches episode filenames that start with a leading episode number (including bare numbers like "01", "001", "12v2"):
+/// e.g. "00 - Pilot", "001 Puss Gets the Boot", "001-Ordinary Academy Life", "01. Episode", "01", "01v2"
 fn leading_ep_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^(\d{1,4})(?:\s*[-._–—:]\s*|\s+)(.+)$").ok())
+    RE.get_or_init(|| Regex::new(r"^(\d{1,4})(?:v\d)?(?:(?:\s*[-._–—:]\s*|\s+).*)?$").ok())
         .as_ref()
 }
 
-/// Matches parenthetical TV/Anime folder suffixes like "(TV Series 1940–1967)", "(TV Cartoon 2021-2022)", "(2014)"
+/// Matches parenthetical TV/Anime folder suffixes like "(TV Series 1940–1967)", "(TV Cartoon 2021-2022)", "(2014)", "(Complete)"
 fn folder_paren_meta_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
@@ -144,13 +174,14 @@ fn alpha_bucket_re() -> Option<&'static Regex> {
         .as_ref()
 }
 
-/// Extracts trailing season/part markers from a folder or show title:
-/// e.g. "Attack on Titan Season 2", "Demon Slayer S03", "86 Part 2", "Overlord 2nd Season"
+/// Extracts trailing season/part/Roman-numeral markers from a folder or show title:
+/// e.g. "Attack on Titan Season 2", "Demon Slayer S03", "86 Part 2", "Overlord 2nd Season",
+/// "Attack on Titan The Final Season Part 2", "Overlord III"
 fn trailing_season_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)(?:[\s._:-]+(?:season|s|part|cour)[\s._-]*(\d{1,2})|[\s._:-]+(\d{1,2})(?:st|nd|rd|th)\s+season)\s*$",
+            r"(?i)(?:[\s._:-]+(?:season|s|part|cour)[\s._-]*(\d{1,2})(?:[\s._:-]+(?:part|cour)[\s._-]*\d{1,2})?|[\s._:-]+(\d{1,2})(?:st|nd|rd|th)\s+season(?:[\s._:-]+(?:part|cour)[\s._-]*\d{1,2})?|[\s._:-]+(?:the\s+)?final\s+season(?:[\s._:-]+(?:part|cour)[\s._-]*\d{1,2})?|[\s._:-]+(II|III|IV|V))\s*$",
         )
         .ok()
     })
@@ -158,7 +189,8 @@ fn trailing_season_re() -> Option<&'static Regex> {
 }
 
 pub fn normalize_group_key(title: &str) -> String {
-    title
+    let expanded = title.replace('&', " and ");
+    expanded
         .chars()
         .map(|c| {
             if c.is_alphanumeric() {
@@ -173,6 +205,86 @@ pub fn normalize_group_key(title: &str) -> String {
         .join(" ")
 }
 
+fn extract_season_from_folder(folder: &str) -> Option<u16> {
+    if let Some(caps) = season_folder_re().and_then(|re| re.captures(folder)) {
+        return caps
+            .get(1)
+            .or_else(|| caps.get(2))
+            .or_else(|| caps.get(3))
+            .and_then(|m| m.as_str().parse::<u16>().ok());
+    }
+    None
+}
+
+/// Detects if this file sits inside a show's companion Movies / OVA / Specials folder:
+/// - Either a subfolder like `Demon Slayer / Movies / Mugen Train.mkv` or `Naruto / OVA / Ep1.mkv`
+/// - Or a named companion folder like `Attack on Titan Movies / Crimson Bow.mkv` (NOT generic roots like `English Movies` or `Anime Movies`)
+fn detect_companion_show_folder(parent_folders: &[String]) -> Option<String> {
+    let last = parent_folders.last()?;
+    // Case 1: Subfolder is pure "Movies" / "OVA" / "Specials" / "Season 0" AND there is a real show folder above it
+    if pure_specials_folder_re().map(|re| re.is_match(last.trim())).unwrap_or(false) {
+        if parent_folders.len() >= 2 {
+            if let Some(show_folder) = find_show_folder(&parent_folders[..parent_folders.len() - 1]) {
+                return Some(show_folder);
+            }
+        }
+        return None;
+    }
+
+    // Case 2: Folder itself is "<Show Name> Movies" / "<Show Name> OVA" / "<Show Name> Specials"
+    // (Exclude generic category roots like "English Movies", "Hindi Movies", "3D Movies", "Anime Movies", etc.)
+    if !is_generic_container_folder(last) {
+        let trimmed = last.trim();
+        let cleaned = bracket_tag_re()
+            .map(|re| re.replace_all(trimmed, "").to_string())
+            .unwrap_or_else(|| trimmed.to_string());
+        if let Some(m) = trailing_companion_re().and_then(|re| re.find(&cleaned)) {
+            let prefix = cleaned[..m.start()].trim();
+            let prefix_low = prefix.to_ascii_lowercase();
+            let is_generic_prefix = prefix.is_empty()
+                || matches!(
+                    prefix_low.as_str(),
+                    "english"
+                        | "hindi"
+                        | "bangla"
+                        | "bengali"
+                        | "tamil"
+                        | "telugu"
+                        | "korean"
+                        | "japanese"
+                        | "chinese"
+                        | "spanish"
+                        | "french"
+                        | "bollywood"
+                        | "hollywood"
+                        | "south indian"
+                        | "dual audio"
+                        | "3d"
+                        | "4k"
+                        | "hd"
+                        | "uhd"
+                        | "1080p"
+                        | "720p"
+                        | "anime"
+                        | "animation"
+                        | "animated"
+                        | "cartoon"
+                        | "documentary"
+                        | "foreign"
+                        | "classic"
+                        | "old"
+                        | "new"
+                        | "latest"
+                        | "all"
+                );
+            if !is_generic_prefix {
+                return Some(prefix.to_string());
+            }
+        }
+    }
+    None
+}
+
 pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> ParsedMedia {
     let stem = match file_name.rfind('.') {
         Some(idx) => &file_name[..idx],
@@ -185,21 +297,32 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
     let folder_hint = detect_folder_category(parent_folders);
     let is_anime_group = anime_group_re().map(|re| re.is_match(stem)).unwrap_or(false);
 
-    // 0. Check fansub anime format: "[SubsPlease] Solo Leveling - 05 (1080p) [ABCD].mkv"
+    let folder_season = parent_folders
+        .iter()
+        .rev()
+        .find_map(|f| extract_season_from_folder(f));
+    let companion_show = detect_companion_show_folder(parent_folders);
+
+    // 0. Check fansub anime format: "[SubsPlease] Solo Leveling 2nd Season - 05 (1080p) [ABCD].mkv"
     if let Some(caps) = fansub_ep_re().and_then(|re| re.captures(stem)) {
         let raw_title = caps.get(2).map(|m| m.as_str()).unwrap_or(stem);
         let ep: Option<u16> = caps.get(3).and_then(|m| m.as_str().parse().ok());
-        let season = parent_folders
-            .iter()
-            .rev()
-            .find_map(|f| season_folder_re().and_then(|re| re.captures(f)).and_then(|c| c.get(1)))
-            .and_then(|m| m.as_str().parse().ok())
-            .or(Some(1));
-        let title = clean_title(raw_title);
+        let (stripped_title, title_sn) = strip_trailing_season(raw_title);
+        let title = clean_title(if stripped_title.is_empty() {
+            raw_title
+        } else {
+            &stripped_title
+        });
+        let season = if companion_show.is_some() {
+            Some(0)
+        } else {
+            title_sn.or(folder_season).or(Some(1))
+        };
+        let norm = normalize_group_key(&title);
         return ParsedMedia {
             kind: MediaKind::Episode,
             category: MediaCategory::Anime,
-            tmdb_key: format!("tv:{}", title.to_lowercase()),
+            tmdb_key: format!("tv:{norm}"),
             title,
             year: None,
             season,
@@ -208,26 +331,44 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
         };
     }
 
-    // 1. Check for SxxExx or NxNN in filename
+    // 1. Check for SxxExx, Season X Episode Y, NxNN, or folder-guided episodes
     let mut season: Option<u16> = None;
     let mut episode: Option<u16> = None;
     let mut split_at: Option<usize> = None;
     let mut use_folder_title = false;
-
-    let folder_season = parent_folders
-        .iter()
-        .rev()
-        .find_map(|f| season_folder_re().and_then(|re| re.captures(f)).and_then(|c| c.get(1)))
-        .and_then(|m| m.as_str().parse::<u16>().ok());
+    let mut is_companion_movie = false;
 
     if let Some(caps) = sxxexx_re().and_then(|re| re.captures(stem)) {
-        season = caps.get(1).and_then(|m| m.as_str().parse().ok());
-        episode = caps.get(2).and_then(|m| m.as_str().parse().ok());
+        season = caps
+            .get(1)
+            .or_else(|| caps.get(3))
+            .and_then(|m| m.as_str().parse().ok());
+        episode = caps
+            .get(2)
+            .or_else(|| caps.get(4))
+            .and_then(|m| m.as_str().parse().ok());
         split_at = caps.get(0).map(|m| m.start());
     } else if let Some(caps) = nxnn_re().and_then(|re| re.captures(stem)) {
         season = caps.get(1).and_then(|m| m.as_str().parse().ok());
         episode = caps.get(2).and_then(|m| m.as_str().parse().ok());
         split_at = caps.get(0).map(|m| m.start());
+    } else if companion_show.is_some() {
+        // Movie, OVA, or Special inside a show's companion folder (e.g. "Demon Slayer/Movies/Mugen Train.mkv"
+        // or "Attack on Titan Movies/01 Crimson Bow.mkv") -> Season 0 ("Movies & Specials") under that show!
+        season = Some(0);
+        if let Some(ecaps) = ep_only_re().and_then(|re| re.captures(stem)) {
+            episode = ecaps.get(1).and_then(|m| m.as_str().parse().ok());
+        } else if let Some(lcaps) = leading_ep_re().and_then(|re| re.captures(stem.trim())) {
+            episode = lcaps
+                .get(1)
+                .and_then(|m| m.as_str().parse::<u16>().ok())
+                .filter(|&n| n < 1900);
+        }
+        if episode.is_none() {
+            episode = Some(0);
+        }
+        use_folder_title = true;
+        is_companion_movie = true;
     } else if let Some(s_num) = folder_season {
         season = Some(s_num);
         if let Some(ecaps) = ep_only_re().and_then(|re| re.captures(stem)) {
@@ -240,10 +381,17 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
                     use_folder_title = true;
                 }
             }
+        } else if let Some(dcaps) = dash_ep_re().and_then(|re| re.captures(stem.trim())) {
+            if let Some(ep_num) = dcaps.get(2).and_then(|m| m.as_str().parse::<u16>().ok()) {
+                if ep_num < 1900 {
+                    episode = Some(ep_num);
+                    split_at = dcaps.get(1).map(|m| m.end());
+                }
+            }
         }
     } else if find_show_folder(parent_folders).is_some() {
         // Episode inside a series/anime folder with no explicit "Season X" subfolder:
-        // e.g. "001 Puss Gets the Boot.mkv", "001-Ordinary Academy Life.mkv", "00 - Pilot.mkv", "Episode 05.mkv"
+        // e.g. "001 Puss Gets the Boot.mkv", "001-Ordinary Academy Life.mkv", "00 - Pilot.mkv", "01.mkv", "Naruto - 01.mkv"
         if let Some(lcaps) = leading_ep_re().and_then(|re| re.captures(stem.trim())) {
             if let Some(ep_num) = lcaps.get(1).and_then(|m| m.as_str().parse::<u16>().ok()) {
                 if ep_num < 1900 {
@@ -257,6 +405,14 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
                 season = Some(1);
                 episode = Some(ep_num);
                 split_at = ecaps.get(0).map(|m| m.start());
+            }
+        } else if let Some(dcaps) = dash_ep_re().and_then(|re| re.captures(stem.trim())) {
+            if let Some(ep_num) = dcaps.get(2).and_then(|m| m.as_str().parse::<u16>().ok()) {
+                if ep_num < 1900 {
+                    season = Some(1);
+                    episode = Some(ep_num);
+                    split_at = dcaps.get(1).map(|m| m.end());
+                }
             }
         }
     }
@@ -280,7 +436,13 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
 
     let mut year: Option<u16> = None;
 
-    if is_episode && (use_folder_title || clean_title(&candidate).is_empty()) {
+    if is_companion_movie {
+        if let Some(ref show_folder) = companion_show {
+            let (folder_title, folder_year, _) = clean_folder_show_title(show_folder);
+            candidate = folder_title;
+            year = folder_year;
+        }
+    } else if is_episode && (use_folder_title || clean_title(&candidate).is_empty()) {
         if let Some(show_folder) = find_show_folder(parent_folders) {
             let (folder_title, folder_year, folder_sn) = clean_folder_show_title(&show_folder);
             candidate = folder_title;
@@ -288,22 +450,22 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
                 year = folder_year;
             }
             if let Some(sn) = folder_sn {
-                if folder_season.is_none() {
+                if folder_season.is_none() || season == Some(1) {
                     season = Some(sn);
                 }
             }
         }
     }
 
-    // Also strip trailing "Season 2" / "2nd Season" / "Part 2" from episode show titles
+    // Also strip trailing "Season 2" / "2nd Season" / "Part 2" / "Final Season" / "II" from episode show titles
     // so separate season folders merge into one unified anime/series card
     if is_episode {
         let (stripped, title_sn) = strip_trailing_season(&candidate);
+        if !stripped.is_empty() && stripped.len() < candidate.trim().len() {
+            candidate = stripped;
+        }
         if let Some(sn) = title_sn {
-            if !stripped.is_empty() {
-                candidate = stripped;
-            }
-            if season.unwrap_or(1) == 1 && folder_season.is_none() {
+            if !is_companion_movie && season.unwrap_or(1) == 1 && folder_season.is_none() {
                 season = Some(sn);
             }
         }
@@ -376,7 +538,9 @@ fn is_generic_container_folder(name: &str) -> bool {
     if trimmed.is_empty() {
         return true;
     }
-    if pure_season_folder_re().map(|re| re.is_match(trimmed)).unwrap_or(false) {
+    if pure_season_folder_re().map(|re| re.is_match(trimmed)).unwrap_or(false)
+        || pure_specials_folder_re().map(|re| re.is_match(trimmed)).unwrap_or(false)
+    {
         return true;
     }
     if alpha_bucket_re().map(|re| re.is_match(trimmed)).unwrap_or(false) {
@@ -393,23 +557,50 @@ fn is_generic_container_folder(name: &str) -> bool {
     matches!(
         low.as_str(),
         "anime"
+            | "anime series"
+            | "anime movies"
             | "cartoons"
             | "cartoon"
             | "tv shows"
             | "tv series"
             | "series"
+            | "web series"
+            | "korean drama"
+            | "k-drama"
             | "movies"
             | "english movies"
             | "hindi movies"
             | "bangla movies"
+            | "south indian movies"
+            | "animation movies"
             | "3d movies"
             | "specials"
             | "ova"
             | "ovas"
+            | "oad"
             | "extras"
+            | "bonus"
             | "dual audio"
+            | "multi audio"
+            | "eng sub"
+            | "english sub"
             | "sub"
             | "dub"
+            | "hindi"
+            | "japanese"
+            | "bd"
+            | "bluray"
+            | "blu-ray"
+            | "web-dl"
+            | "webrip"
+            | "hevc"
+            | "x265"
+            | "x264"
+            | "10bit"
+            | "complete"
+            | "batch"
+            | "episodes"
+            | "videos"
             | "1080p"
             | "720p"
             | "480p"
@@ -432,7 +623,16 @@ fn strip_trailing_season(raw: &str) -> (String, Option<u16>) {
         let sn = caps
             .get(1)
             .or_else(|| caps.get(2))
-            .and_then(|m| m.as_str().parse::<u16>().ok());
+            .and_then(|m| m.as_str().parse::<u16>().ok())
+            .or_else(|| {
+                caps.get(3).and_then(|m| match m.as_str().to_ascii_uppercase().as_str() {
+                    "II" => Some(2),
+                    "III" => Some(3),
+                    "IV" => Some(4),
+                    "V" => Some(5),
+                    _ => None,
+                })
+            });
         if let Some(full) = caps.get(0) {
             let stripped = raw[..full.start()].trim().to_string();
             return (stripped, sn);
@@ -581,5 +781,63 @@ mod tests {
         assert_eq!(ep1.tmdb_key, ep2.tmdb_key);
         assert_eq!(ep1.season, Some(1));
         assert_eq!(ep2.season, Some(2));
+    }
+
+    #[test]
+    fn merges_seasons_movies_ovas_and_bare_numbers() {
+        // 1. Bare numbered episodes inside nested quality/season folders
+        let bare_p = vec![
+            "Anime".to_string(),
+            "Demon Slayer (2019)".to_string(),
+            "Season 2".to_string(),
+            "1080p".to_string(),
+            "Dual Audio".to_string(),
+        ];
+        let ep = parse_media_filename("01.mkv", &bare_p);
+        assert_eq!(ep.kind, MediaKind::Episode);
+        assert_eq!(ep.tmdb_key, "tv:demon slayer");
+        assert_eq!(ep.season, Some(2));
+        assert_eq!(ep.episode, Some(1));
+
+        // 2. Companion Movies subfolder attaches to parent show under Season 0 (Movies & Specials)
+        let mov_p = vec![
+            "Anime".to_string(),
+            "Demon Slayer (2019)".to_string(),
+            "Movies".to_string(),
+        ];
+        let mov = parse_media_filename("Mugen Train (2020) 1080p.mkv", &mov_p);
+        assert_eq!(mov.kind, MediaKind::Episode);
+        assert_eq!(mov.tmdb_key, "tv:demon slayer");
+        assert_eq!(mov.season, Some(0));
+
+        // 3. Separate "<Show> Movies" folder merges with the main show under Season 0
+        let aot_mov_p = vec!["Anime".to_string(), "Attack on Titan Movies".to_string()];
+        let aot_mov = parse_media_filename("Crimson Bow and Arrow.mkv", &aot_mov_p);
+        assert_eq!(aot_mov.kind, MediaKind::Episode);
+        assert_eq!(aot_mov.tmdb_key, "tv:attack on titan");
+        assert_eq!(aot_mov.season, Some(0));
+
+        // 4. Standalone movie in generic "English Movies" or "Anime Movies" MUST stay MediaKind::Movie
+        let standalone_p = vec!["Anime Movies".to_string()];
+        let standalone = parse_media_filename("Your Name (2016) 1080p.mkv", &standalone_p);
+        assert_eq!(standalone.kind, MediaKind::Movie);
+        assert_eq!(standalone.tmdb_key, "movie:your name:2016");
+
+        // 5. Fansub multi-season merging + Roman numeral seasons
+        let f1 = parse_media_filename("[SubsPlease] Jujutsu Kaisen - 01 (1080p).mkv", &[]);
+        let f2 = parse_media_filename("[SubsPlease] Jujutsu Kaisen 2nd Season - 01 (1080p).mkv", &[]);
+        assert_eq!(f1.tmdb_key, f2.tmdb_key);
+        assert_eq!(f1.season, Some(1));
+        assert_eq!(f2.season, Some(2));
+
+        let ov2 = parse_media_filename("01.mkv", &["Anime".to_string(), "Overlord II".to_string()]);
+        let ov3 = parse_media_filename("01.mkv", &["Anime".to_string(), "Overlord III".to_string()]);
+        assert_eq!(ov2.tmdb_key, "tv:overlord");
+        assert_eq!(ov3.tmdb_key, "tv:overlord");
+        assert_eq!(ov2.season, Some(2));
+        assert_eq!(ov3.season, Some(3));
+
+        // 6. "&" vs "and" normalization
+        assert_eq!(normalize_group_key("Tom & Jerry"), normalize_group_key("Tom and Jerry"));
     }
 }

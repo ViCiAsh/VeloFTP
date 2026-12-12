@@ -5275,7 +5275,11 @@ fn open_detail_modal(
         }
 
         let seasons_set: BTreeSet<i32> = eps.iter().map(|e| e.season.unwrap_or(0) as i32).collect();
-        let seasons: Vec<i32> = seasons_set.into_iter().collect();
+        // Put numbered seasons (1, 2, 3...) first and Season 0 ("Movies & Specials") at the end
+        let mut seasons: Vec<i32> = seasons_set.iter().copied().filter(|&s| s > 0).collect();
+        if seasons_set.contains(&0) {
+            seasons.push(0);
+        }
         let selected_season = season_override
             .filter(|s| seasons.contains(s))
             .unwrap_or_else(|| *seasons.first().unwrap_or(&0));
@@ -5316,10 +5320,19 @@ fn open_detail_modal(
                 } else {
                     ""
                 };
-                let label = if q.is_empty() {
-                    format!("S{s:02}E{ep:02} · {sz}{sub_tag}")
+                let code = if s == 0 {
+                    if ep > 0 {
+                        format!("Movie / Special #{ep:02}")
+                    } else {
+                        "Movie / Special".to_string()
+                    }
                 } else {
-                    format!("S{s:02}E{ep:02} · {q} · {sz}{sub_tag}")
+                    format!("S{s:02}E{ep:02}")
+                };
+                let label = if q.is_empty() {
+                    format!("{code} · {sz}{sub_tag}")
+                } else {
+                    format!("{code} · {q} · {sz}{sub_tag}")
                 };
                 let (dl_state, dl_prog) = media_download_state(dl_mgr, &e.id);
                 EpisodeItemData {

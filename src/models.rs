@@ -198,7 +198,7 @@ impl Default for AppSettings {
             tmdb_api_key: String::new(),
             opensubtitles_api_key: String::new(),
             player_path: String::new(),
-            max_crawl_depth: 5,
+            max_crawl_depth: 8,
             download_dir: default_dl.to_string_lossy().to_string(),
             auto_launch_windows_default: true,
             custom_players: Vec::new(),

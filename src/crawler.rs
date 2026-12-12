@@ -84,8 +84,11 @@ where
     };
 
     let mut queue: VecDeque<(String, usize, Vec<String>)> = VecDeque::new();
+    let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
+    visited.insert(start_path.to_ascii_lowercase());
     queue.push_back((start_path.to_string(), 0, initial_parents));
 
+    let effective_max_depth = max_depth.max(1);
     let mut items = Vec::new();
     let mut dirs_scanned = 0usize;
     let ts = now_unix_ts();
@@ -122,7 +125,8 @@ where
             if entry.is_dir {
                 let name_low = entry.name.to_ascii_lowercase();
                 let is_excluded = excludes.iter().any(|ex| name_low == *ex || name_low.contains(ex));
-                if !is_excluded && depth < max_depth {
+                let visit_key = entry.path.to_ascii_lowercase();
+                if !is_excluded && depth < effective_max_depth && visited.insert(visit_key) {
                     let mut next_parents = parent_folders.clone();
                     next_parents.push(entry.name.clone());
                     queue.push_back((entry.path, depth + 1, next_parents));
