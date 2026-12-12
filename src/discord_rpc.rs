@@ -147,7 +147,7 @@ impl DiscordRpc {
                         "timestamps": timestamps,
                         "assets": {
                             "large_image": "veloftp_logo",
-                            "large_text": "VeloFTP"
+                            "large_text": "Streaming VeloFTP"
                         }
                     }
                 },
@@ -163,8 +163,39 @@ impl DiscordRpc {
             })
         };
 
-        if write_ipc_frame(file, 1, payload.to_string().as_bytes()).is_err() {
+        let payload_str = payload.to_string();
+        if write_ipc_frame(file, 1, payload_str.as_bytes()).is_err() {
+            // Pipe broke (e.g. Discord restarted); reconnect once if setting an active status
             *guard = None;
+            if activity.is_some() {
+                for idx in 0..10 {
+                    let path = format!(r"\\.\pipe\discord-ipc-{idx}");
+                    if let Ok(mut fresh) = std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(&path)
+                    {
+                        let hs = serde_json::json!({ "v": 1, "client_id": DEFAULT_CLIENT_ID })
+                            .to_string();
+                        if write_ipc_frame(&mut fresh, 0, hs.as_bytes()).is_ok() {
+                            let mut hdr = [0u8; 8];
+                            if fresh.read_exact(&mut hdr).is_ok() {
+                                let len =
+                                    u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
+                                if len <= 65536 {
+                                    let mut sink = vec![0u8; len];
+                                    let _ = fresh.read_exact(&mut sink);
+                                }
+                            }
+                            if write_ipc_frame(&mut fresh, 1, payload_str.as_bytes()).is_ok() {
+                                let _ = fresh.flush();
+                                *guard = Some(fresh);
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
             return;
         }
         let _ = file.flush();

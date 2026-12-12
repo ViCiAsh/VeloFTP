@@ -1762,11 +1762,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let health_c = server_health.clone();
+        let discord_imp = discord_rpc.clone();
         let rt_c = rt.clone();
         actions.on_import_full_backup(move || {
             let ui_w = ui_weak.clone();
             let storage_bg = storage_c.clone();
             let health_bg = health_c.clone();
+            let discord_bg = discord_imp.clone();
             rt_c.spawn_blocking(move || {
                 let Some(path) = rfd::FileDialog::new()
                     .add_filter("VeloFTP Backup", &["json"])
@@ -1824,6 +1826,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     restored.sub_size_pct.clamp(50, 250).to_string().into(),
                                 );
                                 st.set_sub_bottom_offset(restored.sub_bottom_offset.clamp(12, 240));
+                                st.set_start_at_startup(restored.start_at_startup);
+                                st.set_close_to_tray(restored.close_to_tray);
+                                st.set_discord_rpc(restored.discord_rpc);
+                                st.set_preferred_audio_lang(restored.preferred_audio_lang.into());
+                                st.set_preferred_sub_lang(restored.preferred_sub_lang.into());
+                                discord_bg.set_enabled(restored.discord_rpc);
                                 st.set_status_banner(msg.into());
                                 refresh_ui_models(&ui, &storage_bg, &health_bg);
                                 ui.global::<Actions>().invoke_refresh_offline_videos();
@@ -3232,12 +3240,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                         Instant::now(),
                     ));
                     let state_line = if p.tech_badge.is_empty() {
-                        "Streaming on VeloFTP".to_string()
+                        "Streaming VeloFTP".to_string()
                     } else {
-                        format!("{} · VeloFTP", p.tech_badge)
+                        format!("{} · Streaming VeloFTP", p.tech_badge)
                     };
                     discord_mk.set_watching(
-                        &format!("Watching {cur_title}"),
+                        &format!("Streaming {cur_title}"),
                         &state_line,
                         cur_pos,
                         cur_dur,
@@ -3819,17 +3827,27 @@ fn make_playback_callbacks(
                             .unwrap_or_else(|| "off".into())
                     };
 
-                    if pref_audio != "Default" {
+                    let auto_audio_idx: Option<i32> = if pref_audio != "Default" {
                         let needle = lang_match_token(&pref_audio);
-                        if let Some((aidx, _)) = atracks.iter().enumerate().find(|(_, t)| {
-                            t.label.as_str().to_lowercase().contains(needle)
-                        }) {
-                            if aidx != 0 && p.selected_audio_idx == 0 {
-                                p.selected_audio_idx = aidx as i32;
-                                ui.global::<Actions>().invoke_player_select_audio(aidx as i32);
-                            }
-                        }
-                    }
+                        atracks
+                            .iter()
+                            .enumerate()
+                            .find(|(_, t)| t.label.as_str().to_lowercase().contains(needle))
+                            .and_then(|(aidx, _)| {
+                                if aidx != 0 && p.selected_audio_idx == 0 {
+                                    Some(aidx as i32)
+                                } else {
+                                    None
+                                }
+                            })
+                    } else {
+                        None
+                    };
+                    let auto_sub_override: Option<SharedString> = if pref_sub != "Default" {
+                        Some(default_sub.clone())
+                    } else {
+                        None
+                    };
 
                     let dur = p.duration_secs.max(1.0) as f64;
                     let ratios: Vec<f32> = tech
@@ -3861,6 +3879,14 @@ fn make_playback_callbacks(
                     p.subtitle_tracks = ModelRc::new(VecModel::from(stracks));
                     p.selected_sub_id = default_sub;
                     ui.global::<AppState>().set_player(p);
+
+                    // Invoke preferred track switches AFTER set_player(p) so BuiltinPlayer actually applies them
+                    if let Some(aidx) = auto_audio_idx {
+                        ui.global::<Actions>().invoke_player_select_audio(aidx);
+                    }
+                    if let Some(sub_id) = auto_sub_override {
+                        ui.global::<Actions>().invoke_player_select_subtitle(sub_id);
+                    }
                 }
             });
         }),
