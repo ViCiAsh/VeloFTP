@@ -1,8 +1,10 @@
 [package]
 name = "veloftp"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 authors = ["ViCiAsh"]
+license = "GPL-3.0-only"
+repository = "https://github.com/ViCiAsh/VeloFTP"
 description = "VeloFTP — Fast desktop cinema browser and streamer for FTP and HTTP media servers"
 
 [dependencies]

@@ -2,6 +2,7 @@
 /dist/
 /installer/Output/
 /installer/vc_redist.x64.exe
+/installer/ffmpeg/
 **/*.rs.bk
 *.pdb
 *.redb

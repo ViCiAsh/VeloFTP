@@ -1,8 +1,9 @@
 ; VeloFTP Windows x86_64 Inno Setup Script
 ; Author: ViCiAsh
+; License: GNU General Public License v3.0 (GPLv3)
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+  #define MyAppVersion "1.0.0"
 #endif
 
 #ifndef SourceExePath
@@ -13,8 +14,17 @@
   #define VcRedistPath "vc_redist.x64.exe"
 #endif
 
+#ifndef FfmpegPath
+  #define FfmpegPath "ffmpeg\ffmpeg.exe"
+#endif
+
+#ifndef FfprobePath
+  #define FfprobePath "ffmpeg\ffprobe.exe"
+#endif
+
 #define MyAppName "VeloFTP"
 #define MyAppPublisher "ViCiAsh"
+#define MyAppURL "https://github.com/ViCiAsh/VeloFTP"
 #define MyAppExeName "veloftp.exe"
 #define MyAppDescription "Fast desktop cinema browser and streamer for FTP and HTTP media servers"
 
@@ -24,11 +34,15 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
+AppPublisherURL={#MyAppURL}
+AppSupportURL={#MyAppURL}/issues
+AppUpdatesURL={#MyAppURL}/releases
 VersionInfoVersion={#MyAppVersion}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoProductName={#MyAppName}
 VersionInfoDescription={#MyAppDescription}
 VersionInfoCopyright=Copyright (C) 2026 {#MyAppPublisher}
+LicenseFile=..\LICENSE
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
@@ -54,6 +68,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#SourceExePath}"; DestDir: "{app}"; DestName: "{#MyAppExeName}"; Flags: ignoreversion
+; Bundled FFmpeg & FFprobe so the built-in cinema player works out of the box
+Source: "{#FfmpegPath}"; DestDir: "{app}"; DestName: "ffmpeg.exe"; Flags: ignoreversion
+Source: "{#FfprobePath}"; DestDir: "{app}"; DestName: "ffprobe.exe"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 ; Bundled VC++ Redistributable — extracted to {tmp} only if missing, and deleted after install
 Source: "{#VcRedistPath}"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: NeedsVCRedist

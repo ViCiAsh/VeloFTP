@@ -40,10 +40,28 @@ jobs:
             -OutFile "installer/vc_redist.x64.exe" `
             -UseBasicParsing
 
+      - name: Download FFmpeg & FFprobe (Windows x64 Essentials)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "installer/ffmpeg" | Out-Null
+          Invoke-WebRequest `
+            -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" `
+            -OutFile "installer/ffmpeg/ffmpeg.zip" `
+            -UseBasicParsing
+          Expand-Archive -Path "installer/ffmpeg/ffmpeg.zip" -DestinationPath "installer/ffmpeg/extracted" -Force
+          $ffmpegExe = Get-ChildItem -Path "installer/ffmpeg/extracted" -Filter "ffmpeg.exe" -Recurse | Select-Object -First 1
+          $ffprobeExe = Get-ChildItem -Path "installer/ffmpeg/extracted" -Filter "ffprobe.exe" -Recurse | Select-Object -First 1
+          if (-not $ffmpegExe -or -not $ffprobeExe) {
+            throw "Failed to locate ffmpeg.exe or ffprobe.exe in downloaded archive"
+          }
+          Copy-Item $ffmpegExe.FullName "installer/ffmpeg/ffmpeg.exe"
+          Copy-Item $ffprobeExe.FullName "installer/ffmpeg/ffprobe.exe"
+          Remove-Item "installer/ffmpeg/ffmpeg.zip", "installer/ffmpeg/extracted" -Recurse -Force
+
       - name: Build Windows Installer with Inno Setup (ISCC.exe)
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v0.1.0-dev" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v1.0.0-dev" }
           $ver = $tag.TrimStart("v")
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
@@ -53,23 +71,30 @@ jobs:
             "/DMyAppVersion=$ver" `
             "/DSourceExePath=..\target\x86_64-pc-windows-msvc\release\veloftp.exe" `
             "/DVcRedistPath=vc_redist.x64.exe" `
+            "/DFfmpegPath=ffmpeg\ffmpeg.exe" `
+            "/DFfprobePath=ffmpeg\ffprobe.exe" `
             "installer\setup.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package Portable ZIP & SHA256 Checksums
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v0.1.0-dev" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v1.0.0-dev" }
           $ver = $tag.TrimStart("v")
           New-Item -ItemType Directory -Force -Path "dist" | Out-Null
 
           # Copy Inno Setup installer into dist/
           Copy-Item "installer\Output\VeloFTP-Setup-v$ver.exe" "dist\"
 
-          # Also create a standalone portable ZIP
+          # Also create a standalone portable ZIP with bundled FFmpeg & FFprobe
           $stage = "dist\VeloFTP-$tag-windows-x86_64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target\x86_64-pc-windows-msvc\release\veloftp.exe" "$stage\VeloFTP.exe"
+          Copy-Item "installer\ffmpeg\ffmpeg.exe" "$stage\ffmpeg.exe"
+          Copy-Item "installer\ffmpeg\ffprobe.exe" "$stage\ffprobe.exe"
+          if (Test-Path "LICENSE") {
+            Copy-Item "LICENSE" "$stage\LICENSE"
+          }
           if (Test-Path "README.md") {
             Copy-Item "README.md" "$stage\README.md"
           }

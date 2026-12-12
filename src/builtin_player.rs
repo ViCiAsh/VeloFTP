@@ -134,7 +134,7 @@ impl BuiltinPlayer {
     }
 
     pub fn is_available() -> bool {
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = Command::new(resolve_bundled_tool("ffmpeg"));
         configure_no_window(&mut cmd);
         cmd.arg("-version")
             .stdout(Stdio::null())
@@ -543,7 +543,7 @@ fn spawn_subtitle_loader(
     my_sub_gen: u64,
 ) {
     std::thread::spawn(move || {
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = Command::new(resolve_bundled_tool("ffmpeg"));
         configure_no_window(&mut cmd);
 
         if let Some(idx_str) = sub_id.strip_prefix("emb:") {
@@ -681,7 +681,7 @@ fn start_streams(
     let seek_arg = format!("{seek_secs:.3}");
 
     if has_audio {
-        let mut acmd = Command::new("ffmpeg");
+        let mut acmd = Command::new(resolve_bundled_tool("ffmpeg"));
         configure_no_window(&mut acmd);
         let map_arg = format!("0:a:{audio_idx}?");
         let eq_filter = match audio_preset.as_str() {
@@ -737,7 +737,7 @@ fn start_streams(
         }
     }
 
-    let mut vcmd = Command::new("ffmpeg");
+    let mut vcmd = Command::new(resolve_bundled_tool("ffmpeg"));
     configure_no_window(&mut vcmd);
     let vf_opt = match stereo_mode {
         1 => Some(format!("crop=iw/2:ih:0:0,scale={width}:{height}:flags=lanczos")),
@@ -777,7 +777,7 @@ fn start_streams(
 
     let mut vchild = vcmd
         .spawn()
-        .context("Failed to spawn ffmpeg. Ensure ffmpeg is installed on PATH.")?;
+        .context("Failed to spawn ffmpeg. Ensure ffmpeg is bundled alongside veloftp.exe or installed on PATH.")?;
     let mut vstdout = vchild
         .stdout
         .take()
@@ -982,8 +982,29 @@ struct FfprobeStream {
     disposition: HashMap<String, i32>,
 }
 
+fn resolve_bundled_tool(name: &str) -> std::path::PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            #[cfg(windows)]
+            let file_name = format!("{name}.exe");
+            #[cfg(not(windows))]
+            let file_name = name.to_string();
+
+            let beside_exe = dir.join(&file_name);
+            if beside_exe.is_file() {
+                return beside_exe;
+            }
+            let in_bin = dir.join("bin").join(&file_name);
+            if in_bin.is_file() {
+                return in_bin;
+            }
+        }
+    }
+    std::path::PathBuf::from(name)
+}
+
 fn probe_media(url: &str, sidecar_url: Option<&str>) -> Result<ProbeInfo> {
-    let mut cmd = Command::new("ffprobe");
+    let mut cmd = Command::new(resolve_bundled_tool("ffprobe"));
     configure_no_window(&mut cmd);
     let out = cmd
         .args([
