@@ -716,7 +716,8 @@ fn start_streams(
 
         if let Ok(mut achild) = acmd.spawn() {
             if let Some(astdout) = achild.stdout.take() {
-                if let Ok(sink_handle) = DeviceSinkBuilder::open_default_sink() {
+                if let Ok(mut sink_handle) = DeviceSinkBuilder::open_default_sink() {
+                    sink_handle.log_on_drop(false);
                     let player = AudioPlayer::connect_new(&sink_handle.mixer());
                     player.set_volume(effective_vol);
                     let src = PcmStreamSource::new(astdout, samples_counter.clone());
