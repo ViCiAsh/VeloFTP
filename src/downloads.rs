@@ -5,8 +5,9 @@ use futures_util::StreamExt;
 use reqwest::{header, Client};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Semaphore;
 
@@ -40,6 +41,7 @@ pub struct DownloadManager {
     tasks: Arc<Mutex<HashMap<String, DownloadTask>>>,
     order: Arc<Mutex<Vec<String>>>,
     semaphore: Arc<Semaphore>,
+    speed_limit_mbps: Arc<AtomicU64>,
 }
 
 impl Default for DownloadManager {
@@ -54,7 +56,12 @@ impl DownloadManager {
             tasks: Arc::new(Mutex::new(HashMap::new())),
             order: Arc::new(Mutex::new(Vec::new())),
             semaphore: Arc::new(Semaphore::new(2)), // Max 2 concurrent downloads
+            speed_limit_mbps: Arc::new(AtomicU64::new(0)), // 0 = Unlimited
         }
+    }
+
+    pub fn set_speed_limit_mbps(&self, mbps: u64) {
+        self.speed_limit_mbps.store(mbps, Ordering::Relaxed);
     }
 
     pub fn list_tasks(&self) -> Vec<DownloadTask> {
@@ -179,6 +186,7 @@ impl DownloadManager {
     ) {
         let tasks_map = self.tasks.clone();
         let sem = self.semaphore.clone();
+        let limit_ref = self.speed_limit_mbps.clone();
 
         tokio::spawn(async move {
             let _permit = match sem.acquire_owned().await {
@@ -210,6 +218,7 @@ impl DownloadManager {
                 &dest_path,
                 cancel_flag.clone(),
                 pause_flag.clone(),
+                limit_ref,
                 |downloaded, total| {
                     if let Some(t) = tasks_map.lock().unwrap().get_mut(&id) {
                         t.downloaded_bytes = downloaded;
@@ -265,11 +274,14 @@ async fn run_download<P>(
     dest: &Path,
     cancel: Arc<AtomicBool>,
     pause: Arc<AtomicBool>,
+    speed_limit_mbps: Arc<AtomicU64>,
     mut on_progress: P,
 ) -> Result<()>
 where
     P: FnMut(u64, u64),
 {
+    let mut throttle_window = Instant::now();
+    let mut throttle_bytes: u64 = 0;
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
@@ -330,6 +342,7 @@ where
                 let bytes = chunk?;
                 file.write_all(&bytes).await?;
                 downloaded += bytes.len() as u64;
+                throttle_download(bytes.len() as u64, &speed_limit_mbps, &mut throttle_window, &mut throttle_bytes).await;
                 if downloaded - last_reported >= 256 * 1024 {
                     last_reported = downloaded;
                     on_progress(downloaded, total);
@@ -375,6 +388,7 @@ where
                 }
                 file.write_all(&buf[..n]).await?;
                 downloaded += n as u64;
+                throttle_download(n as u64, &speed_limit_mbps, &mut throttle_window, &mut throttle_bytes).await;
                 if downloaded - last_reported >= 256 * 1024 {
                     last_reported = downloaded;
                     on_progress(downloaded, total);
@@ -386,4 +400,27 @@ where
     }
 
     Ok(())
+}
+
+async fn throttle_download(
+    chunk_len: u64,
+    limit_mbps: &Arc<AtomicU64>,
+    window_start: &mut Instant,
+    window_bytes: &mut u64,
+) {
+    let mbps = limit_mbps.load(Ordering::Relaxed);
+    if mbps == 0 {
+        return;
+    }
+    let bytes_per_sec = mbps * 1024 * 1024;
+    *window_bytes += chunk_len;
+    let expected = Duration::from_secs_f64(*window_bytes as f64 / bytes_per_sec as f64);
+    let elapsed = window_start.elapsed();
+    if expected > elapsed {
+        tokio::time::sleep(expected - elapsed).await;
+    }
+    if window_start.elapsed() >= Duration::from_secs(2) {
+        *window_start = Instant::now();
+        *window_bytes = 0;
+    }
 }

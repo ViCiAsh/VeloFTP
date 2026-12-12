@@ -63,6 +63,10 @@ struct SessionState {
     selected_audio_idx: usize,
     stereo_mode: u8, // 0 = 2D, 1 = 3D SBS -> 2D, 2 = 3D OU -> 2D
     speed: f64,
+    hw_accel: bool,
+    audio_preset: String,
+    ab_start: Option<f64>,
+    ab_end: Option<f64>,
     paused: Arc<AtomicBool>,
     loop_playback: bool,
     volume: f32,
@@ -104,6 +108,10 @@ impl BuiltinPlayer {
                 selected_audio_idx: 0,
                 stereo_mode: 0,
                 speed: 1.0,
+                hw_accel: true,
+                audio_preset: "Normal".to_string(),
+                ab_start: None,
+                ab_end: None,
                 paused: Arc::new(AtomicBool::new(false)),
                 loop_playback: false,
                 volume: 1.0,
@@ -156,6 +164,8 @@ impl BuiltinPlayer {
             st.selected_audio_idx = 0;
             st.stereo_mode = initial_stereo_mode;
             st.speed = 1.0;
+            st.ab_start = None;
+            st.ab_end = None;
             st.sub_delay_secs = 0.0;
             st.sub_cues.lock().unwrap().clear();
             st.paused.store(false, Ordering::Relaxed);
@@ -267,6 +277,64 @@ impl BuiltinPlayer {
 
     pub fn set_loop(&self, enabled: bool) {
         self.state.lock().unwrap().loop_playback = enabled;
+    }
+
+    pub fn set_hw_accel(&self, enabled: bool) {
+        self.state.lock().unwrap().hw_accel = enabled;
+    }
+
+    pub fn set_audio_preset(&self, preset: &str, callbacks: PlaybackCallbacks) {
+        let pos = self.current_position_secs();
+        {
+            let mut st = self.state.lock().unwrap();
+            st.audio_preset = preset.to_string();
+        }
+        if !self.state.lock().unwrap().url.is_empty() {
+            self.seek(pos, callbacks);
+        }
+    }
+
+    pub fn cycle_ab_repeat(&self) -> String {
+        let cur = self.current_position_secs();
+        let mut st = self.state.lock().unwrap();
+        match (st.ab_start, st.ab_end) {
+            (None, _) => {
+                st.ab_start = Some(cur);
+                st.ab_end = None;
+                format!("A: {:02}:{:02}", (cur as u64) / 60, (cur as u64) % 60)
+            }
+            (Some(a), None) => {
+                if cur > a + 1.0 {
+                    st.ab_end = Some(cur);
+                    format!(
+                        "A–B {:02}:{:02}–{:02}:{:02}",
+                        (a as u64) / 60,
+                        (a as u64) % 60,
+                        (cur as u64) / 60,
+                        (cur as u64) % 60
+                    )
+                } else {
+                    st.ab_start = None;
+                    st.ab_end = None;
+                    "Off".to_string()
+                }
+            }
+            (Some(_), Some(_)) => {
+                st.ab_start = None;
+                st.ab_end = None;
+                "Off".to_string()
+            }
+        }
+    }
+
+    pub fn chapter_title_at(&self, secs: f64) -> String {
+        let st = self.state.lock().unwrap();
+        st.chapters
+            .iter()
+            .rev()
+            .find(|c| c.start_secs <= secs + 0.5)
+            .map(|c| c.title.clone())
+            .unwrap_or_default()
     }
 
     pub fn set_speed(&self, speed: f64, callbacks: PlaybackCallbacks) {
@@ -575,6 +643,8 @@ fn start_streams(
         audio_idx,
         stereo_mode,
         speed,
+        hw_accel,
+        audio_preset,
         effective_vol,
         paused,
         samples_counter,
@@ -598,6 +668,8 @@ fn start_streams(
             st.selected_audio_idx,
             st.stereo_mode,
             st.speed,
+            st.hw_accel,
+            st.audio_preset.clone(),
             eff_vol,
             st.paused.clone(),
             st.audio_samples_played.clone(),
@@ -612,7 +684,13 @@ fn start_streams(
         let mut acmd = Command::new("ffmpeg");
         configure_no_window(&mut acmd);
         let map_arg = format!("0:a:{audio_idx}?");
-        let atempo_arg = format!("atempo={speed:.2}");
+        let eq_filter = match audio_preset.as_str() {
+            "Dialogue Boost" => ",highpass=f=120,equalizer=f=2800:width_type=o:width=2:g=6,dynaudnorm=f=150:g=15",
+            "Night Mode" => ",acompressor=threshold=-20dB:ratio=4:attack=5:release=100,dynaudnorm=f=100:g=11",
+            "Bass Boost" => ",equalizer=f=80:width_type=o:width=1.5:g=6",
+            _ => "",
+        };
+        let atempo_arg = format!("atempo={speed:.2}{eq_filter}");
         acmd.args([
             "-loglevel",
             "error",
@@ -669,11 +747,11 @@ fn start_streams(
         }
         _ => None, // Native 1:1 resolution (e.g. 1080p) — zero rescaling blur
     };
+    vcmd.args(["-loglevel", "error", "-ss", &seek_arg]);
+    if hw_accel {
+        vcmd.args(["-hwaccel", "auto"]);
+    }
     vcmd.args([
-        "-loglevel",
-        "error",
-        "-ss",
-        &seek_arg,
         "-i",
         &url,
         "-map",
@@ -776,10 +854,25 @@ fn start_streams(
                 *lf = Some((buf.clone(), width, height));
             }
             let current_pos = seek_secs + media_clock;
-            let (sub_on, sub_delay) = {
+            let (sub_on, sub_delay, ab_loop_back) = {
                 let st = state_arc.lock().unwrap();
-                (st.sub_enabled, st.sub_delay_secs)
+                let ab_back = match (st.ab_start, st.ab_end) {
+                    (Some(a), Some(b)) if current_pos >= b => Some(a),
+                    _ => None,
+                };
+                (st.sub_enabled, st.sub_delay_secs, ab_back)
             };
+            if let Some(a_secs) = ab_loop_back {
+                {
+                    let mut st = state_arc.lock().unwrap();
+                    if st.generation != generation {
+                        return Ok(());
+                    }
+                    kill_children(&mut st);
+                    st.base_seek_secs = a_secs;
+                }
+                return start_streams(state_arc, generation, a_secs, callbacks);
+            }
             let sub_line = if sub_on {
                 let cues = cues_ref.lock().unwrap();
                 active_subtitle_at(&cues, current_pos - sub_delay)

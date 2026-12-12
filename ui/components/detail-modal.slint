@@ -1,10 +1,12 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, AppState, Actions } from "../globals.slint";
 import { AppButton } from "app-button.slint";
+import { StyledInput, ChoicePill } from "controls.slint";
 import { MorphDownloadButton } from "download-button.slint";
 
 export component DetailModal inherits Rectangle {
     in property <bool> open: false;
+    private property <string> fix-query: "";
 
     background: #000000B8;
     opacity: root.open ? 1.0 : 0.0;
@@ -188,6 +190,18 @@ export component DetailModal inherits Rectangle {
                             start-download => { Actions.download-media(AppState.detail.primary-media-id); }
                             open-downloads => { Actions.close-detail(); Actions.switch-tab(6); }
                         }
+
+                        AppButton {
+                            label: "Fix Match";
+                            variant: "ghost";
+                            clicked => {
+                                root.fix-query = AppState.detail.title;
+                                AppState.detail.fix-match-open = !AppState.detail.fix-match-open;
+                                if AppState.detail.fix-match-open {
+                                    Actions.fix-match-search(AppState.detail.title);
+                                }
+                            }
+                        }
                     }
 
                     if AppState.detail.is-show : FlexboxLayout {
@@ -210,6 +224,128 @@ export component DetailModal inherits Rectangle {
                             variant: AppState.detail.is-watched ? "secondary" : "ghost";
                             clicked => {
                                 Actions.toggle-watched(AppState.detail.item-key);
+                            }
+                        }
+
+                        AppButton {
+                            label: "Download Season";
+                            icon: @image-url("../assets/icons/download.svg");
+                            has-icon: true;
+                            variant: "secondary";
+                            clicked => { Actions.download-season(); }
+                        }
+
+                        AppButton {
+                            label: "Fix Match";
+                            variant: "ghost";
+                            clicked => {
+                                root.fix-query = AppState.detail.title;
+                                AppState.detail.fix-match-open = !AppState.detail.fix-match-open;
+                                if AppState.detail.fix-match-open {
+                                    Actions.fix-match-search(AppState.detail.title);
+                                }
+                            }
+                        }
+                    }
+
+                    // Quick Add to Custom Playlists
+                    if AppState.playlists.length > 0 : FlexboxLayout {
+                        spacing: 6px;
+
+                        for pl in AppState.playlists : ChoicePill {
+                            label: pl.contains-current ? "✓ \{pl.name}" : "+ \{pl.name}";
+                            active: pl.contains-current;
+                            clicked => { Actions.toggle-playlist-item(pl.id, AppState.detail.item-key); }
+                        }
+                    }
+                }
+            }
+
+            // Inline Manual Metadata Fix Match Panel
+            if AppState.detail.fix-match-open : Rectangle {
+                border-radius: Theme.radius-md;
+                background: Theme.bg;
+                border-width: 1px;
+                border-color: Theme.border-strong;
+                height: 184px;
+                clip: true;
+
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        StyledInput {
+                            horizontal-stretch: 1;
+                            input-height: 32px;
+                            placeholder: "Search TMDB title to fix poster & metadata...";
+                            text <=> root.fix-query;
+                            accepted(q) => { Actions.fix-match-search(q); }
+                        }
+                        AppButton {
+                            label: "Search";
+                            variant: "primary";
+                            btn-height: 32px;
+                            clicked => { Actions.fix-match-search(root.fix-query); }
+                        }
+                    }
+
+                    if AppState.detail.fix-match-status != "" : Text {
+                        text: AppState.detail.fix-match-status;
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        content-width: self.visible-width;
+
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 4px;
+
+                            for cand in AppState.detail.fix-match-results : Rectangle {
+                                height: 34px;
+                                border-radius: 6px;
+                                background: fm-ta.has-hover ? Theme.surface-hover : Theme.surface;
+
+                                fm-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { Actions.fix-match-apply(cand.tmdb-id, cand.media-type); }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
+
+                                    Text {
+                                        text: cand.year != "" ? "\{cand.title} (\{cand.year})" : cand.title;
+                                        color: Theme.text-primary;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+
+                                    if cand.rating != "" : Text {
+                                        text: "★ \{cand.rating}";
+                                        color: Theme.warning;
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: "Apply";
+                                        color: Theme.accent;
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
                             }
                         }
                     }
@@ -364,6 +500,63 @@ export component DetailModal inherits Rectangle {
                                     btn-height: 32px;
                                     clicked => { Actions.play-media(ep.media-id); }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Franchise / Collection & "More Like This" Shelf (for movies)
+            if !AppState.detail.is-show && (AppState.detail.collection-items.length > 0 || AppState.detail.similar-items.length > 0) : VerticalLayout {
+                spacing: 8px;
+
+                Text {
+                    text: AppState.detail.collection-items.length > 0
+                        ? AppState.detail.collection-title
+                        : "More Like This";
+                    color: Theme.text-primary;
+                    font-size: 13.5px;
+                    font-weight: 700;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+
+                    for sim in (AppState.detail.collection-items.length > 0 ? AppState.detail.collection-items : AppState.detail.similar-items) : Rectangle {
+                        width: 112px;
+                        height: 62px;
+                        border-radius: Theme.radius-sm;
+                        background: sim-ta.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+                        border-width: 1px;
+                        border-color: sim-ta.has-hover ? Theme.accent : Theme.border;
+                        clip: true;
+
+                        animate border-color { duration: Theme.dur-fast; easing: ease-out; }
+
+                        sim-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { Actions.open-detail(sim.id, sim.kind); }
+                        }
+
+                        VerticalLayout {
+                            padding: 8px;
+                            alignment: center;
+                            spacing: 2px;
+
+                            Text {
+                                text: sim.title;
+                                color: Theme.text-primary;
+                                font-size: 11px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: sim.rating != "" ? "★ \{sim.rating} · \{sim.subtitle}" : sim.subtitle;
+                                color: Theme.text-muted;
+                                font-size: 9.5px;
+                                overflow: elide;
                             }
                         }
                     }

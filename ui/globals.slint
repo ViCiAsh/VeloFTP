@@ -50,6 +50,39 @@ export struct EpisodeItemData {
     download-progress: float,
 }
 
+export struct TmdbMatchOption {
+    tmdb-id: int,
+    media-type: string,
+    title: string,
+    year: string,
+    rating: string,
+}
+
+export struct PlaylistItemData {
+    id: string,
+    name: string,
+    count: int,
+    contains-current: bool,
+}
+
+export struct CommandHitData {
+    id: string,
+    kind: string, // "tab" | "action" | "movie" | "show"
+    title: string,
+    subtitle: string,
+    arg: string,
+}
+
+export struct StatsData {
+    watch-hours-text: string,
+    watched-count: int,
+    total-movies: int,
+    total-episodes: int,
+    top-genres-text: string,
+    server-breakdown: string,
+    cache-info-text: string,
+}
+
 export struct DetailData {
     open: bool,
     is-show: bool,
@@ -72,6 +105,12 @@ export struct DetailData {
     selected-season: int,
     episodes: [EpisodeItemData],
     versions: [VersionItemData],
+    similar-items: [MediaCardData],
+    collection-title: string,
+    collection-items: [MediaCardData],
+    fix-match-open: bool,
+    fix-match-results: [TmdbMatchOption],
+    fix-match-status: string,
 }
 
 export struct ToastState {
@@ -181,6 +220,15 @@ export struct PlayerState {
     always-on-top: bool,
     has-chapters: bool,
     chapter-ratios: [float],
+    // Seek-bar hover preview, Up-Next countdown, A-B Repeat, Sleep Timer, Audio EQ
+    hover-time-text: string,
+    hover-chapter-text: string,
+    up-next-visible: bool,
+    up-next-title: string,
+    up-next-countdown: int,
+    ab-label: string,
+    sleep-timer-label: string,
+    audio-preset: string,
     // Tracks & Subtitles
     audio-tracks: [TrackOptionData],
     selected-audio-idx: int,
@@ -325,6 +373,13 @@ export global AppState {
     in property <[MediaCardData]> top-rated-items;
     in property <[MediaCardData]> anime-spotlight-items;
     in property <[MediaCardData]> watchlist-items;
+    in property <[PlaylistItemData]> playlists;
+    in-out property <string> selected-playlist-id: "";
+    in property <[MediaCardData]> playlist-items;
+    in-out property <bool> cmd-palette-open: false;
+    in-out property <string> cmd-palette-query: "";
+    in property <[CommandHitData]> cmd-palette-results;
+    in property <StatsData> stats;
     in property <[MediaCardData]> movies-list;
     in property <[MediaCardData]> shows-list;
     in property <[MediaCardData]> anime-list;
@@ -359,6 +414,9 @@ export global AppState {
     in-out property <bool> sub-italic: false;
     in-out property <int> skip-seconds: 10;
     in-out property <bool> autoplay-next: true;
+    in-out property <bool> hw-accel: true;
+    in-out property <int> auto-sync-hours: 0;
+    in-out property <int> download-speed-limit: 0;
 }
 
 export global Actions {
@@ -410,6 +468,24 @@ export global Actions {
     callback player-next-episode();
     callback player-toggle-fullscreen();
     callback player-close();
+    callback player-hover-seek(float);
+    callback player-cancel-up-next();
+    callback player-cycle-ab-repeat();
+    callback player-set-sleep-timer(int); // 0=off, 15, 30, 60, -1=end of ep
+    callback player-set-audio-preset(string);
+
+    // Playlists, Fix Match, Command Palette, Diagnostics & Batch Downloads
+    callback create-playlist(string);
+    callback delete-playlist(string);
+    callback select-playlist(string);
+    callback toggle-playlist-item(string, string);
+    callback fix-match-search(string);
+    callback fix-match-apply(int, string);
+    callback download-season();
+    callback cmd-palette-search(string);
+    callback cmd-palette-execute(string, string);
+    callback prune-orphan-media();
+    callback clear-poster-cache();
 
     // Downloads & Servers & Live Browser
     callback download-media(string);

@@ -7,6 +7,7 @@ import { DetailModal } from "components/detail-modal.slint";
 import { ExternalPlayerModal } from "components/external-player-modal.slint";
 import { SkeletonPosterGrid, SkeletonDirectoryList } from "components/skeleton-loader.slint";
 import { DownloadToast } from "components/download-toast.slint";
+import { CommandPalette } from "components/command-palette.slint";
 import { PlayerView } from "views/player-view.slint";
 
 export { Theme, AppState, Actions }
@@ -403,10 +404,25 @@ export component AppWindow inherits Window {
     private property <string> srv-pass: "";
     private property <string> srv-root: "/";
     private property <string> srv-excludes: "Games, Software, Samples, Extras";
+    private property <string> new-playlist-name: "";
 
     init => {
         Palette.color-scheme = Theme.is-light ? ColorScheme.light : ColorScheme.dark;
     }
+
+    FocusScope {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+
+        capture-key-pressed(ev) => {
+            if ev.modifiers.control && (ev.text == "k" || ev.text == "K") {
+                AppState.cmd-palette-open = !AppState.cmd-palette-open;
+                return accept;
+            }
+            reject
+        }
 
     HorizontalLayout {
         x: 0px;
@@ -593,6 +609,16 @@ export component AppWindow inherits Window {
                         font-weight: 500;
                         vertical-alignment: center;
                         overflow: elide;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        AppButton {
+                            label: "Ctrl+K";
+                            variant: "ghost";
+                            btn-height: 30px;
+                            clicked => { AppState.cmd-palette-open = true; }
+                        }
                     }
                 }
             }
@@ -831,7 +857,7 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Tab 9: My List (Watchlist — Virtualized)
+            // Tab 9: My List & Custom Playlists (Virtualized)
             if AppState.active-tab == 9 : VerticalLayout {
                 vertical-stretch: 1;
                 spacing: 14px;
@@ -839,14 +865,72 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
-                    Text { text: "My List"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: "My List & Playlists";
+                            color: Theme.text-primary;
+                            font-size: 22px;
+                            font-weight: 800;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+
+                        StyledInput {
+                            width: 200px;
+                            input-height: 34px;
+                            placeholder: "New playlist name...";
+                            text <=> root.new-playlist-name;
+                            accepted(name) => {
+                                Actions.create-playlist(name);
+                                root.new-playlist-name = "";
+                            }
+                        }
+
+                        AppButton {
+                            label: "+ Playlist";
+                            variant: "primary";
+                            btn-height: 34px;
+                            clicked => {
+                                Actions.create-playlist(root.new-playlist-name);
+                                root.new-playlist-name = "";
+                            }
+                        }
+                    }
+
+                    FlexboxLayout {
+                        spacing: 6px;
+
+                        ChoicePill {
+                            label: "Watchlist (\{AppState.watchlist-items.length})";
+                            active: AppState.selected-playlist-id == "";
+                            clicked => { Actions.select-playlist(""); }
+                        }
+
+                        for pl in AppState.playlists : ChoicePill {
+                            label: "\{pl.name} (\{pl.count})";
+                            active: AppState.selected-playlist-id == pl.id;
+                            clicked => { Actions.select-playlist(pl.id); }
+                        }
+
+                        if AppState.selected-playlist-id != "" : AppButton {
+                            label: "Delete Playlist";
+                            variant: "danger";
+                            btn-height: 30px;
+                            clicked => { Actions.delete-playlist(AppState.selected-playlist-id); }
+                        }
+                    }
                 }
 
                 VirtualizedMediaGrid {
                     vertical-stretch: 1;
                     side-padding: root.width < 720px ? 14px : 28px;
-                    items: AppState.watchlist-items;
-                    empty-text: "Your watchlist is empty. Open any movie, show, or anime and click My List to save it here.";
+                    items: AppState.selected-playlist-id == "" ? AppState.watchlist-items : AppState.playlist-items;
+                    empty-text: AppState.selected-playlist-id == ""
+                        ? "Your watchlist is empty. Open any movie, show, or anime and click My List to save it here."
+                        : "This playlist is empty. Open any title and click '+ Playlist' to add it.";
                 }
             }
 
@@ -1862,6 +1946,37 @@ export component AppWindow inherits Window {
                             checked <=> AppState.autoplay-next;
                         }
 
+                        StyledToggle {
+                            label: "Hardware Video Decoding (DXVA2 / D3D11VA — lower CPU on 4K)";
+                            checked <=> AppState.hw-accel;
+                            toggled => { Actions.save-all-settings(); }
+                        }
+
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text { text: "Scheduled Auto-Sync (Background Library Indexing)"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
+                            FlexboxLayout {
+                                spacing: 6px;
+                                ChoicePill { label: "Off"; active: AppState.auto-sync-hours == 0; clicked => { AppState.auto-sync-hours = 0; Actions.save-all-settings(); } }
+                                ChoicePill { label: "Every 6h"; active: AppState.auto-sync-hours == 6; clicked => { AppState.auto-sync-hours = 6; Actions.save-all-settings(); } }
+                                ChoicePill { label: "Every 12h"; active: AppState.auto-sync-hours == 12; clicked => { AppState.auto-sync-hours = 12; Actions.save-all-settings(); } }
+                                ChoicePill { label: "Every 24h"; active: AppState.auto-sync-hours == 24; clicked => { AppState.auto-sync-hours = 24; Actions.save-all-settings(); } }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text { text: "Download Speed Limit"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
+                            FlexboxLayout {
+                                spacing: 6px;
+                                ChoicePill { label: "Unlimited"; active: AppState.download-speed-limit == 0; clicked => { AppState.download-speed-limit = 0; Actions.save-all-settings(); } }
+                                ChoicePill { label: "2 MB/s"; active: AppState.download-speed-limit == 2; clicked => { AppState.download-speed-limit = 2; Actions.save-all-settings(); } }
+                                ChoicePill { label: "5 MB/s"; active: AppState.download-speed-limit == 5; clicked => { AppState.download-speed-limit = 5; Actions.save-all-settings(); } }
+                                ChoicePill { label: "10 MB/s"; active: AppState.download-speed-limit == 10; clicked => { AppState.download-speed-limit = 10; Actions.save-all-settings(); } }
+                                ChoicePill { label: "25 MB/s"; active: AppState.download-speed-limit == 25; clicked => { AppState.download-speed-limit = 25; Actions.save-all-settings(); } }
+                            }
+                        }
+
                         Text { text: "TMDB API Key (Optional — enables posters, backdrops & ratings)"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
                         StyledInput { placeholder: "Enter TMDB v3 API key or v4 Read Access Token"; is-password: true; text <=> AppState.tmdb-api-key; }
 
@@ -1894,6 +2009,97 @@ export component AppWindow inherits Window {
 
                             AppButton { label: "Save Settings"; variant: "primary"; clicked => { Actions.save-all-settings(); } }
                             AppButton { label: "Fetch Missing Posters"; variant: "secondary"; clicked => { Actions.refresh-tmdb(); } }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.border; }
+
+                    // Watch Stats, Library Insights & Server Diagnostics
+                    VerticalLayout {
+                        spacing: 12px;
+                        max-width: 820px;
+
+                        Text { text: "Library Insights & Diagnostics"; color: Theme.text-primary; font-size: 16px; font-weight: 700; }
+
+                        FlexboxLayout {
+                            spacing: 10px;
+
+                            Rectangle {
+                                min-width: 150px;
+                                height: 64px;
+                                border-radius: Theme.radius-md;
+                                background: Theme.surface;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                VerticalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    alignment: center;
+                                    Text { text: AppState.stats.watch-hours-text; color: Theme.accent; font-size: 18px; font-weight: 800; }
+                                    Text { text: "Watch Time"; color: Theme.text-muted; font-size: 11px; font-weight: 600; }
+                                }
+                            }
+
+                            Rectangle {
+                                min-width: 140px;
+                                height: 64px;
+                                border-radius: Theme.radius-md;
+                                background: Theme.surface;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                VerticalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    alignment: center;
+                                    Text { text: "\{AppState.stats.watched-count}"; color: Theme.success; font-size: 18px; font-weight: 800; }
+                                    Text { text: "Titles Watched"; color: Theme.text-muted; font-size: 11px; font-weight: 600; }
+                                }
+                            }
+
+                            Rectangle {
+                                min-width: 170px;
+                                height: 64px;
+                                border-radius: Theme.radius-md;
+                                background: Theme.surface;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                VerticalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    alignment: center;
+                                    Text { text: "\{AppState.stats.total-movies} Movies · \{AppState.stats.total-episodes} Eps"; color: Theme.text-primary; font-size: 14px; font-weight: 800; }
+                                    Text { text: "Catalog Breakdown"; color: Theme.text-muted; font-size: 11px; font-weight: 600; }
+                                }
+                            }
+                        }
+
+                        if AppState.stats.top-genres-text != "" : Text {
+                            text: "Top Genres: \{AppState.stats.top-genres-text}";
+                            color: Theme.text-secondary;
+                            font-size: 12px;
+                        }
+
+                        if AppState.stats.server-breakdown != "" : Text {
+                            text: "Servers: \{AppState.stats.server-breakdown}";
+                            color: Theme.text-muted;
+                            font-size: 11.5px;
+                            wrap: word-wrap;
+                        }
+
+                        FlexboxLayout {
+                            spacing: 10px;
+                            AppButton {
+                                label: "Prune Orphan Entries";
+                                variant: "secondary";
+                                btn-height: 32px;
+                                clicked => { Actions.prune-orphan-media(); }
+                            }
+                            AppButton {
+                                label: "Clear Poster Cache (\{AppState.stats.cache-info-text})";
+                                variant: "danger";
+                                btn-height: 32px;
+                                clicked => { Actions.clear-poster-cache(); }
+                            }
                         }
                     }
 
@@ -1976,5 +2182,14 @@ export component AppWindow inherits Window {
         y: 0px;
         width: 100%;
         height: 100%;
+    }
+
+    CommandPalette {
+        open: AppState.cmd-palette-open;
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+    }
     }
 }

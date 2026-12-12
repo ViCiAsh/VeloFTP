@@ -134,6 +134,14 @@ pub struct CustomPlayer {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomPlaylist {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub item_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     pub tmdb_api_key: String,
@@ -157,6 +165,10 @@ pub struct AppSettings {
     pub sub_italic: bool,
     pub skip_seconds: i32,
     pub autoplay_next: bool,
+    pub hw_accel: bool,
+    pub audio_preset: String,
+    pub auto_sync_hours: i32,
+    pub download_speed_limit_mbps: i32,
 }
 
 impl Default for AppSettings {
@@ -185,6 +197,10 @@ impl Default for AppSettings {
             sub_italic: false,
             skip_seconds: 10,
             autoplay_next: true,
+            hw_accel: true,
+            audio_preset: "Normal".to_string(),
+            auto_sync_hours: 0,
+            download_speed_limit_mbps: 0,
         }
     }
 }

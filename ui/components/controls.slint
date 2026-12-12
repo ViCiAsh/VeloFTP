@@ -138,7 +138,11 @@ export component StyledSlider inherits Rectangle {
     in property <color> track-bg: #FFFFFF28;
     in property <color> track-fill: #FFFFFF;
     in property <bool> show-thumb-always: false;
+    out property <bool> is-hovered: ta.has-hover;
+    out property <float> hover-ratio:
+        root.width > 0px ? Math.clamp(ta.mouse-x / root.width, 0.0, 1.0) : 0.0;
     callback changed(float);
+    callback hovered(float);
 
     height: 24px;
     background: transparent;
@@ -186,6 +190,10 @@ export component StyledSlider inherits Rectangle {
         pointer-event(ev) => {
             if ev.kind == PointerEventKind.down && root.width > 0px {
                 root.changed(
+                    root.minimum + Math.clamp(self.mouse-x / root.width, 0.0, 1.0) * (root.maximum - root.minimum)
+                );
+            } else if ev.kind == PointerEventKind.move && root.width > 0px {
+                root.hovered(
                     root.minimum + Math.clamp(self.mouse-x / root.width, 0.0, 1.0) * (root.maximum - root.minimum)
                 );
             }

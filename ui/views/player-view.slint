@@ -534,13 +534,52 @@ export component PlayerView inherits Rectangle {
                         vertical-alignment: center;
                     }
 
-                    // Timeline with Chapter Marker Ticks
-                    Rectangle {
+                    // Timeline with Chapter Marker Ticks + Live Hover Time/Chapter Tooltip
+                    seek-wrap := Rectangle {
                         horizontal-stretch: 1;
                         height: 24px;
                         background: transparent;
 
-                        StyledSlider {
+                        // Floating hover timestamp & chapter preview tooltip
+                        if seek-slider.is-hovered && AppState.player.hover-time-text != "" : Rectangle {
+                            x: Math.clamp(
+                                seek-wrap.width * seek-slider.hover-ratio - self.width / 2,
+                                0px,
+                                Math.max(0px, seek-wrap.width - self.width)
+                            );
+                            y: AppState.player.hover-chapter-text != "" ? -46px : -32px;
+                            width: Math.max(tip-col.preferred-width + 18px, 60px);
+                            height: AppState.player.hover-chapter-text != "" ? 38px : 24px;
+                            border-radius: 6px;
+                            background: #101018EE;
+                            border-width: 1px;
+                            border-color: #FFFFFF28;
+
+                            tip-col := VerticalLayout {
+                                alignment: center;
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 1px;
+
+                                if AppState.player.hover-chapter-text != "" : Text {
+                                    text: AppState.player.hover-chapter-text;
+                                    color: Theme.warning;
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                }
+
+                                Text {
+                                    text: AppState.player.hover-time-text;
+                                    color: #FFFFFF;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                        }
+
+                        seek-slider := StyledSlider {
                             width: 100%;
                             height: 100%;
                             minimum: 0.0;
@@ -548,6 +587,10 @@ export component PlayerView inherits Rectangle {
                             value: AppState.player.position-secs;
                             track-bg: #FFFFFF30;
                             track-fill: #FFFFFF;
+                            hovered(target) => {
+                                Actions.player-mouse-moved();
+                                Actions.player-hover-seek(target);
+                            }
                             changed(target) => {
                                 key-scope.focus();
                                 if AppState.player.duration-secs > 0 {
@@ -1067,6 +1110,24 @@ export component PlayerView inherits Rectangle {
                         }
                     }
 
+                    // Audio Equalizer / Dialogue Boost Presets
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "Audio Equalizer & Night Mode"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
+
+                        FlexboxLayout {
+                            spacing: 6px;
+                            for preset in ["Normal", "Dialogue Boost", "Night Mode", "Bass Boost"] : ChoicePill {
+                                label: preset;
+                                active: AppState.player.audio-preset == preset;
+                                clicked => {
+                                    Actions.player-set-audio-preset(preset);
+                                    key-scope.focus();
+                                }
+                            }
+                        }
+                    }
+
                     VerticalLayout {
                         spacing: 8px;
                         Text { text: "Audio Tracks"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
@@ -1191,6 +1252,39 @@ export component PlayerView inherits Rectangle {
                         }
                     }
 
+                    // A-B Scene Repeat
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "A–B Scene Repeat (\{AppState.player.ab-label})"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
+
+                        AppButton {
+                            label: AppState.player.ab-label == "Off" || AppState.player.ab-label == ""
+                                ? "Set A Point"
+                                : "Next / Clear A–B";
+                            variant: AppState.player.ab-label != "Off" && AppState.player.ab-label != "" ? "primary" : "secondary";
+                            btn-height: 32px;
+                            clicked => {
+                                Actions.player-cycle-ab-repeat();
+                                key-scope.focus();
+                            }
+                        }
+                    }
+
+                    // Sleep Timer
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "Sleep Timer (\{AppState.player.sleep-timer-label})"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
+
+                        FlexboxLayout {
+                            spacing: 6px;
+                            ChoicePill { label: "Off"; active: AppState.player.sleep-timer-label == "Off" || AppState.player.sleep-timer-label == ""; clicked => { Actions.player-set-sleep-timer(0); } }
+                            ChoicePill { label: "15m"; active: AppState.player.sleep-timer-label == "15m"; clicked => { Actions.player-set-sleep-timer(15); } }
+                            ChoicePill { label: "30m"; active: AppState.player.sleep-timer-label == "30m"; clicked => { Actions.player-set-sleep-timer(30); } }
+                            ChoicePill { label: "60m"; active: AppState.player.sleep-timer-label == "60m"; clicked => { Actions.player-set-sleep-timer(60); } }
+                            ChoicePill { label: "End of Ep"; active: AppState.player.sleep-timer-label == "End of Ep"; clicked => { Actions.player-set-sleep-timer(-1); } }
+                        }
+                    }
+
                     StyledToggle {
                         label: "Loop Video";
                         checked: AppState.player.loop-enabled;
@@ -1204,10 +1298,62 @@ export component PlayerView inherits Rectangle {
                     }
 
                     Text {
-                        text: "Space/K: Play · ←/→ or J/L: Seek · ↑/↓: Volume · C: Subtitles · A: Aspect · M: Mute · F: Fullscreen · Esc: Back";
+                        text: "Space/K: Play · ←/→ or J/L: Seek · ↑/↓: Volume · B: Audio · V: Sub · C: Subtitles · S: +85s · Esc: Back";
                         color: #686873;
                         font-size: 11px;
                         wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        // Netflix-style Up-Next Countdown Overlay (final 15s of TV/Anime episodes)
+        Rectangle {
+            x: parent.width - self.width - 24px;
+            y: parent.height - self.height - 128px;
+            width: Math.min(340px, parent.width - 40px);
+            height: 92px;
+            border-radius: 14px;
+            background: #101018F2;
+            border-width: 1px;
+            border-color: Theme.accent.with-alpha(0.5);
+            opacity: AppState.player.up-next-visible && !AppState.player.locked ? 1.0 : 0.0;
+            visible: self.opacity > 0.01;
+
+            animate opacity { duration: Theme.dur-normal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+
+                Text {
+                    text: "Up Next in \{AppState.player.up-next-countdown}s · \{AppState.player.up-next-title}";
+                    color: #FFFFFF;
+                    font-size: 12.5px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    AppButton {
+                        label: "Play Now";
+                        icon: @image-url("../assets/icons/play.svg");
+                        has-icon: true;
+                        variant: "primary";
+                        btn-height: 30px;
+                        clicked => { Actions.player-next-episode(); }
+                    }
+
+                    AppButton {
+                        label: "Cancel";
+                        variant: "ghost";
+                        btn-height: 30px;
+                        clicked => { Actions.player-cancel-up-next(); }
                     }
                 }
             }

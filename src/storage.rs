@@ -1,4 +1,6 @@
-use crate::models::{AppSettings, MediaItem, ServerConfig, TmdbMetadata, WatchHistoryEntry};
+use crate::models::{
+    AppSettings, CustomPlaylist, MediaItem, ServerConfig, TmdbMetadata, WatchHistoryEntry,
+};
 use anyhow::{Context, Result};
 use redb::{Database, ReadableTable, TableDefinition};
 use serde::{de::DeserializeOwned, Serialize};
@@ -12,6 +14,7 @@ const HISTORY_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("watch_
 const SETTINGS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("settings");
 const WATCHLIST_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("watchlist");
 const WATCHED_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("watched");
+const PLAYLISTS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("playlists");
 const SETTINGS_KEY: &str = "app_settings";
 
 #[derive(Clone)]
@@ -71,6 +74,7 @@ impl Storage {
             let _ = write_txn.open_table(SETTINGS_TABLE)?;
             let _ = write_txn.open_table(WATCHLIST_TABLE)?;
             let _ = write_txn.open_table(WATCHED_TABLE)?;
+            let _ = write_txn.open_table(PLAYLISTS_TABLE)?;
         }
         write_txn.commit()?;
 
@@ -232,6 +236,113 @@ impl Storage {
 
     pub fn toggle_watched(&self, key: &str) -> Result<bool> {
         self.toggle_flag(WATCHED_TABLE, key)
+    }
+
+    pub fn list_playlists(&self) -> Result<Vec<CustomPlaylist>> {
+        let mut list: Vec<CustomPlaylist> = self.read_all(PLAYLISTS_TABLE)?;
+        list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        Ok(list)
+    }
+
+    pub fn upsert_playlist(&self, playlist: &CustomPlaylist) -> Result<()> {
+        self.put_json(PLAYLISTS_TABLE, &playlist.id, playlist)
+    }
+
+    pub fn delete_playlist(&self, id: &str) -> Result<()> {
+        let write_txn = self.db.begin_write()?;
+        {
+            let mut table = write_txn.open_table(PLAYLISTS_TABLE)?;
+            table.remove(id)?;
+        }
+        write_txn.commit()?;
+        Ok(())
+    }
+
+    pub fn toggle_playlist_item(&self, playlist_id: &str, item_key: &str) -> Result<bool> {
+        let Some(mut pl) = self.get_json::<CustomPlaylist>(PLAYLISTS_TABLE, playlist_id)? else {
+            return Ok(false);
+        };
+        let added = if let Some(pos) = pl.item_keys.iter().position(|k| k == item_key) {
+            pl.item_keys.remove(pos);
+            false
+        } else {
+            pl.item_keys.push(item_key.to_string());
+            true
+        };
+        self.upsert_playlist(&pl)?;
+        Ok(added)
+    }
+
+    pub fn prune_orphan_media(&self) -> Result<usize> {
+        let valid_servers: std::collections::HashSet<String> = self
+            .list_servers()?
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        let write_txn = self.db.begin_write()?;
+        let removed;
+        {
+            let mut media = write_txn.open_table(MEDIA_TABLE)?;
+            let to_remove: Vec<String> = media
+                .iter()?
+                .filter_map(|entry| {
+                    let (k, v) = entry.ok()?;
+                    let item: MediaItem = serde_json::from_slice(v.value()).ok()?;
+                    if !valid_servers.contains(&item.server_id) {
+                        Some(k.value().to_string())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            removed = to_remove.len();
+            for key in to_remove {
+                media.remove(key.as_str())?;
+            }
+        }
+        write_txn.commit()?;
+        Ok(removed)
+    }
+
+    pub fn poster_cache_stats(&self) -> (usize, u64) {
+        let mut count = 0usize;
+        let mut bytes = 0u64;
+        if let Ok(entries) = std::fs::read_dir(self.posters_dir()) {
+            for e in entries.flatten() {
+                if let Ok(md) = e.metadata() {
+                    if md.is_file() {
+                        count += 1;
+                        bytes += md.len();
+                    }
+                }
+            }
+        }
+        (count, bytes)
+    }
+
+    pub fn clear_poster_cache(&self) -> Result<usize> {
+        let mut removed = 0usize;
+        if let Ok(entries) = std::fs::read_dir(self.posters_dir()) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_file() && std::fs::remove_file(&p).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        let write_txn = self.db.begin_write()?;
+        {
+            let mut table = write_txn.open_table(TMDB_TABLE)?;
+            let keys: Vec<String> = table
+                .iter()?
+                .filter_map(|e| e.ok().map(|(k, _)| k.value().to_string()))
+                .collect();
+            for k in keys {
+                table.remove(k.as_str())?;
+            }
+        }
+        write_txn.commit()?;
+        Ok(removed)
     }
 
     fn read_keys(

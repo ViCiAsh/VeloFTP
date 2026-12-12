@@ -200,6 +200,158 @@ async fn download_image(client: &Client, url: &str, dest: &Path) -> Option<Strin
     Some(dest.to_string_lossy().to_string())
 }
 
+#[derive(Debug, Clone)]
+pub struct TmdbMatchCandidate {
+    pub tmdb_id: u64,
+    pub media_type: String,
+    pub title: String,
+    pub year: String,
+    pub rating: String,
+}
+
+#[derive(Deserialize)]
+struct TmdbDetailResp {
+    id: u64,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    overview: String,
+    #[serde(default)]
+    release_date: Option<String>,
+    #[serde(default)]
+    first_air_date: Option<String>,
+    #[serde(default)]
+    vote_average: Option<f32>,
+    #[serde(default)]
+    poster_path: Option<String>,
+    #[serde(default)]
+    backdrop_path: Option<String>,
+    #[serde(default)]
+    original_language: Option<String>,
+    #[serde(default)]
+    genres: Vec<TmdbGenreObj>,
+}
+
+#[derive(Deserialize)]
+struct TmdbGenreObj {
+    name: String,
+}
+
+pub async fn search_tmdb_candidates(
+    api_key: &str,
+    query: &str,
+    is_show: bool,
+) -> Result<Vec<TmdbMatchCandidate>> {
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return Err(anyhow::anyhow!("Enter a TMDB API key in Settings first"));
+    }
+    let media_type = if is_show { "tv" } else { "movie" };
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()?;
+    let url = format!(
+        "{TMDB_API_BASE}/search/{media_type}?query={}",
+        urlencoding_simple(query.trim())
+    );
+    let resp = send_tmdb_get(&client, &url, api_key).await?;
+    if !resp.status().is_success() {
+        return Err(anyhow::anyhow!("TMDB returned HTTP {}", resp.status()));
+    }
+    let search: SearchResp = resp.json().await?;
+    let hits = search
+        .results
+        .into_iter()
+        .take(8)
+        .map(|h| {
+            let title = h.title.or(h.name).unwrap_or_else(|| "Untitled".to_string());
+            let year = h
+                .release_date
+                .or(h.first_air_date)
+                .and_then(|d| d.get(..4).map(|y| y.to_string()))
+                .unwrap_or_default();
+            let rating = h
+                .vote_average
+                .filter(|r| *r > 0.0)
+                .map(|r| format!("{r:.1}"))
+                .unwrap_or_default();
+            TmdbMatchCandidate {
+                tmdb_id: h.id,
+                media_type: media_type.to_string(),
+                title,
+                year,
+                rating,
+            }
+        })
+        .collect();
+    Ok(hits)
+}
+
+pub async fn apply_manual_tmdb_match(
+    storage: &Storage,
+    api_key: &str,
+    item_key: &str,
+    tmdb_id: u64,
+    media_type: &str,
+) -> Result<TmdbMetadata> {
+    let api_key = api_key.trim();
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()?;
+    let url = format!("{TMDB_API_BASE}/{media_type}/{tmdb_id}");
+    let resp = send_tmdb_get(&client, &url, api_key).await?;
+    if !resp.status().is_success() {
+        return Err(anyhow::anyhow!("TMDB detail HTTP {}", resp.status()));
+    }
+    let det: TmdbDetailResp = resp.json().await?;
+    let safe_key: String = item_key
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    // Use tmdb_id suffix so fixed poster bypasses any cached old poster image
+    let poster_local_path = match det.poster_path.as_deref() {
+        Some(p) => {
+            let dest = storage
+                .posters_dir()
+                .join(format!("{safe_key}_{tmdb_id}_poster.jpg"));
+            download_image(&client, &format!("{TMDB_IMG_BASE}/w342{p}"), &dest).await
+        }
+        None => None,
+    };
+    let backdrop_local_path = match det.backdrop_path.as_deref() {
+        Some(p) => {
+            let dest = storage
+                .posters_dir()
+                .join(format!("{safe_key}_{tmdb_id}_backdrop.jpg"));
+            download_image(&client, &format!("{TMDB_IMG_BASE}/w780{p}"), &dest).await
+        }
+        None => None,
+    };
+    let release_year = det
+        .release_date
+        .or(det.first_air_date)
+        .and_then(|d| d.get(..4).map(|y| y.to_string()));
+    let genres: Vec<String> = det.genres.into_iter().map(|g| g.name).collect();
+    let meta = TmdbMetadata {
+        key: item_key.to_string(),
+        tmdb_id: det.id,
+        media_type: media_type.to_string(),
+        title: det.title.or(det.name).unwrap_or_else(|| "Untitled".to_string()),
+        overview: det.overview,
+        release_year,
+        rating: det.vote_average,
+        genres,
+        original_language: det.original_language,
+        poster_local_path,
+        backdrop_local_path,
+        fetched_ts: now_unix_ts(),
+    };
+    storage.put_tmdb(&meta)?;
+    Ok(meta)
+}
+
 fn urlencoding_simple(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {

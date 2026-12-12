@@ -16,8 +16,8 @@ use crate::builtin_player::{BuiltinPlayer, MediaTechInfo, PlaybackCallbacks};
 use crate::crawler::{crawl_server, now_unix_ts};
 use crate::downloads::{DownloadManager, DownloadStatus};
 use crate::models::{
-    format_bytes, AppSettings, CustomPlayer, MediaCategory, MediaItem, MediaKind, ServerConfig,
-    ServerKind, TmdbMetadata, WatchHistoryEntry,
+    format_bytes, AppSettings, CustomPlayer, CustomPlaylist, MediaCategory, MediaItem, MediaKind,
+    ServerConfig, ServerKind, TmdbMetadata, WatchHistoryEntry,
 };
 use crate::parser::is_video_file;
 use crate::storage::Storage;
@@ -26,7 +26,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::error::Error;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing::error;
@@ -61,6 +61,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let last_hud_activity = Arc::new(Mutex::new(Instant::now()));
     let completed_dl_toasts: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
     let toast_epoch = Arc::new(AtomicI64::new(0));
+    let sleep_deadline: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
+    let sleep_end_of_ep = Arc::new(AtomicBool::new(false));
+    let up_next_cancelled = Arc::new(AtomicBool::new(false));
+    let last_auto_sync = Arc::new(Mutex::new(Instant::now()));
 
     let ui = AppWindow::new()?;
 
@@ -94,6 +98,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_sub_italic(settings.sub_italic);
         state.set_skip_seconds(settings.skip_seconds);
         state.set_autoplay_next(settings.autoplay_next);
+        state.set_hw_accel(settings.hw_accel);
+        state.set_auto_sync_hours(settings.auto_sync_hours);
+        state.set_download_speed_limit(settings.download_speed_limit_mbps);
+        builtin_player.set_hw_accel(settings.hw_accel);
+        download_mgr.set_speed_limit_mbps(settings.download_speed_limit_mbps.max(0) as u64);
         state.set_detected_player("Detecting...".into());
 
         let ui_w_init = ui.as_weak();
@@ -124,26 +133,87 @@ fn main() -> Result<(), Box<dyn Error>> {
         pstate.remaining_text = "-00:00".into();
         pstate.total_text = "00:00".into();
         pstate.sub_delay_text = "+0.0s".into();
+        pstate.ab_label = "Off".into();
+        pstate.sleep_timer_label = "Off".into();
+        pstate.audio_preset = settings.audio_preset.clone().into();
         state.set_player(pstate);
     }
 
     refresh_ui_models(&ui, &storage, &server_health);
 
-    // Auto-hide Player HUD after 3 seconds of mouse inactivity while playing
+    // Auto-hide Player HUD + Sleep Timer + Up-Next Countdown (500ms tick)
     let hud_timer = Timer::default();
     {
         let ui_weak = ui.as_weak();
         let activity = last_hud_activity.clone();
+        let bp_c = builtin_player.clone();
+        let storage_c = storage.clone();
+        let deadline_c = sleep_deadline.clone();
+        let end_ep_c = sleep_end_of_ep.clone();
+        let cancel_un_c = up_next_cancelled.clone();
         hud_timer.start(TimerMode::Repeated, Duration::from_millis(500), move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut p = ui.global::<AppState>().get_player();
-            if !p.open || p.locked {
+            let state = ui.global::<AppState>();
+            let mut p = state.get_player();
+            if !p.open {
+                return;
+            }
+
+            // 1. Sleep timer check
+            let sleep_hit = {
+                let mut dl = deadline_c.lock().unwrap();
+                if let Some(t) = *dl {
+                    if Instant::now() >= t {
+                        *dl = None;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            };
+            if sleep_hit && !p.paused {
+                let paused = bp_c.toggle_pause();
+                p.paused = paused;
+                p.hud_visible = true;
+                p.sleep_timer_label = "Off".into();
+                p.status_text = "Sleep timer paused playback".into();
+                state.set_player(p);
+                return;
+            }
+
+            // 2. Up-Next Auto-Play Countdown (final 15s of TV/Anime episodes)
+            let remaining = (p.duration_secs - p.position_secs).max(0.0);
+            if p.has_next_episode
+                && state.get_autoplay_next()
+                && !end_ep_c.load(Ordering::Relaxed)
+                && !cancel_un_c.load(Ordering::Relaxed)
+                && p.duration_secs > 60.0
+                && remaining <= 15.0
+                && remaining > 0.4
+            {
+                if !p.up_next_visible {
+                    if let Some(next_ep) = find_next_episode(&storage_c, p.media_id.as_str()) {
+                        p.up_next_title = format_item_title(&next_ep).into();
+                    }
+                    p.up_next_visible = true;
+                }
+                p.up_next_countdown = remaining.ceil() as i32;
+                state.set_player(p.clone());
+            } else if p.up_next_visible && (remaining > 16.0 || cancel_un_c.load(Ordering::Relaxed)) {
+                p.up_next_visible = false;
+                state.set_player(p.clone());
+            }
+
+            // 3. Auto-hide HUD while playing
+            if p.locked {
                 return;
             }
             if p.paused {
                 if !p.hud_visible {
                     p.hud_visible = true;
-                    ui.global::<AppState>().set_player(p);
+                    state.set_player(p);
                 }
                 return;
             }
@@ -152,7 +222,40 @@ fn main() -> Result<(), Box<dyn Error>> {
                 && activity.lock().unwrap().elapsed() >= Duration::from_secs(3)
             {
                 p.hud_visible = false;
-                ui.global::<AppState>().set_player(p);
+                state.set_player(p);
+            }
+        });
+    }
+
+    // Scheduled Auto-Sync Timer (checks every 10 minutes)
+    let auto_sync_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let health_c = server_health.clone();
+        let rt_c = rt.clone();
+        let last_sync_c = last_auto_sync.clone();
+        auto_sync_timer.start(TimerMode::Repeated, Duration::from_secs(600), move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let st = ui.global::<AppState>();
+            let hours = st.get_auto_sync_hours();
+            if hours <= 0 || st.get_is_crawling() {
+                return;
+            }
+            let elapsed = last_sync_c.lock().unwrap().elapsed();
+            if elapsed >= Duration::from_secs((hours as u64) * 3600) {
+                *last_sync_c.lock().unwrap() = Instant::now();
+                if let Ok(servers) = storage_c.list_servers() {
+                    if !servers.is_empty() {
+                        spawn_crawl_task(
+                            ui_weak.clone(),
+                            storage_c.clone(),
+                            health_c.clone(),
+                            rt_c.clone(),
+                            servers,
+                        );
+                    }
+                }
             }
         });
     }
@@ -1579,6 +1682,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
+        let bp_c = builtin_player.clone();
+        let dl_c = download_mgr.clone();
         let rt_c = rt.clone();
         actions.on_save_all_settings(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
@@ -1603,6 +1708,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             let sub_italic = state.get_sub_italic();
             let skip_seconds = state.get_skip_seconds();
             let autoplay_next = state.get_autoplay_next();
+            let hw_accel = state.get_hw_accel();
+            let audio_preset = state.get_player().audio_preset.to_string();
+            let auto_sync_hours = state.get_auto_sync_hours();
+            let download_speed_limit_mbps = state.get_download_speed_limit();
+            bp_c.set_hw_accel(hw_accel);
+            dl_c.set_speed_limit_mbps(download_speed_limit_mbps.max(0) as u64);
 
             state.set_status_banner("Saving settings...".into());
 
@@ -1634,6 +1745,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                     sub_italic,
                     skip_seconds,
                     autoplay_next,
+                    hw_accel,
+                    audio_preset: if audio_preset.is_empty() {
+                        "Normal".to_string()
+                    } else {
+                        audio_preset
+                    },
+                    auto_sync_hours,
+                    download_speed_limit_mbps,
                 };
 
                 let save_res = storage_bg.save_settings(&settings);
@@ -1687,6 +1806,456 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 });
             });
+        });
+    }
+
+    // =========================================================
+    // NEW PLAYER FEATURES: HOVER SEEK, UP-NEXT, A-B, SLEEP, EQ
+    // =========================================================
+    {
+        let ui_weak = ui.as_weak();
+        let bp = builtin_player.clone();
+        actions.on_player_hover_seek(move |target| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut p = ui.global::<AppState>().get_player();
+            p.hover_time_text = format_duration(target as f64).into();
+            p.hover_chapter_text = bp.chapter_title_at(target as f64).into();
+            ui.global::<AppState>().set_player(p);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let cancel_un = up_next_cancelled.clone();
+        actions.on_player_cancel_up_next(move || {
+            cancel_un.store(true, Ordering::Relaxed);
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut p = ui.global::<AppState>().get_player();
+                p.up_next_visible = false;
+                ui.global::<AppState>().set_player(p);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let bp = builtin_player.clone();
+        let act = last_hud_activity.clone();
+        actions.on_player_cycle_ab_repeat(move || {
+            *act.lock().unwrap() = Instant::now();
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let label = bp.cycle_ab_repeat();
+            let mut p = ui.global::<AppState>().get_player();
+            p.ab_label = label.clone().into();
+            p.status_text = format!("A–B Repeat: {label}").into();
+            ui.global::<AppState>().set_player(p);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let dl_ref = sleep_deadline.clone();
+        let end_ep_ref = sleep_end_of_ep.clone();
+        actions.on_player_set_sleep_timer(move |mins| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let label = if mins == 0 {
+                *dl_ref.lock().unwrap() = None;
+                end_ep_ref.store(false, Ordering::Relaxed);
+                "Off".to_string()
+            } else if mins < 0 {
+                *dl_ref.lock().unwrap() = None;
+                end_ep_ref.store(true, Ordering::Relaxed);
+                "End of Ep".to_string()
+            } else {
+                *dl_ref.lock().unwrap() = Some(Instant::now() + Duration::from_secs((mins as u64) * 60));
+                end_ep_ref.store(false, Ordering::Relaxed);
+                format!("{mins}m")
+            };
+            let mut p = ui.global::<AppState>().get_player();
+            p.sleep_timer_label = label.clone().into();
+            p.status_text = format!("Sleep Timer: {label}").into();
+            ui.global::<AppState>().set_player(p);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let bp = builtin_player.clone();
+        let act = last_hud_activity.clone();
+        actions.on_player_set_audio_preset(move |preset| {
+            *act.lock().unwrap() = Instant::now();
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut p = ui.global::<AppState>().get_player();
+            p.audio_preset = preset.clone();
+            p.status_text = format!("Audio EQ: {preset}").into();
+            let cur_id = p.media_id.to_string();
+            ui.global::<AppState>().set_player(p);
+
+            let item_opt = storage_c.get_media(&cur_id).ok().flatten();
+            let cbs = make_playback_callbacks(
+                ui_weak.clone(),
+                storage_c.clone(),
+                bp.clone(),
+                item_opt,
+                proxy_port,
+            );
+            bp.set_audio_preset(preset.as_str(), cbs);
+        });
+    }
+
+    // =========================================================
+    // CUSTOM PLAYLISTS, FIX MATCH, BATCH SEASON DL, CMD PALETTE, DIAGNOSTICS
+    // =========================================================
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let health_c = server_health.clone();
+        actions.on_create_playlist(move |name| {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let pl = CustomPlaylist {
+                id: Uuid::new_v4().to_string(),
+                name: trimmed.to_string(),
+                item_keys: Vec::new(),
+            };
+            if storage_c.upsert_playlist(&pl).is_ok() {
+                ui.global::<AppState>().set_selected_playlist_id(pl.id.into());
+                refresh_ui_models(&ui, &storage_c, &health_c);
+                ui.global::<AppState>()
+                    .set_status_banner(format!("Created playlist '{trimmed}'").into());
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let health_c = server_health.clone();
+        actions.on_delete_playlist(move |pl_id| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let _ = storage_c.delete_playlist(pl_id.as_str());
+            ui.global::<AppState>().set_selected_playlist_id(SharedString::default());
+            refresh_ui_models(&ui, &storage_c, &health_c);
+            ui.global::<AppState>().set_status_banner("Playlist deleted".into());
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let health_c = server_health.clone();
+        actions.on_select_playlist(move |pl_id| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            ui.global::<AppState>().set_selected_playlist_id(pl_id);
+            refresh_ui_models(&ui, &storage_c, &health_c);
+            trigger_motion_entrance(&ui, false, true);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let health_c = server_health.clone();
+        actions.on_toggle_playlist_item(move |pl_id, item_key| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if let Ok(added) = storage_c.toggle_playlist_item(pl_id.as_str(), item_key.as_str()) {
+                refresh_ui_models(&ui, &storage_c, &health_c);
+                ui.global::<AppState>().set_status_banner(
+                    if added { "Added to playlist" } else { "Removed from playlist" }.into(),
+                );
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_fix_match_search(move |query| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let api_key = storage_c.get_settings().unwrap_or_default().tmdb_api_key;
+            let mut det = ui.global::<AppState>().get_detail();
+            let is_show = det.is_show;
+            det.fix_match_status = "Searching TMDB...".into();
+            ui.global::<AppState>().set_detail(det);
+
+            let q = query.to_string();
+            let ui_w = ui_weak.clone();
+            rt_c.spawn(async move {
+                let res = tmdb::search_tmdb_candidates(&api_key, &q, is_show).await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        let mut d = ui.global::<AppState>().get_detail();
+                        match res {
+                            Ok(hits) => {
+                                d.fix_match_status = format!("Found {} matches — click one to apply", hits.len()).into();
+                                let models: Vec<TmdbMatchOption> = hits
+                                    .into_iter()
+                                    .map(|h| TmdbMatchOption {
+                                        tmdb_id: h.tmdb_id as i32,
+                                        media_type: h.media_type.into(),
+                                        title: h.title.into(),
+                                        year: h.year.into(),
+                                        rating: h.rating.into(),
+                                    })
+                                    .collect();
+                                d.fix_match_results = ModelRc::new(VecModel::from(models));
+                            }
+                            Err(e) => {
+                                d.fix_match_status = format!("{e}").into();
+                                d.fix_match_results = ModelRc::new(VecModel::from(Vec::<TmdbMatchOption>::new()));
+                            }
+                        }
+                        ui.global::<AppState>().set_detail(d);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let dl_c = download_mgr.clone();
+        let health_c = server_health.clone();
+        let rt_c = rt.clone();
+        actions.on_fix_match_apply(move |tmdb_id, media_type| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let api_key = storage_c.get_settings().unwrap_or_default().tmdb_api_key;
+            let det = ui.global::<AppState>().get_detail();
+            let item_key = det.item_key.to_string();
+            let is_show = det.is_show;
+            let open_id = if is_show {
+                item_key.clone()
+            } else {
+                det.primary_media_id.to_string()
+            };
+            let sel_season = det.selected_season;
+
+            let ui_w = ui_weak.clone();
+            let st_bg = storage_c.clone();
+            let dl_bg = dl_c.clone();
+            let h_bg = health_c.clone();
+            let mtype = media_type.to_string();
+            rt_c.spawn(async move {
+                let res = tmdb::apply_manual_tmdb_match(
+                    &st_bg,
+                    &api_key,
+                    &item_key,
+                    tmdb_id.max(0) as u64,
+                    &mtype,
+                )
+                .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        match res {
+                            Ok(meta) => {
+                                IMAGE_CACHE.with(|c| c.borrow_mut().clear());
+                                refresh_ui_models(&ui, &st_bg, &h_bg);
+                                open_detail_modal(
+                                    &ui,
+                                    &st_bg,
+                                    &dl_bg,
+                                    &open_id,
+                                    if is_show { "Show" } else { "Movie" },
+                                    if is_show { Some(sel_season) } else { None },
+                                );
+                                ui.global::<AppState>().set_status_banner(
+                                    format!("Updated match to '{}'", meta.title).into(),
+                                );
+                            }
+                            Err(e) => {
+                                let mut d = ui.global::<AppState>().get_detail();
+                                d.fix_match_status = format!("Apply failed: {e}").into();
+                                ui.global::<AppState>().set_detail(d);
+                            }
+                        }
+                    }
+                });
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let dl_mgr = download_mgr.clone();
+        let done_set = completed_dl_toasts.clone();
+        let epoch_c = toast_epoch.clone();
+        let rt_c = rt.clone();
+        actions.on_download_season(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let det = ui.global::<AppState>().get_detail();
+            let Ok(servers) = storage_c.list_servers() else { return };
+            let settings = storage_c.get_settings().unwrap_or_default();
+            let dl_dir = PathBuf::from(&settings.download_dir);
+            let mut queued = 0usize;
+
+            let _guard = rt_c.enter();
+            for i in 0..det.episodes.row_count() {
+                let Some(ep) = det.episodes.row_data(i) else { continue };
+                let Ok(Some(item)) = storage_c.get_media(ep.media_id.as_str()) else { continue };
+                let Some(server) = servers.iter().find(|s| s.id == item.server_id).cloned() else { continue };
+                let ui_w = ui_weak.clone();
+                let mgr_c = dl_mgr.clone();
+                let done_cb = done_set.clone();
+                let epoch_cb = epoch_c.clone();
+                dl_mgr.start_download(item, server, dl_dir.clone(), move || {
+                    let ui_inner = ui_w.clone();
+                    let mgr_inner = mgr_c.clone();
+                    let done_inner = done_cb.clone();
+                    let epoch_inner = epoch_cb.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_inner.upgrade() {
+                            refresh_downloads(&ui, &mgr_inner, &done_inner, &epoch_inner);
+                        }
+                    });
+                });
+                queued += 1;
+            }
+            if queued > 0 {
+                refresh_downloads(&ui, &dl_mgr, &done_set, &epoch_c);
+                show_download_toast(
+                    &ui,
+                    &epoch_c,
+                    "Batch Season Queued",
+                    &format!("{} episodes added to Downloads", queued),
+                    false,
+                );
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_cmd_palette_search(move |query| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let q = query.trim().to_lowercase();
+            let mut hits: Vec<CommandHitData> = Vec::new();
+
+            let nav_cmds = [
+                ("Home", "Switch to Home screen", "0"),
+                ("My List & Playlists", "Open Watchlist & custom playlists", "9"),
+                ("Movies", "Browse indexed movies", "1"),
+                ("TV Shows", "Browse TV series", "2"),
+                ("Anime", "Browse Anime catalog", "7"),
+                ("Docs & Others", "Browse documentaries & misc", "8"),
+                ("Servers", "Manage FTP / HTTP servers", "4"),
+                ("Downloads", "View active & offline downloads", "6"),
+                ("Settings & Insights", "Themes, stats, diagnostics & shortcuts", "5"),
+            ];
+            for (title, sub, arg) in nav_cmds {
+                if q.is_empty() || title.to_lowercase().contains(&q) || sub.to_lowercase().contains(&q) {
+                    hits.push(CommandHitData {
+                        id: format!("tab:{arg}").into(),
+                        kind: "Tab".into(),
+                        title: title.into(),
+                        subtitle: sub.into(),
+                        arg: arg.into(),
+                    });
+                }
+            }
+
+            let quick_actions = [
+                ("Sync Library (Index All Servers)", "Crawl all servers & fetch TMDB live", "sync"),
+                ("Ping All Servers", "Check server latency & online health", "ping"),
+                ("Clear Poster Cache", "Remove cached TMDB posters & refresh", "clear_cache"),
+            ];
+            for (title, sub, arg) in quick_actions {
+                if q.is_empty() || title.to_lowercase().contains(&q) {
+                    hits.push(CommandHitData {
+                        id: format!("act:{arg}").into(),
+                        kind: "Action".into(),
+                        title: title.into(),
+                        subtitle: sub.into(),
+                        arg: arg.into(),
+                    });
+                }
+            }
+
+            if !q.is_empty() {
+                let items = storage_c.list_media().unwrap_or_default();
+                let mut seen = HashSet::new();
+                for item in items {
+                    if item.title.to_lowercase().contains(&q) || item.file_name.to_lowercase().contains(&q) {
+                        let key = item_group_key(&item);
+                        if seen.insert(key.clone()) {
+                            let is_show = item.kind == MediaKind::Episode;
+                            hits.push(CommandHitData {
+                                id: item.id.clone().into(),
+                                kind: if is_show { "Show" } else { "Movie" }.into(),
+                                title: item.title.clone().into(),
+                                subtitle: format!("{} · {}", item.server_name, item.quality.unwrap_or_default()).into(),
+                                arg: if is_show { key } else { item.id }.into(),
+                            });
+                            if hits.len() >= 18 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            ui.global::<AppState>()
+                .set_cmd_palette_results(ModelRc::new(VecModel::from(hits)));
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let dl_c = download_mgr.clone();
+        actions.on_cmd_palette_execute(move |kind, arg| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            match kind.as_str() {
+                "Tab" => {
+                    if let Ok(tab) = arg.parse::<i32>() {
+                        ui.global::<Actions>().invoke_switch_tab(tab);
+                    }
+                }
+                "Action" => match arg.as_str() {
+                    "sync" => ui.global::<Actions>().invoke_index_all_servers(),
+                    "ping" => ui.global::<Actions>().invoke_ping_all_servers(),
+                    "clear_cache" => ui.global::<Actions>().invoke_clear_poster_cache(),
+                    _ => {}
+                },
+                "Movie" | "Show" => {
+                    open_detail_modal(&ui, &storage_c, &dl_c, arg.as_str(), kind.as_str(), None);
+                }
+                _ => {}
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let health_c = server_health.clone();
+        actions.on_prune_orphan_media(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            match storage_c.prune_orphan_media() {
+                Ok(n) => {
+                    refresh_ui_models(&ui, &storage_c, &health_c);
+                    ui.global::<AppState>()
+                        .set_status_banner(format!("Pruned {n} orphaned entries").into());
+                }
+                Err(e) => {
+                    ui.global::<AppState>()
+                        .set_status_banner(format!("Prune failed: {e}").into());
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let health_c = server_health.clone();
+        actions.on_clear_poster_cache(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            match storage_c.clear_poster_cache() {
+                Ok(n) => {
+                    IMAGE_CACHE.with(|c| c.borrow_mut().clear());
+                    refresh_ui_models(&ui, &storage_c, &health_c);
+                    ui.global::<AppState>()
+                        .set_status_banner(format!("Cleared {n} cached posters").into());
+                }
+                Err(e) => {
+                    ui.global::<AppState>()
+                        .set_status_banner(format!("Clear cache failed: {e}").into());
+                }
+            }
         });
     }
 
@@ -2750,6 +3319,77 @@ fn refresh_ui_models(ui: &AppWindow, storage: &Storage, health: &ServerHealthMap
     state.set_anime_list(ModelRc::new(VecModel::from(anime)));
     state.set_others_list(ModelRc::new(VecModel::from(others)));
 
+    // Custom Playlists
+    let playlists_raw = storage.list_playlists().unwrap_or_default();
+    let sel_pl_id = state.get_selected_playlist_id().to_string();
+    let current_detail_key = state.get_detail().item_key.to_string();
+    let pl_models: Vec<PlaylistItemData> = playlists_raw
+        .iter()
+        .map(|p| PlaylistItemData {
+            id: p.id.clone().into(),
+            name: p.name.clone().into(),
+            count: p.item_keys.len() as i32,
+            contains_current: !current_detail_key.is_empty()
+                && p.item_keys.iter().any(|k| k == &current_detail_key),
+        })
+        .collect();
+    state.set_playlists(ModelRc::new(VecModel::from(pl_models)));
+
+    let pl_cards: Vec<MediaCardData> = if let Some(active_pl) =
+        playlists_raw.iter().find(|p| p.id == sel_pl_id)
+    {
+        let key_set: HashSet<&str> = active_pl.item_keys.iter().map(|s| s.as_str()).collect();
+        let matching: Vec<&MediaItem> = items
+            .iter()
+            .filter(|i| key_set.contains(item_group_key(i).as_str()))
+            .collect();
+        build_category_cards(&matching, &tmdb_map, &watched, "Title A-Z")
+    } else {
+        Vec::new()
+    };
+    state.set_playlist_items(ModelRc::new(VecModel::from(pl_cards)));
+
+    // Library Insights & Watch Stats
+    let history = storage.list_history().unwrap_or_default();
+    let total_secs: f64 = history.iter().map(|h| h.position_secs.max(0.0)).sum();
+    let watch_hours_text = if total_secs >= 3600.0 {
+        format!("{:.1} hrs", total_secs / 3600.0)
+    } else {
+        format!("{:.0} mins", total_secs / 60.0)
+    };
+    let total_movies = items.iter().filter(|i| i.kind != MediaKind::Episode).count() as i32;
+    let total_episodes = items.iter().filter(|i| i.kind == MediaKind::Episode).count() as i32;
+    let mut g_counts: HashMap<String, usize> = HashMap::new();
+    for m in tmdb_map.values() {
+        for g in &m.genres {
+            *g_counts.entry(g.clone()).or_insert(0) += 1;
+        }
+    }
+    let mut g_vec: Vec<(String, usize)> = g_counts.into_iter().collect();
+    g_vec.sort_by(|a, b| b.1.cmp(&a.1));
+    let top_genres_text = g_vec
+        .into_iter()
+        .take(4)
+        .map(|(g, _)| g)
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let srv_breakdown = server_list
+        .iter()
+        .map(|s| format!("{}: {} videos", s.name, s.item_count))
+        .collect::<Vec<_>>()
+        .join("  ·  ");
+    let (cache_count, cache_bytes) = storage.poster_cache_stats();
+    let cache_info_text = format!("{cache_count} files · {}", format_bytes(cache_bytes));
+    state.set_stats(StatsData {
+        watch_hours_text: watch_hours_text.into(),
+        watched_count: watched.len() as i32,
+        total_movies,
+        total_episodes,
+        top_genres_text: top_genres_text.into(),
+        server_breakdown: srv_breakdown.into(),
+        cache_info_text: cache_info_text.into(),
+    });
+
     refresh_servers_only(ui, storage, health);
     refresh_history(ui, storage);
 
@@ -3193,8 +3833,15 @@ fn open_detail_modal(
             selected_season,
             episodes: ModelRc::new(VecModel::from(ep_models)),
             versions: ModelRc::new(VecModel::from(Vec::<VersionItemData>::new())),
+            similar_items: ModelRc::new(VecModel::from(Vec::<MediaCardData>::new())),
+            collection_title: SharedString::default(),
+            collection_items: ModelRc::new(VecModel::from(Vec::<MediaCardData>::new())),
+            fix_match_open: false,
+            fix_match_results: ModelRc::new(VecModel::from(Vec::<TmdbMatchOption>::new())),
+            fix_match_status: SharedString::default(),
         };
         ui.global::<AppState>().set_detail(detail);
+        refresh_playlist_flags(ui, storage, id);
     } else if let Ok(Some(item)) = storage.get_media(id) {
         let key = item_group_key(&item);
         let meta = tmdb_map.get(&key);
@@ -3206,24 +3853,27 @@ fn open_detail_modal(
             .map(|m| m.title.clone())
             .unwrap_or_else(|| item.title.clone());
 
-        // Find all duplicate versions / servers for this movie
+        // Find all duplicate versions / servers for this movie + Franchise & Similar items
         let all_items = storage.list_media().unwrap_or_default();
         let versions: Vec<VersionItemData> = all_items
-            .into_iter()
+            .iter()
             .filter(|i| i.kind != MediaKind::Episode && item_group_key(i) == key)
             .map(|v| {
                 let q = v.quality.clone().unwrap_or_else(|| v.extension.to_uppercase());
                 let sz = format_bytes(v.size_bytes);
                 let (dl_state, dl_prog) = media_download_state(dl_mgr, &v.id);
                 VersionItemData {
-                    media_id: v.id.into(),
+                    media_id: v.id.clone().into(),
                     label: format!("{} · {q} · {sz}", v.server_name).into(),
-                    file_name: v.file_name.into(),
+                    file_name: v.file_name.clone().into(),
                     download_state: dl_state,
                     download_progress: dl_prog,
                 }
             })
             .collect();
+
+        let (collection_title, collection_items, similar_items) =
+            find_collection_and_similar(&item, &title, &key, meta, &all_items, &tmdb_map, &watched);
 
         let mut meta_parts = Vec::new();
         if let Some(y) = meta
@@ -3274,7 +3924,97 @@ fn open_detail_modal(
             selected_season: 0,
             episodes: ModelRc::new(VecModel::from(Vec::<EpisodeItemData>::new())),
             versions: ModelRc::new(VecModel::from(versions)),
+            similar_items: ModelRc::new(VecModel::from(similar_items)),
+            collection_title: collection_title.into(),
+            collection_items: ModelRc::new(VecModel::from(collection_items)),
+            fix_match_open: false,
+            fix_match_results: ModelRc::new(VecModel::from(Vec::<TmdbMatchOption>::new())),
+            fix_match_status: SharedString::default(),
         };
         ui.global::<AppState>().set_detail(detail);
+        refresh_playlist_flags(ui, storage, &key);
     }
+}
+
+fn refresh_playlist_flags(ui: &AppWindow, storage: &Storage, item_key: &str) {
+    let pls = storage.list_playlists().unwrap_or_default();
+    let models: Vec<PlaylistItemData> = pls
+        .into_iter()
+        .map(|p| PlaylistItemData {
+            id: p.id.into(),
+            name: p.name.into(),
+            count: p.item_keys.len() as i32,
+            contains_current: p.item_keys.iter().any(|k| k == item_key),
+        })
+        .collect();
+    ui.global::<AppState>()
+        .set_playlists(ModelRc::new(VecModel::from(models)));
+}
+
+fn find_collection_and_similar(
+    _item: &MediaItem,
+    title: &str,
+    self_key: &str,
+    meta: Option<&TmdbMetadata>,
+    all_items: &[MediaItem],
+    tmdb_map: &HashMap<String, TmdbMetadata>,
+    watched: &HashSet<String>,
+) -> (String, Vec<MediaCardData>, Vec<MediaCardData>) {
+    // 1. Franchise / Collection prefix (e.g., "Spider-Man", "The Avengers", "Harry Potter")
+    let prefix_words: Vec<&str> = title
+        .split(|c: char| !c.is_alphanumeric() && c != '-')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let franchise_prefix = if prefix_words.len() >= 2 {
+        format!("{} {}", prefix_words[0], prefix_words[1]).to_lowercase()
+    } else if !prefix_words.is_empty() && prefix_words[0].len() >= 5 {
+        prefix_words[0].to_lowercase()
+    } else {
+        String::new()
+    };
+
+    let mut coll_refs = Vec::new();
+    let mut sim_refs = Vec::new();
+    let self_genres: HashSet<String> = meta
+        .map(|m| m.genres.iter().cloned().collect())
+        .unwrap_or_default();
+
+    for other in all_items {
+        if other.kind == MediaKind::Episode {
+            continue;
+        }
+        let ok = item_group_key(other);
+        if ok == self_key {
+            continue;
+        }
+        let ometa = tmdb_map.get(&ok);
+        let otitle = ometa
+            .map(|m| m.title.as_str())
+            .unwrap_or(other.title.as_str());
+        if !franchise_prefix.is_empty() && otitle.to_lowercase().starts_with(&franchise_prefix) {
+            coll_refs.push(other);
+        } else if !self_genres.is_empty() {
+            if let Some(om) = ometa {
+                if om.genres.iter().any(|g| self_genres.contains(g)) {
+                    sim_refs.push(other);
+                }
+            }
+        }
+    }
+
+    let coll_cards: Vec<MediaCardData> = build_category_cards(&coll_refs, tmdb_map, watched, "Year")
+        .into_iter()
+        .take(5)
+        .collect();
+    let sim_cards: Vec<MediaCardData> =
+        build_category_cards(&sim_refs, tmdb_map, watched, "Rating")
+            .into_iter()
+            .take(5)
+            .collect();
+    let coll_title = if coll_cards.is_empty() {
+        String::new()
+    } else {
+        format!("More in this Collection ({})", coll_cards.len())
+    };
+    (coll_title, coll_cards, sim_cards)
 }
