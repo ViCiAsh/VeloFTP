@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-const DEFAULT_CLIENT_ID: &str = "1316000000000000000";
+const DEFAULT_CLIENT_ID: &str = "1581292633865584807";
 
 #[derive(Clone)]
 pub struct DiscordRpc {
@@ -104,6 +104,10 @@ impl DiscordRpc {
             .unwrap_or(0));
 
         let payload = if let Some((details, state_line)) = activity {
+            let now_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
             serde_json::json!({
                 "cmd": "SET_ACTIVITY",
                 "args": {
@@ -111,7 +115,14 @@ impl DiscordRpc {
                     "activity": {
                         "details": details,
                         "state": state_line,
-                        "type": 3
+                        "type": 3,
+                        "timestamps": {
+                            "start": now_secs
+                        },
+                        "assets": {
+                            "large_image": "veloftp_logo",
+                            "large_text": "VeloFTP"
+                        }
                     }
                 },
                 "nonce": nonce
@@ -131,6 +142,23 @@ impl DiscordRpc {
             return;
         }
         let _ = file.flush();
+
+        // Drain SET_ACTIVITY response so the Discord IPC pipe stays healthy
+        let mut hdr = [0u8; 8];
+        if file.read_exact(&mut hdr).is_ok() {
+            let len = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
+            if len <= 65536 {
+                let mut resp_buf = vec![0u8; len];
+                if file.read_exact(&mut resp_buf).is_ok() {
+                    if let Ok(txt) = std::str::from_utf8(&resp_buf) {
+                        if txt.contains("\"evt\":\"ERROR\"") {
+                            tracing::warn!("Discord RPC error: {txt}");
+                            *guard = None;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[cfg(not(target_os = "windows"))]
