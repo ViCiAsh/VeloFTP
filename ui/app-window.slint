@@ -1769,7 +1769,25 @@ export component AppWindow inherits Window {
                     padding-bottom: 28px;
                     spacing: 14px;
 
-                    Text { text: "Downloads"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: "Downloads";
+                            color: Theme.text-primary;
+                            font-size: 22px;
+                            font-weight: 800;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        AppButton {
+                            label: "Open Download Folder";
+                            icon: @image-url("assets/icons/folder.svg");
+                            has-icon: true;
+                            variant: "secondary";
+                            btn-height: 32px;
+                            clicked => { Actions.open-download-folder(""); }
+                        }
+                    }
 
                     if AppState.downloads-list.length == 0 : Rectangle {
                         height: 180px;

@@ -1503,8 +1503,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
     {
+        let ui_weak = ui.as_weak();
         actions.on_open_download_folder(move |dest_path| {
-            downloads::open_in_file_manager(Path::new(dest_path.as_str()));
+            let configured_dir = ui_weak
+                .upgrade()
+                .map(|ui| ui.global::<AppState>().get_download_dir().trim().to_string())
+                .unwrap_or_default();
+            if !configured_dir.is_empty() {
+                downloads::open_in_file_manager(Path::new(&configured_dir));
+            } else if !dest_path.trim().is_empty() {
+                downloads::open_in_file_manager(Path::new(dest_path.as_str()));
+            }
         });
     }
 
@@ -3940,7 +3949,33 @@ fn refresh_downloads(
         .collect();
 
     let state = ui.global::<AppState>();
-    state.set_downloads_list(ModelRc::new(VecModel::from(list)));
+    // Update the existing VecModel in place so Slint never destroys/recreates
+    // active Pause/Cancel/Folder/Play buttons mid-click while downloads tick.
+    let existing_model = state.get_downloads_list();
+    if let Some(vm) = existing_model
+        .as_any()
+        .downcast_ref::<VecModel<DownloadItemData>>()
+    {
+        let old_len = vm.row_count();
+        let new_len = list.len();
+        let common = old_len.min(new_len);
+        for (i, item) in list.iter().take(common).enumerate() {
+            if vm.row_data(i).as_ref() != Some(item) {
+                vm.set_row_data(i, item.clone());
+            }
+        }
+        if new_len > old_len {
+            for item in list.into_iter().skip(old_len) {
+                vm.push(item);
+            }
+        } else if old_len > new_len {
+            for i in (new_len..old_len).rev() {
+                vm.remove(i);
+            }
+        }
+    } else {
+        state.set_downloads_list(ModelRc::new(VecModel::from(list)));
+    }
 
     if let Some(done_title) = newly_completed {
         show_download_toast(ui, epoch_counter, "Download Complete", &done_title, true);

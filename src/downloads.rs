@@ -75,14 +75,29 @@ impl DownloadManager {
     }
 
     pub fn cancel(&self, id: &str) {
-        if let Some(task) = self.tasks.lock().unwrap_or_else(|e| e.into_inner()).get(id) {
+        let mut remove_path: Option<PathBuf> = None;
+        if let Some(task) = self.tasks.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
             task.cancel_flag.store(true, Ordering::Relaxed);
+            task.pause_flag.store(false, Ordering::Relaxed);
+            match task.status {
+                DownloadStatus::Queued | DownloadStatus::Paused | DownloadStatus::Failed(_) => {
+                    task.status = DownloadStatus::Cancelled;
+                    remove_path = Some(task.dest_path.clone());
+                }
+                _ => {}
+            }
+        }
+        if let Some(p) = remove_path {
+            let _ = std::fs::remove_file(p);
         }
     }
 
     pub fn pause(&self, id: &str) {
-        if let Some(task) = self.tasks.lock().unwrap_or_else(|e| e.into_inner()).get(id) {
+        if let Some(task) = self.tasks.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
             task.pause_flag.store(true, Ordering::Relaxed);
+            if task.status == DownloadStatus::Queued {
+                task.status = DownloadStatus::Paused;
+            }
         }
     }
 
@@ -204,6 +219,16 @@ impl DownloadManager {
                 return;
             }
 
+            if pause_flag.load(Ordering::Relaxed) {
+                let mut tasks = tasks_map.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(t) = tasks.get_mut(&id) {
+                    t.status = DownloadStatus::Paused;
+                }
+                drop(tasks);
+                cb();
+                return;
+            }
+
             {
                 let mut tasks = tasks_map.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(t) = tasks.get_mut(&id) {
@@ -254,17 +279,24 @@ impl DownloadManager {
 }
 
 pub fn open_in_file_manager(path: &Path) {
+    let dir = if path.is_dir() || path.extension().is_none() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    let _ = std::fs::create_dir_all(dir);
+
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("explorer")
-            .arg(format!("/select,{}", path.display()))
-            .spawn();
+        let _ = std::process::Command::new("explorer").arg(dir).spawn();
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     {
-        if let Some(parent) = path.parent() {
-            let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
-        }
+        let _ = std::process::Command::new("open").arg(dir).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
     }
 }
 
@@ -292,7 +324,7 @@ where
         .unwrap_or(0);
 
     let mut downloaded = existing_len;
-    let mut last_reported = existing_len;
+    let mut last_report_at = Instant::now();
 
     match server.kind {
         ServerKind::HttpIndex => {
@@ -318,7 +350,6 @@ where
                     .await?
             } else {
                 downloaded = 0;
-                last_reported = 0;
                 tokio::fs::File::create(dest).await?
             };
 
@@ -343,8 +374,8 @@ where
                 file.write_all(&bytes).await?;
                 downloaded += bytes.len() as u64;
                 throttle_download(bytes.len() as u64, &speed_limit_mbps, &mut throttle_window, &mut throttle_bytes).await;
-                if downloaded - last_reported >= 256 * 1024 {
-                    last_reported = downloaded;
+                if last_report_at.elapsed() >= Duration::from_millis(200) {
+                    last_report_at = Instant::now();
                     on_progress(downloaded, total);
                 }
             }
@@ -368,7 +399,6 @@ where
                     .await?
             } else {
                 downloaded = 0;
-                last_reported = 0;
                 tokio::fs::File::create(dest).await?
             };
 
@@ -389,8 +419,8 @@ where
                 file.write_all(&buf[..n]).await?;
                 downloaded += n as u64;
                 throttle_download(n as u64, &speed_limit_mbps, &mut throttle_window, &mut throttle_bytes).await;
-                if downloaded - last_reported >= 256 * 1024 {
-                    last_reported = downloaded;
+                if last_report_at.elapsed() >= Duration::from_millis(200) {
+                    last_report_at = Instant::now();
                     on_progress(downloaded, total);
                 }
             }
