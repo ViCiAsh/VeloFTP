@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="git_assets/Logo.jpeg" alt="VeloFTP Logo" width="220" />
+  <img src="git_assets/Logo.jpeg" alt="VeloFTP Banner" width="100%" />
 
   <h1>VeloFTP</h1>
   <p><strong>A fast, modern desktop cinema browser and streamer for FTP &amp; HTTP directory index media servers.</strong></p>
