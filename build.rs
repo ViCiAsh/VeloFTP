@@ -10,8 +10,8 @@ fn main() {
                 "FileDescription",
                 "VeloFTP — Fast Desktop Cinema Browser & Streamer for FTP & HTTP Media Servers",
             )
-            .set("CompanyName", "VeloFTP")
-            .set("LegalCopyright", "Copyright © 2026 VeloFTP")
+            .set("CompanyName", "ViCiAsh")
+            .set("LegalCopyright", "Copyright © 2026 ViCiAsh")
             .set("OriginalFilename", "veloftp.exe")
             .set("InternalName", "veloftp");
 

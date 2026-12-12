@@ -1,4 +1,7 @@
 /target/
+/dist/
+/installer/Output/
+/installer/vc_redist.x64.exe
 **/*.rs.bk
 *.pdb
 *.redb

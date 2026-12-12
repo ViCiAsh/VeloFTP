@@ -2,10 +2,11 @@
 name = "veloftp"
 version = "0.1.0"
 edition = "2024"
+authors = ["ViCiAsh"]
 description = "VeloFTP — Fast desktop cinema browser and streamer for FTP and HTTP media servers"
 
 [dependencies]
-slint = "1.19.0"
+slint = { version = "1.19.0", features = ["backend-winit", "renderer-femtovg", "renderer-software"] }
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
 redb = "2"
