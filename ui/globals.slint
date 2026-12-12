@@ -426,11 +426,16 @@ export global AppState {
     in-out property <int> max-crawl-depth: 5;
 
     in-out property <int> sub-font-size: 22;
+    in-out property <int> sub-size-pct: 100;
+    in-out property <string> sub-size-pct-text: "100";
     in-out property <string> sub-color: "White";
     in-out property <string> sub-bg-style: "Translucent Box";
     in-out property <bool> sub-bold: true;
     in-out property <bool> sub-italic: false;
     in-out property <int> skip-seconds: 10;
+    in-out property <bool> show-skip-intro: true;
+    in-out property <int> skip-intro-seconds: 85;
+    in-out property <string> skip-intro-secs-text: "85";
     in-out property <bool> autoplay-next: true;
     in-out property <bool> hw-accel: true;
     in-out property <int> auto-sync-hours: 0;
@@ -484,6 +489,8 @@ export global Actions {
     callback player-seek(float);
     callback player-skip(float);
     callback player-skip-intro();
+    callback player-set-skip-intro-secs(string);
+    callback player-set-sub-size-pct(string);
     callback player-next-chapter();
     callback player-set-volume(float);
     callback player-toggle-mute();

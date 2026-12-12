@@ -140,11 +140,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_max_crawl_depth(settings.max_crawl_depth as i32);
         state.set_builtin_player_available(builtin_available);
         state.set_sub_font_size(settings.sub_font_size);
+        let sub_pct = settings.sub_size_pct.clamp(50, 250);
+        state.set_sub_size_pct(sub_pct);
+        state.set_sub_size_pct_text(sub_pct.to_string().into());
         state.set_sub_color(settings.sub_color.clone().into());
         state.set_sub_bg_style(settings.sub_bg_style.clone().into());
         state.set_sub_bold(settings.sub_bold);
         state.set_sub_italic(settings.sub_italic);
         state.set_skip_seconds(settings.skip_seconds);
+        state.set_show_skip_intro(settings.show_skip_intro);
+        let intro_secs = settings.skip_intro_seconds.clamp(5, 600);
+        state.set_skip_intro_seconds(intro_secs);
+        state.set_skip_intro_secs_text(intro_secs.to_string().into());
         state.set_autoplay_next(settings.autoplay_next);
         state.set_hw_accel(settings.hw_accel);
         state.set_auto_sync_hours(settings.auto_sync_hours);
@@ -998,7 +1005,59 @@ fn main() -> Result<(), Box<dyn Error>> {
                 item_opt,
                 proxy_port,
             );
-            bp.seek(cur + 85.0, cbs);
+            let intro_secs = ui
+                .global::<AppState>()
+                .get_skip_intro_seconds()
+                .clamp(5, 600) as f64;
+            bp.seek(cur + intro_secs, cbs);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_player_set_sub_size_pct(move |txt| {
+            let digits: String = txt.chars().filter(|c| c.is_ascii_digit()).collect();
+            let Ok(parsed) = digits.parse::<i32>() else {
+                return;
+            };
+            let clamped = parsed.clamp(50, 250);
+            if let Some(ui) = ui_weak.upgrade() {
+                let st = ui.global::<AppState>();
+                st.set_sub_size_pct(clamped);
+                if parsed != clamped {
+                    st.set_sub_size_pct_text(clamped.to_string().into());
+                }
+            }
+            let storage_bg = storage_c.clone();
+            rt_c.spawn_blocking(move || {
+                let mut s = storage_bg.get_settings().unwrap_or_default();
+                s.sub_size_pct = clamped;
+                let _ = storage_bg.save_settings(&s);
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_player_set_skip_intro_secs(move |txt| {
+            let digits: String = txt.chars().filter(|c| c.is_ascii_digit()).collect();
+            let Ok(parsed) = digits.parse::<i32>() else {
+                return;
+            };
+            let clamped = parsed.clamp(5, 600);
+            if let Some(ui) = ui_weak.upgrade() {
+                let st = ui.global::<AppState>();
+                st.set_skip_intro_seconds(clamped);
+                st.set_skip_intro_secs_text(clamped.to_string().into());
+            }
+            let storage_bg = storage_c.clone();
+            rt_c.spawn_blocking(move || {
+                let mut s = storage_bg.get_settings().unwrap_or_default();
+                s.skip_intro_seconds = clamped;
+                let _ = storage_bg.save_settings(&s);
+            });
         });
     }
     {
@@ -2122,11 +2181,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             let corner_style = theme.get_corner_style().to_string();
             let reduced_motion = Some(theme.get_reduced_motion());
             let sub_font_size = state.get_sub_font_size();
+            let sub_size_pct = state.get_sub_size_pct().clamp(50, 250);
             let sub_color = state.get_sub_color().to_string();
             let sub_bg_style = state.get_sub_bg_style().to_string();
             let sub_bold = state.get_sub_bold();
             let sub_italic = state.get_sub_italic();
             let skip_seconds = state.get_skip_seconds();
+            let show_skip_intro = state.get_show_skip_intro();
+            let skip_intro_seconds = state.get_skip_intro_seconds().clamp(5, 600);
             let autoplay_next = state.get_autoplay_next();
             let hw_accel = state.get_hw_accel();
             let audio_preset = state.get_player().audio_preset.to_string();
@@ -2161,11 +2223,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                     corner_style,
                     reduced_motion,
                     sub_font_size,
+                    sub_size_pct,
                     sub_color,
                     sub_bg_style,
                     sub_bold,
                     sub_italic,
                     skip_seconds,
+                    show_skip_intro,
+                    skip_intro_seconds,
                     autoplay_next,
                     hw_accel,
                     audio_preset: if audio_preset.is_empty() {

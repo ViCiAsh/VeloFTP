@@ -159,11 +159,17 @@ pub struct AppSettings {
     pub reduced_motion: Option<bool>,
     // MX Player preferences
     pub sub_font_size: i32,
+    #[serde(default = "default_sub_size_pct")]
+    pub sub_size_pct: i32,
     pub sub_color: String,
     pub sub_bg_style: String,
     pub sub_bold: bool,
     pub sub_italic: bool,
     pub skip_seconds: i32,
+    #[serde(default = "default_show_skip_intro")]
+    pub show_skip_intro: bool,
+    #[serde(default = "default_skip_intro_seconds")]
+    pub skip_intro_seconds: i32,
     pub autoplay_next: bool,
     pub hw_accel: bool,
     pub audio_preset: String,
@@ -194,11 +200,14 @@ impl Default for AppSettings {
             corner_style: "Modern".to_string(),
             reduced_motion: None,
             sub_font_size: 22,
+            sub_size_pct: 100,
             sub_color: "White".to_string(),
             sub_bg_style: "Translucent Box".to_string(),
             sub_bold: true,
             sub_italic: false,
             skip_seconds: 10,
+            show_skip_intro: true,
+            skip_intro_seconds: 85,
             autoplay_next: true,
             hw_accel: true,
             audio_preset: "Normal".to_string(),
@@ -209,6 +218,18 @@ impl Default for AppSettings {
             onboarding_completed: false,
         }
     }
+}
+
+fn default_sub_size_pct() -> i32 {
+    100
+}
+
+fn default_show_skip_intro() -> bool {
+    true
+}
+
+fn default_skip_intro_seconds() -> i32 {
+    85
 }
 
 pub fn format_bytes(bytes: u64) -> String {
