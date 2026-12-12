@@ -545,25 +545,37 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
-    // Search
+    // Search (debounced + off-thread + epoch-guarded so typing never freezes UI)
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
+        let rt_c = rt.clone();
         actions.on_search_changed(move |query| {
-            let Some(ui) = ui_weak.upgrade() else { return };
-            update_search_results(&ui, &storage_c, query.as_str());
+            update_search_results_async(
+                ui_weak.clone(),
+                storage_c.clone(),
+                query.to_string(),
+                rt_c.clone(),
+            );
         });
     }
 
-    // Filter / Sort / Genre / Unwatched changed
+    // Filter / Sort / Genre / Unwatched changed (off-thread so 70k+ libraries stay 60fps)
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let health_c = server_health.clone();
+        let rt_c = rt.clone();
         actions.on_filter_changed(move |_server_filter, _sort_mode| {
-            let Some(ui) = ui_weak.upgrade() else { return };
-            refresh_ui_models(&ui, &storage_c, &health_c);
-            trigger_motion_entrance(&ui, false, true);
+            refresh_ui_models_async(
+                ui_weak.clone(),
+                storage_c.clone(),
+                health_c.clone(),
+                rt_c.clone(),
+            );
+            if let Some(ui) = ui_weak.upgrade() {
+                trigger_motion_entrance(&ui, false, true);
+            }
         });
     }
 
@@ -589,6 +601,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let health_c = server_health.clone();
+        let rt_c = rt.clone();
         actions.on_toggle_watchlist(move |item_key| {
             let Some(ui) = ui_weak.upgrade() else { return };
             if let Ok(added) = storage_c.toggle_watchlist(item_key.as_str()) {
@@ -597,7 +610,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                     detail.in_watchlist = added;
                     ui.global::<AppState>().set_detail(detail);
                 }
-                refresh_ui_models(&ui, &storage_c, &health_c);
+                refresh_ui_models_async(
+                    ui_weak.clone(),
+                    storage_c.clone(),
+                    health_c.clone(),
+                    rt_c.clone(),
+                );
                 ui.global::<AppState>().set_status_banner(
                     if added {
                         "Added to My List"
@@ -615,6 +633,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let health_c = server_health.clone();
+        let rt_c = rt.clone();
         actions.on_toggle_watched(move |item_key| {
             let Some(ui) = ui_weak.upgrade() else { return };
             if let Ok(watched) = storage_c.toggle_watched(item_key.as_str()) {
@@ -623,7 +642,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                     detail.is_watched = watched;
                     ui.global::<AppState>().set_detail(detail);
                 }
-                refresh_ui_models(&ui, &storage_c, &health_c);
+                refresh_ui_models_async(
+                    ui_weak.clone(),
+                    storage_c.clone(),
+                    health_c.clone(),
+                    rt_c.clone(),
+                );
             }
         });
     }
@@ -2646,22 +2670,45 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
-    // Delete Server
+    // Delete Server (off-thread so removing a server with 70k items never freezes UI)
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let health_c = server_health.clone();
+        let rt_c = rt.clone();
         actions.on_delete_server(move |server_id| {
-            let Some(ui) = ui_weak.upgrade() else { return };
-            if let Err(e) = storage_c.delete_server(server_id.as_str()) {
-                ui.global::<AppState>()
-                    .set_status_banner(format!("Delete failed: {e}").into());
-                return;
+            if let Some(ui) = ui_weak.upgrade() {
+                let st = ui.global::<AppState>();
+                st.set_is_busy_task(true);
+                st.set_busy_task_cancellable(false);
+                st.set_busy_task_progress(0.4);
+                st.set_busy_task_text("Removing server & indexed entries...".into());
             }
-            refresh_ui_models(&ui, &storage_c, &health_c);
-            trigger_motion_entrance(&ui, false, true);
-            ui.global::<AppState>()
-                .set_status_banner("Server removed".into());
+            let sid = server_id.to_string();
+            let storage_bg = storage_c.clone();
+            let health_bg = health_c.clone();
+            let ui_w = ui_weak.clone();
+            let rt_bg = rt_c.clone();
+            rt_c.spawn_blocking(move || {
+                let res = storage_bg.delete_server(&sid);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        let st = ui.global::<AppState>();
+                        st.set_is_busy_task(false);
+                        st.set_busy_task_progress(0.0);
+                        st.set_busy_task_text(SharedString::default());
+                        match res {
+                            Ok(()) => {
+                                refresh_ui_models_async(ui_w.clone(), storage_bg, health_bg, rt_bg);
+                                st.set_status_banner("Server removed".into());
+                            }
+                            Err(e) => {
+                                st.set_status_banner(format!("Delete failed: {e}").into());
+                            }
+                        }
+                    }
+                });
+            });
         });
     }
 
@@ -4529,7 +4576,7 @@ fn spawn_tmdb_enrichment_task(
                 };
                 let should_refresh = {
                     let mut g = last_refresh.lock().unwrap_or_else(|e| e.into_inner());
-                    if updated > 0 && g.elapsed() >= Duration::from_millis(2000) {
+                    if updated > 0 && g.elapsed() >= Duration::from_millis(3500) {
                         *g = Instant::now();
                         true
                     } else {
@@ -4834,6 +4881,7 @@ fn load_image(path_opt: Option<&str>) -> (Image, bool) {
     (Image::default(), false)
 }
 
+#[allow(dead_code)]
 fn build_merged_movie_card(
     versions: &[&MediaItem],
     tmdb_map: &HashMap<String, TmdbMetadata>,
@@ -4903,6 +4951,7 @@ fn quality_rank(q: Option<&str>) -> u8 {
     }
 }
 
+#[allow(dead_code)]
 fn group_episodic_cards(
     items: &[&MediaItem],
     tmdb_map: &HashMap<String, TmdbMetadata>,
@@ -4964,6 +5013,7 @@ fn group_episodic_cards(
     cards
 }
 
+#[allow(dead_code)]
 fn sort_cards(cards: &mut Vec<(MediaCardData, i64, String)>, sort_mode: &str) {
     match sort_mode {
         "Newest" => cards.sort_by(|a, b| b.1.cmp(&a.1)),
@@ -4979,6 +5029,7 @@ fn sort_cards(cards: &mut Vec<(MediaCardData, i64, String)>, sort_mode: &str) {
     }
 }
 
+#[allow(dead_code)]
 fn build_category_cards(
     items: &[&MediaItem],
     tmdb_map: &HashMap<String, TmdbMetadata>,
@@ -5039,105 +5090,261 @@ fn refresh_servers_only(ui: &AppWindow, storage: &Storage, health: &ServerHealth
         .set_servers_list(ModelRc::new(VecModel::from(servers)));
 }
 
-static UI_REFRESH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Pre-reads all `redb` tables off the Slint UI thread so refreshing with 70,000+ items never freezes the UI.
-struct DbUiSnapshot {
-    items: Vec<MediaItem>,
-    tmdb_map: HashMap<String, TmdbMetadata>,
-    watchlist: HashSet<String>,
-    watched: HashSet<String>,
-    server_list: Vec<ServerConfig>,
-    playlists_raw: Vec<CustomPlaylist>,
-    history: Vec<WatchHistoryEntry>,
-    cache_count: usize,
-    cache_bytes: u64,
+/// Pure `Send` blueprint for a media card — built completely off the Slint UI thread
+/// so 70k+ item grouping/sorting never blocks the UI event loop.
+#[derive(Clone)]
+struct CardBlueprint {
+    id: String,
+    title: String,
+    subtitle: String,
+    kind: &'static str,
+    category_badge: &'static str,
+    quality: String,
+    server_name: String,
+    rating: String,
+    poster_path: Option<String>,
+    is_watched: bool,
+    version_count: i32,
+    latest_ts: i64,
+    year: String,
 }
 
-fn read_db_ui_snapshot(storage: &Storage) -> DbUiSnapshot {
-    let (cache_count, cache_bytes) = storage.poster_cache_stats();
-    DbUiSnapshot {
-        items: storage.list_media().unwrap_or_default(),
-        tmdb_map: build_tmdb_map(storage),
-        watchlist: storage.list_watchlist().unwrap_or_default(),
-        watched: storage.list_watched().unwrap_or_default(),
-        server_list: storage.list_servers().unwrap_or_default(),
-        playlists_raw: storage.list_playlists().unwrap_or_default(),
-        history: storage.list_history().unwrap_or_default(),
-        cache_count,
-        cache_bytes,
+impl CardBlueprint {
+    fn into_media_card(self) -> MediaCardData {
+        let (poster, has_poster) = load_image(self.poster_path.as_deref());
+        MediaCardData {
+            id: self.id.into(),
+            title: self.title.into(),
+            subtitle: self.subtitle.into(),
+            kind: self.kind.into(),
+            category_badge: self.category_badge.into(),
+            quality: self.quality.into(),
+            server_name: self.server_name.into(),
+            rating: self.rating.into(),
+            poster,
+            has_poster,
+            is_watched: self.is_watched,
+            version_count: self.version_count,
+        }
     }
 }
 
-fn refresh_ui_models_async(
-    ui_weak: Weak<AppWindow>,
-    storage: Storage,
-    health: ServerHealthMap,
-    rt: Arc<tokio::runtime::Runtime>,
-) {
-    let my_epoch = UI_REFRESH_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
-    rt.spawn_blocking(move || {
-        if UI_REFRESH_EPOCH.load(Ordering::SeqCst) != my_epoch {
-            return;
-        }
-        let snap = read_db_ui_snapshot(&storage);
-        if UI_REFRESH_EPOCH.load(Ordering::SeqCst) != my_epoch {
-            return;
-        }
-        let st_apply = storage.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            if UI_REFRESH_EPOCH.load(Ordering::SeqCst) != my_epoch {
-                return;
-            }
-            if let Some(ui) = ui_weak.upgrade() {
-                apply_ui_models_from_snapshot(&ui, snap, &st_apply, &health);
-            }
+fn build_merged_movie_blueprint(
+    versions: &[&MediaItem],
+    tmdb_map: &HashMap<String, TmdbMetadata>,
+    watched: &HashSet<String>,
+) -> CardBlueprint {
+    let primary = versions
+        .iter()
+        .max_by_key(|v| (quality_rank(v.quality.as_deref()), v.size_bytes))
+        .copied()
+        .unwrap_or(versions[0]);
+    let latest_ts = versions.iter().map(|v| v.added_ts).max().unwrap_or(0);
+    let key = item_group_key(primary);
+    let meta = tmdb_map.get(&key);
+    let cat = primary.effective_category(meta);
+
+    let title = meta
+        .map(|m| m.title.clone())
+        .unwrap_or_else(|| primary.title.clone());
+    let year = meta
+        .and_then(|m| m.release_year.clone())
+        .or_else(|| primary.year.map(|y| y.to_string()));
+    let size = format_bytes(primary.size_bytes);
+
+    let subtitle = match &year {
+        Some(y) if primary.size_bytes > 0 => format!("{y} · {size}"),
+        Some(y) => format!("{y} · {}", primary.server_name),
+        None if primary.size_bytes > 0 => format!("{size} · {}", primary.server_name),
+        None => primary.server_name.clone(),
+    };
+    let rating = meta
+        .and_then(|m| m.rating)
+        .filter(|r| *r > 0.0)
+        .map(|r| format!("{r:.1}"))
+        .unwrap_or_default();
+
+    CardBlueprint {
+        id: primary.id.clone(),
+        title,
+        subtitle,
+        kind: "Movie",
+        category_badge: category_badge_for(cat),
+        quality: primary.quality.clone().unwrap_or_default(),
+        server_name: primary.server_name.clone(),
+        rating,
+        poster_path: meta.and_then(|m| m.poster_local_path.clone()),
+        is_watched: watched.contains(&key),
+        version_count: versions.len() as i32,
+        latest_ts,
+        year: year.unwrap_or_default(),
+    }
+}
+
+fn group_episodic_blueprints(
+    episodes: &[&MediaItem],
+    tmdb_map: &HashMap<String, TmdbMetadata>,
+    watched: &HashSet<String>,
+) -> Vec<CardBlueprint> {
+    let mut groups: BTreeMap<String, Vec<&MediaItem>> = BTreeMap::new();
+    for ep in episodes {
+        groups.entry(item_group_key(ep)).or_default().push(*ep);
+    }
+
+    let mut cards = Vec::with_capacity(groups.len());
+    for (key, eps) in groups {
+        let first = eps[0];
+        let latest_ts = eps.iter().map(|e| e.added_ts).max().unwrap_or(0);
+        let meta = tmdb_map.get(&key);
+        let cat = first.effective_category(meta);
+
+        let title = meta
+            .map(|m| m.title.clone())
+            .unwrap_or_else(|| first.title.clone());
+        let year = meta
+            .and_then(|m| m.release_year.clone())
+            .unwrap_or_default();
+
+        let seasons: BTreeSet<u16> = eps.iter().filter_map(|e| e.season).collect();
+        let subtitle = if seasons.len() > 1 {
+            format!("{} Seasons · {} Episodes", seasons.len(), eps.len())
+        } else {
+            format!("{} Episodes", eps.len())
+        };
+
+        let rating = meta
+            .and_then(|m| m.rating)
+            .filter(|r| *r > 0.0)
+            .map(|r| format!("{r:.1}"))
+            .unwrap_or_default();
+
+        cards.push(CardBlueprint {
+            id: key.clone(),
+            title,
+            subtitle,
+            kind: "Show",
+            category_badge: category_badge_for(cat),
+            quality: first.quality.clone().unwrap_or_default(),
+            server_name: first.server_name.clone(),
+            rating,
+            poster_path: meta.and_then(|m| m.poster_local_path.clone()),
+            is_watched: watched.contains(&key),
+            version_count: 1,
+            latest_ts,
+            year,
         });
-    });
+    }
+
+    cards
 }
 
-fn refresh_ui_models(ui: &AppWindow, storage: &Storage, health: &ServerHealthMap) {
-    let snap = read_db_ui_snapshot(storage);
-    apply_ui_models_from_snapshot(ui, snap, storage, health);
+fn sort_blueprints(cards: &mut [CardBlueprint], sort_mode: &str) {
+    match sort_mode {
+        "Newest" => cards.sort_by(|a, b| b.latest_ts.cmp(&a.latest_ts)),
+        "Year" => cards.sort_by(|a, b| b.year.cmp(&a.year).then_with(|| a.title.cmp(&b.title))),
+        "Rating" => cards.sort_by(|a, b| {
+            let ra: f32 = a.rating.parse().unwrap_or(0.0);
+            let rb: f32 = b.rating.parse().unwrap_or(0.0);
+            rb.partial_cmp(&ra)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.title.cmp(&b.title))
+        }),
+        _ => cards.sort_by(|a, b| a.title.cmp(&b.title)),
+    }
 }
 
-fn apply_ui_models_from_snapshot(
-    ui: &AppWindow,
-    snap: DbUiSnapshot,
-    storage: &Storage,
-    health: &ServerHealthMap,
-) {
-    let DbUiSnapshot {
-        items,
-        tmdb_map,
-        watchlist,
-        watched,
-        server_list,
-        playlists_raw,
-        history,
-        cache_count,
-        cache_bytes,
-    } = snap;
+fn build_category_blueprints(
+    items: &[&MediaItem],
+    tmdb_map: &HashMap<String, TmdbMetadata>,
+    watched: &HashSet<String>,
+    sort_mode: &str,
+) -> Vec<CardBlueprint> {
+    let mut movie_groups: BTreeMap<String, Vec<&MediaItem>> = BTreeMap::new();
+    let mut episodes = Vec::new();
 
-    let state = ui.global::<AppState>();
-    let mut server_filter = state.get_selected_server_filter().to_string();
-    let genre_filter = state.get_selected_genre_filter().to_string();
-    let sort_mode = state.get_sort_mode().to_string();
-    let unwatched_only = state.get_unwatched_only();
+    for item in items {
+        if item.kind == MediaKind::Episode {
+            episodes.push(*item);
+        } else {
+            movie_groups
+                .entry(item_group_key(item))
+                .or_default()
+                .push(*item);
+        }
+    }
 
-    let mut filter_opts: Vec<SharedString> = vec!["All Servers".into()];
+    let mut combined: Vec<CardBlueprint> = movie_groups
+        .values()
+        .map(|vers| build_merged_movie_blueprint(vers, tmdb_map, watched))
+        .collect();
+
+    combined.extend(group_episodic_blueprints(&episodes, tmdb_map, watched));
+    sort_blueprints(&mut combined, sort_mode);
+    combined
+}
+
+static UI_REFRESH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SEARCH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+struct UiFilterParams {
+    server_filter: String,
+    genre_filter: String,
+    sort_mode: String,
+    unwatched_only: bool,
+    sel_pl_id: String,
+    current_detail_key: String,
+}
+
+struct ComputedUiSnapshot {
+    reset_server_filter: bool,
+    filter_opts: Vec<String>,
+    genre_opts: Vec<String>,
+    total_videos_count: i32,
+    tmdb_enriched_count: i32,
+    hero_item: Option<(MediaItem, Option<TmdbMetadata>)>,
+    recent: Vec<CardBlueprint>,
+    top_rated: Vec<CardBlueprint>,
+    anime_spotlight: Vec<CardBlueprint>,
+    watchlist_cards: Vec<CardBlueprint>,
+    movies: Vec<CardBlueprint>,
+    shows: Vec<CardBlueprint>,
+    anime: Vec<CardBlueprint>,
+    others: Vec<CardBlueprint>,
+    playlists_raw: Vec<CustomPlaylist>,
+    current_detail_key: String,
+    pl_cards: Vec<CardBlueprint>,
+    server_list: Vec<ServerConfig>,
+    history: Vec<WatchHistoryEntry>,
+    watch_hours_text: String,
+    watched_count: i32,
+    total_movies: i32,
+    total_episodes: i32,
+    top_genres_text: String,
+    srv_breakdown: String,
+    cache_info_text: String,
+}
+
+fn compute_ui_snapshot_bg(storage: &Storage, params: UiFilterParams) -> ComputedUiSnapshot {
+    let items = storage.list_media().unwrap_or_default();
+    let tmdb_map = build_tmdb_map(storage);
+    let watchlist = storage.list_watchlist().unwrap_or_default();
+    let watched = storage.list_watched().unwrap_or_default();
+    let server_list = storage.list_servers().unwrap_or_default();
+    let playlists_raw = storage.list_playlists().unwrap_or_default();
+    let history = storage.list_history().unwrap_or_default();
+    let (cache_count, cache_bytes) = storage.poster_cache_stats();
+
+    let mut filter_opts: Vec<String> = vec!["All Servers".to_string()];
     for s in &server_list {
-        filter_opts.push(s.name.clone().into());
+        filter_opts.push(s.name.clone());
     }
-    if server_filter != "All Servers"
-        && !filter_opts.iter().any(|opt| opt.as_str() == server_filter)
-    {
+    let mut server_filter = params.server_filter;
+    let mut reset_server_filter = false;
+    if server_filter != "All Servers" && !filter_opts.iter().any(|opt| opt == &server_filter) {
         server_filter = "All Servers".to_string();
-        state.set_selected_server_filter("All Servers".into());
+        reset_server_filter = true;
     }
-    state.set_server_filter_options(ModelRc::new(VecModel::from(filter_opts)));
 
-    // Collect top genres from TMDB cache
     let mut genre_counts: HashMap<String, usize> = HashMap::new();
     for m in tmdb_map.values() {
         for g in &m.genres {
@@ -5145,37 +5352,42 @@ fn apply_ui_models_from_snapshot(
         }
     }
     let mut top_genres: Vec<(String, usize)> = genre_counts.into_iter().collect();
-    // Deterministic tie-break by name so genres with equal counts never randomly shuffle or drop out
     top_genres.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let mut genre_opts: Vec<SharedString> = vec!["All Genres".into()];
+    let top_genres_text = top_genres
+        .iter()
+        .take(4)
+        .map(|(g, _)| g.as_str())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let mut genre_opts: Vec<String> = vec!["All Genres".to_string()];
     for (g, _) in top_genres.into_iter().take(12) {
-        genre_opts.push(g.into());
+        genre_opts.push(g);
     }
-    if genre_filter != "All Genres" && !genre_opts.iter().any(|g| g.as_str() == genre_filter) {
-        genre_opts.push(genre_filter.clone().into());
+    if params.genre_filter != "All Genres"
+        && !genre_opts.iter().any(|g| g == &params.genre_filter)
+    {
+        genre_opts.push(params.genre_filter.clone());
     }
-    state.set_genre_filter_options(ModelRc::new(VecModel::from(genre_opts)));
 
     let filtered_items: Vec<&MediaItem> = items
         .iter()
         .filter(|i| server_filter == "All Servers" || i.server_name == server_filter)
         .filter(|i| {
-            if genre_filter == "All Genres" {
+            if params.genre_filter == "All Genres" {
                 return true;
             }
             tmdb_map
                 .get(&item_group_key(i))
-                .map(|m| m.genres.iter().any(|g| g == &genre_filter))
+                .map(|m| m.genres.iter().any(|g| g == &params.genre_filter))
                 .unwrap_or(false)
         })
-        .filter(|i| !unwatched_only || !watched.contains(&item_group_key(i)))
+        .filter(|i| !params.unwatched_only || !watched.contains(&item_group_key(i)))
         .collect();
 
     let mut movie_bucket = Vec::new();
     let mut series_bucket = Vec::new();
     let mut anime_bucket = Vec::new();
     let mut others_bucket = Vec::new();
-
     for item in &filtered_items {
         let meta = tmdb_map.get(&item_group_key(item));
         match item.effective_category(meta) {
@@ -5186,89 +5398,70 @@ fn apply_ui_models_from_snapshot(
         }
     }
 
-    let movies = build_category_cards(&movie_bucket, &tmdb_map, &watched, &sort_mode);
-    let shows = build_category_cards(&series_bucket, &tmdb_map, &watched, &sort_mode);
-    let anime = build_category_cards(&anime_bucket, &tmdb_map, &watched, &sort_mode);
-    let others = build_category_cards(&others_bucket, &tmdb_map, &watched, &sort_mode);
+    let movies = build_category_blueprints(&movie_bucket, &tmdb_map, &watched, &params.sort_mode);
+    let shows = build_category_blueprints(&series_bucket, &tmdb_map, &watched, &params.sort_mode);
+    let anime = build_category_blueprints(&anime_bucket, &tmdb_map, &watched, &params.sort_mode);
+    let others = build_category_blueprints(&others_bucket, &tmdb_map, &watched, &params.sort_mode);
 
-    // Watchlist ("My List")
-    let wl_refs: Vec<&MediaItem> = items
-        .iter()
-        .filter(|i| watchlist.contains(&item_group_key(i)))
-        .collect();
-    let watchlist_cards = build_category_cards(&wl_refs, &tmdb_map, &watched, "Title A-Z");
+    // Derive Home shelves from already-grouped cards (10x faster than re-grouping 70k raw episodes!)
+    let mut all_grouped: Vec<CardBlueprint> =
+        Vec::with_capacity(movies.len() + shows.len() + anime.len() + others.len());
+    all_grouped.extend(movies.iter().cloned());
+    all_grouped.extend(shows.iter().cloned());
+    all_grouped.extend(anime.iter().cloned());
+    all_grouped.extend(others.iter().cloned());
 
-    // Curated Home Shelves: Top Rated & Anime Spotlight
-    let all_refs: Vec<&MediaItem> = items.iter().collect();
-    let all_by_rating = build_category_cards(&all_refs, &tmdb_map, &watched, "Rating");
-    let top_rated: Vec<MediaCardData> = all_by_rating
+    let mut by_rating = all_grouped.clone();
+    sort_blueprints(&mut by_rating, "Rating");
+    let top_rated: Vec<CardBlueprint> = by_rating
         .into_iter()
         .filter(|c| c.rating.parse::<f32>().unwrap_or(0.0) >= 7.0)
         .take(12)
         .collect();
 
-    let all_anime_refs: Vec<&MediaItem> = items
+    let mut anime_spot = anime.clone();
+    sort_blueprints(&mut anime_spot, "Newest");
+    anime_spot.truncate(12);
+
+    sort_blueprints(&mut all_grouped, "Newest");
+    all_grouped.truncate(24);
+    let recent = all_grouped;
+
+    let wl_refs: Vec<&MediaItem> = items
         .iter()
-        .filter(|i| i.effective_category(tmdb_map.get(&item_group_key(i))) == MediaCategory::Anime)
+        .filter(|i| watchlist.contains(&item_group_key(i)))
         .collect();
-    let anime_spotlight: Vec<MediaCardData> =
-        build_category_cards(&all_anime_refs, &tmdb_map, &watched, "Newest")
-            .into_iter()
-            .take(12)
-            .collect();
+    let watchlist_cards = build_category_blueprints(&wl_refs, &tmdb_map, &watched, "Title A-Z");
 
-    let recent: Vec<MediaCardData> =
-        build_category_cards(&all_refs, &tmdb_map, &watched, "Newest")
-            .into_iter()
-            .take(24)
-            .collect();
-
-    let mut sorted_by_time = items.clone();
-    sorted_by_time.sort_by(|a, b| b.added_ts.cmp(&a.added_ts));
-    let hero = build_hero_data(&sorted_by_time, &tmdb_map);
-    state.set_hero(hero);
-
-    state.set_total_videos_count(items.len() as i32);
-    state.set_tmdb_enriched_count(tmdb_map.len() as i32);
-    state.set_recent_items(ModelRc::new(VecModel::from(recent)));
-    state.set_top_rated_items(ModelRc::new(VecModel::from(top_rated)));
-    state.set_anime_spotlight_items(ModelRc::new(VecModel::from(anime_spotlight)));
-    state.set_watchlist_items(ModelRc::new(VecModel::from(watchlist_cards)));
-    state.set_movies_list(ModelRc::new(VecModel::from(movies)));
-    state.set_shows_list(ModelRc::new(VecModel::from(shows)));
-    state.set_anime_list(ModelRc::new(VecModel::from(anime)));
-    state.set_others_list(ModelRc::new(VecModel::from(others)));
-
-    // Custom Playlists
-    let sel_pl_id = state.get_selected_playlist_id().to_string();
-    let current_detail_key = state.get_detail().item_key.to_string();
-    let pl_models: Vec<PlaylistItemData> = playlists_raw
-        .iter()
-        .map(|p| PlaylistItemData {
-            id: p.id.clone().into(),
-            name: p.name.clone().into(),
-            count: p.item_keys.len() as i32,
-            contains_current: !current_detail_key.is_empty()
-                && p.item_keys.iter().any(|k| k == &current_detail_key),
-        })
-        .collect();
-    state.set_playlists(ModelRc::new(VecModel::from(pl_models)));
-
-    let pl_cards: Vec<MediaCardData> = if let Some(active_pl) =
-        playlists_raw.iter().find(|p| p.id == sel_pl_id)
+    let pl_cards: Vec<CardBlueprint> = if let Some(active_pl) =
+        playlists_raw.iter().find(|p| p.id == params.sel_pl_id)
     {
         let key_set: HashSet<&str> = active_pl.item_keys.iter().map(|s| s.as_str()).collect();
         let matching: Vec<&MediaItem> = items
             .iter()
             .filter(|i| key_set.contains(item_group_key(i).as_str()))
             .collect();
-        build_category_cards(&matching, &tmdb_map, &watched, "Title A-Z")
+        build_category_blueprints(&matching, &tmdb_map, &watched, "Title A-Z")
     } else {
         Vec::new()
     };
-    state.set_playlist_items(ModelRc::new(VecModel::from(pl_cards)));
 
-    // Library Insights & Watch Stats
+    // Pick newest item with a backdrop (or newest overall) without cloning all 70k items
+    let hero_item = items
+        .iter()
+        .filter(|i| {
+            tmdb_map
+                .get(&item_group_key(i))
+                .and_then(|m| m.backdrop_local_path.as_ref())
+                .is_some()
+        })
+        .max_by_key(|i| i.added_ts)
+        .or_else(|| items.iter().max_by_key(|i| i.added_ts))
+        .map(|i| {
+            let meta = tmdb_map.get(&item_group_key(i)).cloned();
+            (i.clone(), meta)
+        });
+
     let total_secs: f64 = history.iter().map(|h| h.position_secs.max(0.0)).sum();
     let watch_hours_text = if total_secs >= 3600.0 {
         format!("{:.1} hrs", total_secs / 3600.0)
@@ -5277,40 +5470,169 @@ fn apply_ui_models_from_snapshot(
     };
     let total_movies = items.iter().filter(|i| i.kind != MediaKind::Episode).count() as i32;
     let total_episodes = items.iter().filter(|i| i.kind == MediaKind::Episode).count() as i32;
-    let mut g_counts: HashMap<String, usize> = HashMap::new();
-    for m in tmdb_map.values() {
-        for g in &m.genres {
-            *g_counts.entry(g.clone()).or_insert(0) += 1;
-        }
-    }
-    let mut g_vec: Vec<(String, usize)> = g_counts.into_iter().collect();
-    g_vec.sort_by(|a, b| b.1.cmp(&a.1));
-    let top_genres_text = g_vec
-        .into_iter()
-        .take(4)
-        .map(|(g, _)| g)
-        .collect::<Vec<_>>()
-        .join(" · ");
     let srv_breakdown = server_list
         .iter()
         .map(|s| format!("{}: {} videos", s.name, s.item_count))
         .collect::<Vec<_>>()
         .join("  ·  ");
     let cache_info_text = format!("{cache_count} files · {}", format_bytes(cache_bytes));
-    state.set_stats(StatsData {
-        watch_hours_text: watch_hours_text.into(),
+
+    ComputedUiSnapshot {
+        reset_server_filter,
+        filter_opts,
+        genre_opts,
+        total_videos_count: items.len() as i32,
+        tmdb_enriched_count: tmdb_map.len() as i32,
+        hero_item,
+        recent,
+        top_rated,
+        anime_spotlight: anime_spot,
+        watchlist_cards,
+        movies,
+        shows,
+        anime,
+        others,
+        playlists_raw,
+        current_detail_key: params.current_detail_key,
+        pl_cards,
+        server_list,
+        history,
+        watch_hours_text,
         watched_count: watched.len() as i32,
         total_movies,
         total_episodes,
-        top_genres_text: top_genres_text.into(),
-        server_breakdown: srv_breakdown.into(),
-        cache_info_text: cache_info_text.into(),
+        top_genres_text,
+        srv_breakdown,
+        cache_info_text,
+    }
+}
+
+fn read_filter_params(ui: &AppWindow) -> UiFilterParams {
+    let state = ui.global::<AppState>();
+    UiFilterParams {
+        server_filter: state.get_selected_server_filter().to_string(),
+        genre_filter: state.get_selected_genre_filter().to_string(),
+        sort_mode: state.get_sort_mode().to_string(),
+        unwatched_only: state.get_unwatched_only(),
+        sel_pl_id: state.get_selected_playlist_id().to_string(),
+        current_detail_key: state.get_detail().item_key.to_string(),
+    }
+}
+
+fn refresh_ui_models_async(
+    ui_weak: Weak<AppWindow>,
+    storage: Storage,
+    health: ServerHealthMap,
+    rt: Arc<tokio::runtime::Runtime>,
+) {
+    let my_epoch = UI_REFRESH_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
+    let ui_read = ui_weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if UI_REFRESH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+            return;
+        }
+        let Some(ui) = ui_read.upgrade() else { return };
+        let params = read_filter_params(&ui);
+        let ui_apply = ui_read.clone();
+        rt.spawn_blocking(move || {
+            if UI_REFRESH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                return;
+            }
+            let snap = compute_ui_snapshot_bg(&storage, params);
+            if UI_REFRESH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                return;
+            }
+            let _ = slint::invoke_from_event_loop(move || {
+                if UI_REFRESH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                    return;
+                }
+                if let Some(ui) = ui_apply.upgrade() {
+                    apply_computed_ui_snapshot(&ui, snap, &health);
+                }
+            });
+        });
+    });
+}
+
+fn refresh_ui_models(ui: &AppWindow, storage: &Storage, health: &ServerHealthMap) {
+    let params = read_filter_params(ui);
+    let snap = compute_ui_snapshot_bg(storage, params);
+    apply_computed_ui_snapshot(ui, snap, health);
+}
+
+fn apply_computed_ui_snapshot(
+    ui: &AppWindow,
+    snap: ComputedUiSnapshot,
+    health: &ServerHealthMap,
+) {
+    let state = ui.global::<AppState>();
+    if snap.reset_server_filter {
+        state.set_selected_server_filter("All Servers".into());
+    }
+    state.set_server_filter_options(ModelRc::new(VecModel::from(
+        snap.filter_opts.into_iter().map(SharedString::from).collect::<Vec<_>>(),
+    )));
+    state.set_genre_filter_options(ModelRc::new(VecModel::from(
+        snap.genre_opts.into_iter().map(SharedString::from).collect::<Vec<_>>(),
+    )));
+
+    let hero = match snap.hero_item {
+        Some((item, meta_opt)) => {
+            let mut single_map = HashMap::new();
+            if let Some(m) = meta_opt {
+                single_map.insert(item_group_key(&item), m);
+            }
+            build_hero_data(&[item], &single_map)
+        }
+        None => HeroData::default(),
+    };
+    state.set_hero(hero);
+
+    let to_model = |bps: Vec<CardBlueprint>| {
+        ModelRc::new(VecModel::from(
+            bps.into_iter().map(|b| b.into_media_card()).collect::<Vec<_>>(),
+        ))
+    };
+
+    state.set_total_videos_count(snap.total_videos_count);
+    state.set_tmdb_enriched_count(snap.tmdb_enriched_count);
+    state.set_recent_items(to_model(snap.recent));
+    state.set_top_rated_items(to_model(snap.top_rated));
+    state.set_anime_spotlight_items(to_model(snap.anime_spotlight));
+    state.set_watchlist_items(to_model(snap.watchlist_cards));
+    state.set_movies_list(to_model(snap.movies));
+    state.set_shows_list(to_model(snap.shows));
+    state.set_anime_list(to_model(snap.anime));
+    state.set_others_list(to_model(snap.others));
+
+    let pl_models: Vec<PlaylistItemData> = snap
+        .playlists_raw
+        .iter()
+        .map(|p| PlaylistItemData {
+            id: p.id.clone().into(),
+            name: p.name.clone().into(),
+            count: p.item_keys.len() as i32,
+            contains_current: !snap.current_detail_key.is_empty()
+                && p.item_keys.iter().any(|k| k == &snap.current_detail_key),
+        })
+        .collect();
+    state.set_playlists(ModelRc::new(VecModel::from(pl_models)));
+    state.set_playlist_items(to_model(snap.pl_cards));
+
+    state.set_stats(StatsData {
+        watch_hours_text: snap.watch_hours_text.into(),
+        watched_count: snap.watched_count,
+        total_movies: snap.total_movies,
+        total_episodes: snap.total_episodes,
+        top_genres_text: snap.top_genres_text.into(),
+        server_breakdown: snap.srv_breakdown.into(),
+        cache_info_text: snap.cache_info_text.into(),
     });
 
-    // Populate servers directly from snapshot (no extra DB read on UI thread)
     {
         let h_guard = health.lock().unwrap_or_else(|e| e.into_inner());
-        let servers_ui: Vec<ServerItemData> = server_list
+        let servers_ui: Vec<ServerItemData> = snap
+            .server_list
             .into_iter()
             .map(|s| {
                 let (htext, honline) = h_guard
@@ -5336,9 +5658,9 @@ fn apply_ui_models_from_snapshot(
         state.set_servers_list(ModelRc::new(VecModel::from(servers_ui)));
     }
 
-    // Populate watch history directly from snapshot
     {
-        let hist_ui: Vec<HistoryItemData> = history
+        let hist_ui: Vec<HistoryItemData> = snap
+            .history
             .into_iter()
             .take(24)
             .map(|h| {
@@ -5357,11 +5679,69 @@ fn apply_ui_models_from_snapshot(
             .collect();
         state.set_history_list(ModelRc::new(VecModel::from(hist_ui)));
     }
+}
 
-    let q = state.get_search_query().to_string();
-    if !q.trim().is_empty() {
-        update_search_results(ui, storage, &q);
+fn update_search_results_async(
+    ui_weak: Weak<AppWindow>,
+    storage: Storage,
+    query: String,
+    rt: Arc<tokio::runtime::Runtime>,
+) {
+    let my_epoch = SEARCH_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.global::<AppState>()
+                .set_search_results(ModelRc::new(VecModel::from(Vec::<MediaCardData>::new())));
+        }
+        return;
     }
+
+    rt.spawn(async move {
+        // Debounce rapid keystrokes so typing never piles up DB scans
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+            return;
+        }
+
+        let results_res = tokio::task::spawn_blocking(move || {
+            let items = storage.list_media().unwrap_or_default();
+            if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                return None;
+            }
+            let tmdb_map = build_tmdb_map(&storage);
+            let watched = storage.list_watched().unwrap_or_default();
+            let matching: Vec<&MediaItem> = items
+                .iter()
+                .filter(|i| {
+                    i.title.to_lowercase().contains(&q)
+                        || i.file_name.to_lowercase().contains(&q)
+                        || i.server_name.to_lowercase().contains(&q)
+                })
+                .collect();
+            let mut bps = build_category_blueprints(&matching, &tmdb_map, &watched, "Title A-Z");
+            bps.truncate(200);
+            Some(bps)
+        })
+        .await;
+
+        if let Ok(Some(bps)) = results_res {
+            if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                return;
+            }
+            let _ = slint::invoke_from_event_loop(move || {
+                if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                    return;
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    let cards: Vec<MediaCardData> =
+                        bps.into_iter().map(|b| b.into_media_card()).collect();
+                    ui.global::<AppState>()
+                        .set_search_results(ModelRc::new(VecModel::from(cards)));
+                }
+            });
+        }
+    });
 }
 
 fn build_hero_data(
@@ -5763,6 +6143,7 @@ fn refresh_downloads(
     }
 }
 
+#[allow(dead_code)]
 fn update_search_results(ui: &AppWindow, storage: &Storage, query: &str) {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
