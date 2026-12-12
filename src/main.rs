@@ -333,6 +333,49 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
     {
+        let ui_weak = ui.as_weak();
+        actions.on_win_minimize(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.window().set_minimized(true);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        actions.on_win_toggle_maximize(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let next = !ui.window().is_maximized();
+                ui.window().set_maximized(next);
+                ui.global::<AppState>().set_win_maximized(next);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let bp_c = builtin_player.clone();
+        actions.on_win_close(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                bp_c.stop();
+                close_builtin_player_ui(&ui);
+                if ui.global::<AppState>().get_close_to_tray() {
+                    let _ = ui.hide();
+                    return;
+                }
+            }
+            let _ = slint::quit_event_loop();
+        });
+    }
+    {
+        actions.on_win_drag(move || {
+            tray_startup::start_native_nc_action(2); // HTCAPTION
+        });
+    }
+    {
+        actions.on_win_resize(move |hit| {
+            tray_startup::start_native_nc_action(hit.max(0) as usize);
+        });
+    }
+    {
         actions.on_quit_app(move || {
             let _ = slint::quit_event_loop();
         });

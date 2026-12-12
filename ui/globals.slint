@@ -357,6 +357,7 @@ export global AppState {
     in property <image> app-icon;
     in-out property <int> active-tab: 0;
     in-out property <bool> app-fullscreen: true;
+    in-out property <bool> win-maximized: false;
     in-out property <bool> motion-snap: false;
     in-out property <bool> view-entered: true;
     in-out property <bool> list-entered: true;
@@ -425,6 +426,11 @@ export global AppState {
 export global Actions {
     callback switch-tab(int);
     callback toggle-app-fullscreen();
+    callback win-minimize();
+    callback win-toggle-maximize();
+    callback win-close();
+    callback win-drag();
+    callback win-resize(int);
     callback quit-app();
     callback dismiss-download-toast();
     callback search-changed(string);
