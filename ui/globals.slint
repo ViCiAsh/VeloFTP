@@ -410,10 +410,14 @@ export global AppState {
     in property <string> status-banner: "Ready";
     in property <bool> is-crawling: false;
     in property <bool> crawl-paused: false;
+    in property <float> crawl-progress: 0.0;
     in property <bool> is-tmdb-fetching: false;
     in property <string> tmdb-progress-text: "";
+    in property <float> tmdb-progress: 0.0;
     in property <bool> is-busy-task: false;
     in property <string> busy-task-text: "";
+    in property <float> busy-task-progress: 0.0;
+    in property <bool> busy-task-cancellable: false;
     in property <int> total-videos-count: 0;
     in property <int> tmdb-enriched-count: 0;
 
@@ -590,4 +594,5 @@ export global Actions {
     callback save-all-settings();
     callback refresh-tmdb();
     callback stop-tmdb-fetch();
+    callback stop-busy-task();
 }

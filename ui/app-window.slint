@@ -1517,143 +1517,207 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        // Live Indexing Progress Highlight Banner with Pause / Resume & Stop Controls
+                        // Live Indexing Progress Highlight Banner with Pause / Resume & Stop Controls + Progress Bar
                         if AppState.is-crawling : Rectangle {
-                            height: 48px;
-                            border-radius: Theme.radius-sm;
+                            height: 60px;
+                            border-radius: Theme.radius-md;
                             background: Theme.accent-soft;
                             border-width: 1px;
                             border-color: Theme.accent.with-alpha(0.4);
+                            clip: true;
 
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 12px;
-                                spacing: 10px;
-                                alignment: start;
+                            VerticalLayout {
+                                HorizontalLayout {
+                                    vertical-stretch: 1;
+                                    padding-left: 14px;
+                                    padding-right: 12px;
+                                    spacing: 10px;
+                                    alignment: start;
 
-                                VerticalLayout {
-                                    alignment: center;
-                                    Image {
-                                        source: @image-url("assets/icons/sync.svg");
-                                        width: 15px;
-                                        height: 15px;
-                                        colorize: Theme.accent;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Image {
+                                            source: @image-url("assets/icons/sync.svg");
+                                            width: 15px;
+                                            height: 15px;
+                                            colorize: AppState.crawl-paused ? #F59E0B : Theme.accent;
+                                        }
+                                    }
+
+                                    Text {
+                                        text: AppState.crawl-paused
+                                            ? "Paused · \{AppState.status-banner}"
+                                            : AppState.status-banner;
+                                        color: Theme.text-primary;
+                                        font-size: 12.5px;
+                                        font-weight: 600;
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            label: AppState.crawl-paused ? "Resume" : "Pause";
+                                            variant: "secondary";
+                                            btn-height: 30px;
+                                            clicked => { Actions.toggle-pause-crawl(); }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            label: "Stop";
+                                            variant: "danger";
+                                            btn-height: 30px;
+                                            clicked => { Actions.stop-crawl(); }
+                                        }
                                     }
                                 }
 
-                                Text {
-                                    text: AppState.crawl-paused
-                                        ? "Paused · \{AppState.status-banner}"
-                                        : AppState.status-banner;
-                                    color: Theme.text-primary;
-                                    font-size: 12.5px;
-                                    font-weight: 600;
-                                    horizontal-stretch: 1;
-                                    min-width: 0px;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
+                                Rectangle {
+                                    height: 4px;
+                                    background: Theme.border;
 
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        label: AppState.crawl-paused ? "Resume" : "Pause";
-                                        variant: "secondary";
-                                        btn-height: 30px;
-                                        clicked => { Actions.toggle-pause-crawl(); }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        label: "Stop";
-                                        variant: "danger";
-                                        btn-height: 30px;
-                                        clicked => { Actions.stop-crawl(); }
+                                    Rectangle {
+                                        x: 0px;
+                                        y: 0px;
+                                        height: 100%;
+                                        width: parent.width * Math.clamp(AppState.crawl-progress, 0.0, 1.0);
+                                        background: AppState.crawl-paused ? #F59E0B : Theme.accent;
+                                        animate width { duration: Theme.dur-fast; easing: ease-out; }
                                     }
                                 }
                             }
                         }
 
-                        // Live TMDB Poster Enrichment Banner
+                        // Live TMDB Poster Enrichment Banner (with Progress Bar & Instant Stop)
                         if AppState.is-tmdb-fetching : Rectangle {
-                            height: 48px;
+                            height: 58px;
                             border-radius: Theme.radius-md;
                             background: Theme.accent-soft;
                             border-width: 1px;
                             border-color: Theme.accent;
+                            clip: true;
 
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 12px;
-                                spacing: 10px;
+                            VerticalLayout {
+                                HorizontalLayout {
+                                    vertical-stretch: 1;
+                                    padding-left: 16px;
+                                    padding-right: 12px;
+                                    spacing: 10px;
 
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 8px;
-                                        height: 8px;
-                                        border-radius: 4px;
-                                        background: Theme.accent;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 8px;
+                                            height: 8px;
+                                            border-radius: 4px;
+                                            background: Theme.accent;
+                                        }
+                                    }
+
+                                    Text {
+                                        text: AppState.tmdb-progress-text;
+                                        color: Theme.text-primary;
+                                        font-size: 12.5px;
+                                        font-weight: 600;
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            label: "Stop";
+                                            variant: "danger";
+                                            btn-height: 28px;
+                                            clicked => { Actions.stop-tmdb-fetch(); }
+                                        }
                                     }
                                 }
 
-                                Text {
-                                    text: AppState.tmdb-progress-text;
-                                    color: Theme.text-primary;
-                                    font-size: 12.5px;
-                                    font-weight: 600;
-                                    horizontal-stretch: 1;
-                                    min-width: 0px;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
+                                Rectangle {
+                                    height: 4px;
+                                    background: Theme.border;
 
-                                VerticalLayout {
-                                    alignment: center;
-                                    AppButton {
-                                        label: "Stop";
-                                        variant: "danger";
-                                        btn-height: 28px;
-                                        clicked => { Actions.stop-tmdb-fetch(); }
+                                    Rectangle {
+                                        x: 0px;
+                                        y: 0px;
+                                        height: 100%;
+                                        width: parent.width * Math.clamp(AppState.tmdb-progress, 0.0, 1.0);
+                                        background: Theme.accent;
+                                        animate width { duration: Theme.dur-fast; easing: ease-out; }
                                     }
                                 }
                             }
                         }
 
-                        // Live Background Maintenance Banner (Re-Parse / Prune / Backup)
+                        // Live Background Maintenance Banner (Re-Parse / Prune / Clear / Backup with Progress Bar & Stop)
                         if AppState.is-busy-task : Rectangle {
-                            height: 44px;
+                            height: 56px;
                             border-radius: Theme.radius-md;
                             background: Theme.surface-elevated;
                             border-width: 1px;
                             border-color: Theme.border-strong;
+                            clip: true;
 
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 16px;
-                                spacing: 10px;
+                            VerticalLayout {
+                                HorizontalLayout {
+                                    vertical-stretch: 1;
+                                    padding-left: 16px;
+                                    padding-right: 12px;
+                                    spacing: 10px;
 
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 8px;
-                                        height: 8px;
-                                        border-radius: 4px;
-                                        background: Theme.accent;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 8px;
+                                            height: 8px;
+                                            border-radius: 4px;
+                                            background: Theme.accent;
+                                        }
+                                    }
+
+                                    Text {
+                                        text: AppState.busy-task-text;
+                                        color: Theme.text-primary;
+                                        font-size: 12.5px;
+                                        font-weight: 600;
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    if AppState.busy-task-cancellable : VerticalLayout {
+                                        alignment: center;
+                                        AppButton {
+                                            label: "Stop";
+                                            variant: "danger";
+                                            btn-height: 28px;
+                                            clicked => { Actions.stop-busy-task(); }
+                                        }
                                     }
                                 }
 
-                                Text {
-                                    text: AppState.busy-task-text;
-                                    color: Theme.text-primary;
-                                    font-size: 12.5px;
-                                    font-weight: 600;
-                                    horizontal-stretch: 1;
-                                    min-width: 0px;
-                                    vertical-alignment: center;
-                                    overflow: elide;
+                                Rectangle {
+                                    height: 4px;
+                                    background: Theme.border;
+
+                                    Rectangle {
+                                        x: 0px;
+                                        y: 0px;
+                                        height: 100%;
+                                        width: parent.width * Math.clamp(AppState.busy-task-progress, 0.0, 1.0);
+                                        background: Theme.accent;
+                                        animate width { duration: Theme.dur-fast; easing: ease-out; }
+                                    }
                                 }
                             }
                         }

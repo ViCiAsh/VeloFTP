@@ -12,12 +12,18 @@ use tracing::{info, warn};
 pub struct CrawlControl {
     pub paused: Arc<AtomicBool>,
     pub cancelled: Arc<AtomicBool>,
+    pub cancel_notify: Arc<tokio::sync::Notify>,
 }
 
 impl CrawlControl {
     pub fn reset(&self) {
         self.paused.store(false, Ordering::Relaxed);
         self.cancelled.store(false, Ordering::Relaxed);
+    }
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+        self.paused.store(false, Ordering::Relaxed);
+        self.cancel_notify.notify_waiters();
     }
     pub fn is_paused(&self) -> bool {
         self.paused.load(Ordering::Relaxed)
@@ -37,6 +43,7 @@ pub fn now_unix_ts() -> i64 {
 #[derive(Debug, Clone)]
 pub struct CrawlProgress {
     pub dirs_scanned: usize,
+    pub dirs_total: usize,
     pub files_found: usize,
     pub new_items: Vec<MediaItem>,
 }
@@ -101,14 +108,29 @@ where
 
     while let Some((dir_path, depth, parent_folders)) = queue.pop_front() {
         while control.is_paused() && !control.is_cancelled() {
-            tokio::time::sleep(Duration::from_millis(150)).await;
+            tokio::select! {
+                biased;
+                _ = control.cancel_notify.notified() => break,
+                _ = tokio::time::sleep(Duration::from_millis(150)) => {}
+            }
         }
         if control.is_cancelled() {
             info!("Crawl cancelled on '{}' after {dirs_scanned} dirs ({} videos)", server.name, items.len());
             break;
         }
         dirs_scanned += 1;
-        let entries = match source.list_dir(&dir_path).await {
+        let list_res = tokio::select! {
+            biased;
+            _ = control.cancel_notify.notified() => {
+                info!("Crawl aborted mid-request on '{}' after {dirs_scanned} dirs ({} videos)", server.name, items.len());
+                break;
+            }
+            res = source.list_dir(&dir_path) => res,
+        };
+        if control.is_cancelled() {
+            break;
+        }
+        let entries = match list_res {
             Ok(list) => list,
             Err(err) => {
                 warn!("Skipping '{dir_path}' on '{}': {err:#}", server.name);
@@ -174,6 +196,7 @@ where
 
         on_progress(CrawlProgress {
             dirs_scanned,
+            dirs_total: dirs_scanned + queue.len(),
             files_found: items.len(),
             new_items: dir_items,
         });

@@ -51,7 +51,7 @@ struct GenreObj {
 
 #[allow(dead_code)]
 pub async fn enrich_missing_tmdb(storage: &Storage, api_key: &str, items: &[MediaItem]) -> usize {
-    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     enrich_missing_tmdb_with_progress(storage, api_key, items, &cancel, |_, _, _, _| {}).await
 }
 
@@ -59,7 +59,7 @@ pub async fn enrich_missing_tmdb_with_progress<F>(
     storage: &Storage,
     api_key: &str,
     items: &[MediaItem],
-    cancel: &std::sync::atomic::AtomicBool,
+    cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     on_progress: F,
 ) -> usize
 where
@@ -84,6 +84,9 @@ where
     let mut seen_keys = std::collections::HashSet::new();
     let mut pending: Vec<(String, MediaItem)> = Vec::new();
     for item in items {
+        if cancel.load(Ordering::Relaxed) {
+            return 0;
+        }
         let Some(key) = item.tmdb_key.as_deref() else {
             continue;
         };
@@ -109,13 +112,30 @@ where
 
     for (key, item) in pending {
         if cancel.load(Ordering::Relaxed) {
+            set.abort_all();
             break;
         }
-        let Ok(permit) = sem.clone().acquire_owned().await else {
-            break;
+        let permit = loop {
+            if cancel.load(Ordering::Relaxed) {
+                set.abort_all();
+                return updated.load(Ordering::Relaxed);
+            }
+            tokio::select! {
+                res = sem.clone().acquire_owned() => {
+                    match res {
+                        Ok(p) => break p,
+                        Err(_) => {
+                            set.abort_all();
+                            return updated.load(Ordering::Relaxed);
+                        }
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(40)) => {}
+            }
         };
         if cancel.load(Ordering::Relaxed) {
             drop(permit);
+            set.abort_all();
             break;
         }
         let client = client.clone();
@@ -124,8 +144,12 @@ where
         let done_c = done.clone();
         let upd_c = updated.clone();
         let cb_c = cb.clone();
+        let cancel_c = cancel.clone();
         set.spawn(async move {
             let _permit = permit;
+            if cancel_c.load(Ordering::Relaxed) {
+                return;
+            }
             match fetch_and_cache(&client, &storage, &api_key, &key, &item).await {
                 Ok(true) => {
                     upd_c.fetch_add(1, Ordering::Relaxed);
@@ -133,13 +157,29 @@ where
                 Ok(false) => {}
                 Err(e) => warn!("TMDB fetch failed for '{}': {e:#}", item.title),
             }
-            let d = done_c.fetch_add(1, Ordering::Relaxed) + 1;
-            let u = upd_c.load(Ordering::Relaxed);
-            cb_c(d, total, &item.title, u);
+            if !cancel_c.load(Ordering::Relaxed) {
+                let d = done_c.fetch_add(1, Ordering::Relaxed) + 1;
+                let u = upd_c.load(Ordering::Relaxed);
+                cb_c(d, total, &item.title, u);
+            }
         });
     }
 
-    while set.join_next().await.is_some() {}
+    // Drain remaining tasks while immediately aborting all in-flight HTTP requests on cancel
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            set.abort_all();
+            break;
+        }
+        tokio::select! {
+            next = set.join_next() => {
+                if next.is_none() {
+                    break;
+                }
+            }
+            _ = tokio::time::sleep(std::time::Duration::from_millis(40)) => {}
+        }
+    }
     updated.load(Ordering::Relaxed)
 }
 

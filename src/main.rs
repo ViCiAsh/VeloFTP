@@ -1748,6 +1748,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                 else {
                     return;
                 };
+                let ui_start = ui_w.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_start.upgrade() {
+                        let st = ui.global::<AppState>();
+                        st.set_is_busy_task(true);
+                        st.set_busy_task_cancellable(false);
+                        st.set_busy_task_progress(0.35);
+                        st.set_busy_task_text("Exporting full backup...".into());
+                    }
+                });
                 let backup = FullBackup {
                     version: env!("CARGO_PKG_VERSION").to_string(),
                     servers: storage_bg.list_servers().unwrap_or_default(),
@@ -1769,7 +1779,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 };
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_w.upgrade() {
-                        ui.global::<AppState>().set_status_banner(msg.into());
+                        let st = ui.global::<AppState>();
+                        st.set_is_busy_task(false);
+                        st.set_busy_task_progress(0.0);
+                        st.set_busy_task_text(SharedString::default());
+                        st.set_status_banner(msg.into());
                     }
                 });
             });
@@ -1786,6 +1800,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let storage_bg = storage_c.clone();
             let health_bg = health_c.clone();
             let discord_bg = discord_imp.clone();
+            let rt_imp = rt_c.clone();
             rt_c.spawn_blocking(move || {
                 let Some(path) = rfd::FileDialog::new()
                     .add_filter("VeloFTP Backup", &["json"])
@@ -1793,6 +1808,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                 else {
                     return;
                 };
+                let ui_start = ui_w.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_start.upgrade() {
+                        let st = ui.global::<AppState>();
+                        st.set_is_busy_task(true);
+                        st.set_busy_task_cancellable(false);
+                        st.set_busy_task_progress(0.35);
+                        st.set_busy_task_text("Restoring full backup...".into());
+                    }
+                });
                 let res: anyhow::Result<(String, AppSettings)> = (|| {
                     let raw = std::fs::read_to_string(&path)?;
                     let backup: FullBackup = serde_json::from_str(&raw)?;
@@ -1822,9 +1847,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                 })();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_w.upgrade() {
+                        let st = ui.global::<AppState>();
+                        st.set_is_busy_task(false);
+                        st.set_busy_task_progress(0.0);
+                        st.set_busy_task_text(SharedString::default());
                         match res {
                             Ok((msg, restored)) => {
-                                let st = ui.global::<AppState>();
                                 let th = ui.global::<Theme>();
                                 th.set_preset(restored.theme_preset.into());
                                 th.set_accent_override(restored.accent_override.into());
@@ -1866,12 +1894,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 discord_bg.set_enabled(restored.discord_rpc);
                                 let _ = tray_startup::set_windows_startup(restored.start_at_startup);
                                 st.set_status_banner(msg.into());
-                                refresh_ui_models(&ui, &storage_bg, &health_bg);
+                                refresh_ui_models_async(ui_w.clone(), storage_bg, health_bg, rt_imp);
                                 ui.global::<Actions>().invoke_refresh_offline_videos();
                             }
                             Err(e) => {
-                                ui.global::<AppState>()
-                                    .set_status_banner(format!("Restore failed: {e}").into());
+                                st.set_status_banner(format!("Restore failed: {e}").into());
                             }
                         }
                     }
@@ -3126,22 +3153,15 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         });
     }
+    let busy_cancel = Arc::new(AtomicBool::new(false));
     {
         let ui_weak = ui.as_weak();
-        let storage_c = storage.clone();
-        let health_c = server_health.clone();
-        actions.on_prune_orphan_media(move || {
-            let Some(ui) = ui_weak.upgrade() else { return };
-            match storage_c.prune_orphan_media() {
-                Ok(n) => {
-                    refresh_ui_models(&ui, &storage_c, &health_c);
-                    ui.global::<AppState>()
-                        .set_status_banner(format!("Pruned {n} orphaned entries").into());
-                }
-                Err(e) => {
-                    ui.global::<AppState>()
-                        .set_status_banner(format!("Prune failed: {e}").into());
-                }
+        let busy_cancel_c = busy_cancel.clone();
+        actions.on_stop_busy_task(move || {
+            busy_cancel_c.store(true, Ordering::Relaxed);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.global::<AppState>()
+                    .set_busy_task_text("Stopping task...".into());
             }
         });
     }
@@ -3149,20 +3169,79 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let health_c = server_health.clone();
-        actions.on_clear_poster_cache(move || {
-            let Some(ui) = ui_weak.upgrade() else { return };
-            match storage_c.clear_poster_cache() {
-                Ok(n) => {
-                    IMAGE_CACHE.with(|c| c.borrow_mut().clear());
-                    refresh_ui_models(&ui, &storage_c, &health_c);
-                    ui.global::<AppState>()
-                        .set_status_banner(format!("Cleared {n} cached posters").into());
-                }
-                Err(e) => {
-                    ui.global::<AppState>()
-                        .set_status_banner(format!("Clear cache failed: {e}").into());
-                }
+        let rt_c = rt.clone();
+        actions.on_prune_orphan_media(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let st = ui.global::<AppState>();
+                st.set_is_busy_task(true);
+                st.set_busy_task_cancellable(false);
+                st.set_busy_task_progress(0.3);
+                st.set_busy_task_text("Pruning orphaned library entries...".into());
             }
+            let storage_bg = storage_c.clone();
+            let health_bg = health_c.clone();
+            let ui_w = ui_weak.clone();
+            let rt_bg = rt_c.clone();
+            rt_c.spawn_blocking(move || {
+                let res = storage_bg.prune_orphan_media();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        let st = ui.global::<AppState>();
+                        st.set_is_busy_task(false);
+                        st.set_busy_task_progress(0.0);
+                        st.set_busy_task_text(SharedString::default());
+                        match res {
+                            Ok(n) => {
+                                refresh_ui_models_async(ui_w.clone(), storage_bg, health_bg, rt_bg);
+                                st.set_status_banner(format!("Pruned {n} orphaned entries").into());
+                            }
+                            Err(e) => {
+                                st.set_status_banner(format!("Prune failed: {e}").into());
+                            }
+                        }
+                    }
+                });
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let health_c = server_health.clone();
+        let rt_c = rt.clone();
+        actions.on_clear_poster_cache(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let st = ui.global::<AppState>();
+                st.set_is_busy_task(true);
+                st.set_busy_task_cancellable(false);
+                st.set_busy_task_progress(0.3);
+                st.set_busy_task_text("Clearing cached posters...".into());
+            }
+            let storage_bg = storage_c.clone();
+            let health_bg = health_c.clone();
+            let ui_w = ui_weak.clone();
+            let rt_bg = rt_c.clone();
+            rt_c.spawn_blocking(move || {
+                let res = storage_bg.clear_poster_cache();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        let st = ui.global::<AppState>();
+                        st.set_is_busy_task(false);
+                        st.set_busy_task_progress(0.0);
+                        st.set_busy_task_text(SharedString::default());
+                        match res {
+                            Ok(n) => {
+                                IMAGE_CACHE.with(|c| c.borrow_mut().clear());
+                                refresh_ui_models_async(ui_w.clone(), storage_bg, health_bg, rt_bg);
+                                st.set_status_banner(format!("Cleared {n} cached posters").into());
+                            }
+                            Err(e) => {
+                                st.set_status_banner(format!("Clear cache failed: {e}").into());
+                            }
+                        }
+                    }
+                });
+            });
         });
     }
 
@@ -3188,17 +3267,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
-    // Stop Live Indexing (preserves already-discovered items)
+    // Stop Live Indexing (instantly aborts in-flight list_dir & live_worker, preserves discovered items)
     {
         let ui_weak = ui.as_weak();
         let crawl_ctrl_c = crawl_control.clone();
         actions.on_stop_crawl(move || {
-            crawl_ctrl_c.cancelled.store(true, Ordering::Relaxed);
-            crawl_ctrl_c.paused.store(false, Ordering::Relaxed);
+            crawl_ctrl_c.cancel();
             if let Some(ui) = ui_weak.upgrade() {
                 let st = ui.global::<AppState>();
                 st.set_crawl_paused(false);
-                st.set_status_banner("Stopping indexing (keeping discovered items)...".into());
+                st.set_status_banner("Stopping indexing...".into());
             }
         });
     }
@@ -3217,31 +3295,44 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
-    // Re-Parse All Existing Titles Offline (applies latest folder/season merging without re-crawling)
+    // Re-Parse All Existing Titles Offline (with real-time progress bar & Stop support)
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let health_c = server_health.clone();
         let rt_c = rt.clone();
+        let busy_cancel_c = busy_cancel.clone();
         actions.on_reparse_library(move || {
+            busy_cancel_c.store(false, Ordering::Relaxed);
             if let Some(ui) = ui_weak.upgrade() {
                 let st = ui.global::<AppState>();
                 st.set_is_busy_task(true);
-                st.set_busy_task_text("Re-parsing library titles & merging seasons...".into());
+                st.set_busy_task_cancellable(true);
+                st.set_busy_task_progress(0.0);
+                st.set_busy_task_text("Re-parsing library: loading items...".into());
                 st.set_status_banner("Re-parsing library titles & merging seasons...".into());
             }
             let storage_bg = storage_c.clone();
             let health_bg = health_c.clone();
             let ui_w = ui_weak.clone();
+            let rt_bg = rt_c.clone();
+            let cancel_bg = busy_cancel_c.clone();
             rt_c.spawn_blocking(move || {
                 let servers = storage_bg.list_servers().unwrap_or_default();
                 let srv_map: HashMap<String, ServerConfig> =
                     servers.into_iter().map(|s| (s.id.clone(), s)).collect();
                 let all_media = storage_bg.list_media().unwrap_or_default();
                 let total = all_media.len();
+                let mut processed = 0usize;
+                let mut was_cancelled = false;
+                let mut last_ui_push = Instant::now() - Duration::from_secs(1);
 
                 let mut by_server: HashMap<String, Vec<MediaItem>> = HashMap::new();
                 for mut item in all_media {
+                    if cancel_bg.load(Ordering::Relaxed) {
+                        was_cancelled = true;
+                        break;
+                    }
                     let mut parents: Vec<String> = Vec::new();
                     let remote_path_only = if let Ok(u) = url::Url::parse(&item.remote_path) {
                         u.path().to_string()
@@ -3289,11 +3380,41 @@ fn main() -> Result<(), Box<dyn Error>> {
                     item.tmdb_key = Some(parsed.tmdb_key);
 
                     by_server.entry(item.server_id.clone()).or_default().push(item);
+                    processed += 1;
+
+                    if last_ui_push.elapsed() >= Duration::from_millis(120) || processed == total {
+                        last_ui_push = Instant::now();
+                        let frac = if total > 0 {
+                            (processed as f32 / total as f32) * 0.85
+                        } else {
+                            0.85
+                        };
+                        let pct = (frac * 100.0).round() as i32;
+                        let txt = format!("Re-parsing titles: {processed} / {total} ({pct}%)");
+                        let ui_p = ui_w.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_p.upgrade() {
+                                let st = ui.global::<AppState>();
+                                st.set_busy_task_progress(frac);
+                                st.set_busy_task_text(txt.into());
+                            }
+                        });
+                    }
                 }
 
-                for (srv_id, items) in by_server {
-                    if let Err(e) = storage_bg.replace_server_media(&srv_id, &items) {
-                        error!("Re-parse save failed for server {srv_id}: {e:#}");
+                if !was_cancelled {
+                    let ui_save = ui_w.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_save.upgrade() {
+                            let st = ui.global::<AppState>();
+                            st.set_busy_task_progress(0.92);
+                            st.set_busy_task_text("Saving re-parsed library to database...".into());
+                        }
+                    });
+                    for (srv_id, items) in by_server {
+                        if let Err(e) = storage_bg.replace_server_media(&srv_id, &items) {
+                            error!("Re-parse save failed for server {srv_id}: {e:#}");
+                        }
                     }
                 }
 
@@ -3301,12 +3422,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                     if let Some(ui) = ui_w.upgrade() {
                         let st = ui.global::<AppState>();
                         st.set_is_busy_task(false);
+                        st.set_busy_task_cancellable(false);
+                        st.set_busy_task_progress(0.0);
                         st.set_busy_task_text(SharedString::default());
-                        refresh_ui_models(&ui, &storage_bg, &health_bg);
-                        trigger_motion_entrance(&ui, false, true);
-                        st.set_status_banner(
-                            format!("Re-parsed {total} items — matching anime & series merged").into(),
-                        );
+                        if was_cancelled {
+                            st.set_status_banner("Re-parse cancelled".into());
+                        } else {
+                            refresh_ui_models_async(ui_w.clone(), storage_bg, health_bg, rt_bg);
+                            st.set_status_banner(
+                                format!("Re-parsed {total} items — matching anime & series merged").into(),
+                            );
+                        }
                     }
                 });
             });
@@ -4367,10 +4493,12 @@ fn spawn_tmdb_enrichment_task(
         if let Some(ui) = ui_start.upgrade() {
             let st = ui.global::<AppState>();
             st.set_is_tmdb_fetching(true);
+            st.set_tmdb_progress(0.0);
             st.set_tmdb_progress_text("TMDB Posters: Scanning library for missing posters...".into());
         }
     });
 
+    let rt_bg = rt.clone();
     rt.spawn(async move {
         let storage_list = storage.clone();
         let items = tokio::task::spawn_blocking(move || storage_list.list_media().unwrap_or_default())
@@ -4382,6 +4510,7 @@ fn spawn_tmdb_enrichment_task(
         let ui_prog = ui_weak.clone();
         let st_prog = storage.clone();
         let h_prog = health.clone();
+        let rt_prog = rt_bg.clone();
 
         let count = tmdb::enrich_missing_tmdb_with_progress(
             &storage,
@@ -4391,7 +4520,7 @@ fn spawn_tmdb_enrichment_task(
             move |done, total, title, updated| {
                 let should_push_text = {
                     let mut g = last_ui.lock().unwrap_or_else(|e| e.into_inner());
-                    if done == total || g.elapsed() >= Duration::from_millis(180) {
+                    if done == total || g.elapsed() >= Duration::from_millis(160) {
                         *g = Instant::now();
                         true
                     } else {
@@ -4400,7 +4529,7 @@ fn spawn_tmdb_enrichment_task(
                 };
                 let should_refresh = {
                     let mut g = last_refresh.lock().unwrap_or_else(|e| e.into_inner());
-                    if updated > 0 && g.elapsed() >= Duration::from_millis(1600) {
+                    if updated > 0 && g.elapsed() >= Duration::from_millis(2000) {
                         *g = Instant::now();
                         true
                     } else {
@@ -4410,21 +4539,29 @@ fn spawn_tmdb_enrichment_task(
                 if !should_push_text && !should_refresh {
                     return;
                 }
-                let msg = format!("TMDB Posters: {done}/{total} ({updated} matched) · {title}");
+                let frac = if total > 0 {
+                    done as f32 / total as f32
+                } else {
+                    1.0
+                };
+                let pct = (frac * 100.0).round() as i32;
+                let msg = format!(
+                    "TMDB Posters: {done} / {total} ({pct}%) · {updated} matched · {title}"
+                );
                 let ui_w = ui_prog.clone();
-                let st_r = st_prog.clone();
-                let h_r = h_prog.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = ui_w.upgrade() {
-                        let st = ui.global::<AppState>();
-                        if should_push_text {
+                if should_push_text {
+                    let ui_t = ui_w.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_t.upgrade() {
+                            let st = ui.global::<AppState>();
+                            st.set_tmdb_progress(frac);
                             st.set_tmdb_progress_text(msg.into());
                         }
-                        if should_refresh {
-                            refresh_ui_models(&ui, &st_r, &h_r);
-                        }
-                    }
-                });
+                    });
+                }
+                if should_refresh {
+                    refresh_ui_models_async(ui_w, st_prog.clone(), h_prog.clone(), rt_prog.clone());
+                }
             },
         )
         .await;
@@ -4432,12 +4569,16 @@ fn spawn_tmdb_enrichment_task(
         let was_cancelled = cancel.load(Ordering::Relaxed);
         TMDB_ACTIVE.store(false, Ordering::SeqCst);
 
+        let ui_end = ui_weak.clone();
+        let st_end = storage.clone();
+        let h_end = health.clone();
+        let rt_end = rt_bg.clone();
         let _ = slint::invoke_from_event_loop(move || {
-            if let Some(ui) = ui_weak.upgrade() {
+            if let Some(ui) = ui_end.upgrade() {
                 let st = ui.global::<AppState>();
                 st.set_is_tmdb_fetching(false);
+                st.set_tmdb_progress(0.0);
                 st.set_tmdb_progress_text(SharedString::default());
-                refresh_ui_models(&ui, &storage, &health);
                 st.set_status_banner(
                     if was_cancelled {
                         format!("TMDB fetch stopped ({count} posters updated)")
@@ -4446,6 +4587,7 @@ fn spawn_tmdb_enrichment_task(
                     }
                     .into(),
                 );
+                refresh_ui_models_async(ui_end.clone(), st_end, h_end, rt_end);
             }
         });
     });
@@ -4469,34 +4611,49 @@ fn spawn_crawl_task(
             let st = ui.global::<AppState>();
             st.set_is_crawling(true);
             st.set_crawl_paused(false);
+            st.set_crawl_progress(0.0);
             st.set_status_banner("Indexing servers...".into());
         }
     });
 
+    let rt_crawl = rt.clone();
     rt.spawn(async move {
         let settings = storage.get_settings().unwrap_or_default();
         let tmdb_key = settings.tmdb_api_key.trim().to_string();
         let mut total_files = 0usize;
 
-        // Live streaming pipeline: persists discovered videos & refreshes UI every ~500ms.
-        // TMDB enrichment runs in a separate background task after crawl so it NEVER blocks live indexing!
+        // Live streaming pipeline: persists discovered videos & triggers non-blocking UI refreshes.
+        // Immediately aborts on Stop via cancel_notify so Stop never hangs!
         let (batch_tx, mut batch_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<MediaItem>>();
         let live_storage = storage.clone();
         let live_health = health.clone();
         let live_ui = ui_weak.clone();
+        let live_rt = rt_crawl.clone();
+        let live_ctrl = crawl_control.clone();
         let live_worker = tokio::spawn(async move {
             let mut last_refresh = Instant::now() - Duration::from_secs(2);
-            while let Some(mut batch) = batch_rx.recv().await {
+            loop {
+                if live_ctrl.is_cancelled() {
+                    break;
+                }
+                let maybe_batch = tokio::select! {
+                    biased;
+                    _ = live_ctrl.cancel_notify.notified() => break,
+                    b = batch_rx.recv() => b,
+                };
+                let Some(mut batch) = maybe_batch else {
+                    break;
+                };
                 // Coalesce any additional batches already queued
                 while let Ok(more) = batch_rx.try_recv() {
                     batch.extend(more);
                 }
-                if batch.is_empty() {
+                if batch.is_empty() || live_ctrl.is_cancelled() {
                     continue;
                 }
 
                 let st_save = live_storage.clone();
-                let to_save = batch.clone();
+                let to_save = batch;
                 let _ = tokio::task::spawn_blocking(move || {
                     if let Err(e) = st_save.upsert_media_batch(&to_save) {
                         error!("Failed live-saving batch: {e:#}");
@@ -4504,17 +4661,19 @@ fn spawn_crawl_task(
                 })
                 .await;
 
-                // Push newly discovered videos to the UI right away
-                if last_refresh.elapsed() >= Duration::from_millis(500) {
+                if live_ctrl.is_cancelled() {
+                    break;
+                }
+
+                // Non-blocking background UI refresh (never freezes the UI thread!)
+                if last_refresh.elapsed() >= Duration::from_millis(900) {
                     last_refresh = Instant::now();
-                    let ui_w = live_ui.clone();
-                    let st_r = live_storage.clone();
-                    let h_r = live_health.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = ui_w.upgrade() {
-                            refresh_ui_models(&ui, &st_r, &h_r);
-                        }
-                    });
+                    refresh_ui_models_async(
+                        live_ui.clone(),
+                        live_storage.clone(),
+                        live_health.clone(),
+                        live_rt.clone(),
+                    );
                 }
             }
         });
@@ -4535,14 +4694,22 @@ fn spawn_crawl_task(
                     return;
                 }
                 last_ui_push = Instant::now();
+                let frac = if prog.dirs_total > 0 {
+                    prog.dirs_scanned as f32 / prog.dirs_total as f32
+                } else {
+                    0.0
+                };
+                let pct = (frac * 100.0).round() as i32;
                 let msg = format!(
-                    "Indexing '{srv_name}': {} dirs scanned, {} videos fetched",
-                    prog.dirs_scanned, prog.files_found
+                    "Indexing '{srv_name}': {} / {} dirs ({pct}%) · {} videos",
+                    prog.dirs_scanned, prog.dirs_total, prog.files_found
                 );
                 let ui_w = ui_p.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_w.upgrade() {
-                        ui.global::<AppState>().set_status_banner(msg.into());
+                        let st = ui.global::<AppState>();
+                        st.set_crawl_progress(frac);
+                        st.set_status_banner(msg.into());
                     }
                 });
             })
@@ -4592,19 +4759,21 @@ fn spawn_crawl_task(
 
         let was_cancelled = crawl_control.is_cancelled();
 
-        // Wait for live DB batch worker to finish saving
+        // Wait for live DB batch worker to finish saving (or exit immediately if cancelled)
         drop(batch_tx);
         let _ = live_worker.await;
         CRAWL_ACTIVE.store(false, Ordering::SeqCst);
 
         let ui_end = ui_weak.clone();
+        let st_end = storage.clone();
+        let h_end = health.clone();
+        let rt_end = rt_crawl.clone();
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = ui_end.upgrade() {
                 let st = ui.global::<AppState>();
                 st.set_is_crawling(false);
                 st.set_crawl_paused(false);
-                refresh_ui_models(&ui, &storage, &health);
-                trigger_motion_entrance(&ui, false, true);
+                st.set_crawl_progress(0.0);
                 st.set_status_banner(
                     if was_cancelled {
                         format!("Indexing stopped — saved {total_files} discovered videos")
@@ -4613,6 +4782,7 @@ fn spawn_crawl_task(
                     }
                     .into(),
                 );
+                refresh_ui_models_async(ui_end.clone(), st_end, h_end, rt_end);
                 if !tmdb_key.is_empty() && !was_cancelled {
                     ui.global::<Actions>().invoke_refresh_tmdb();
                 }
@@ -4869,12 +5039,85 @@ fn refresh_servers_only(ui: &AppWindow, storage: &Storage, health: &ServerHealth
         .set_servers_list(ModelRc::new(VecModel::from(servers)));
 }
 
+static UI_REFRESH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Pre-reads all `redb` tables off the Slint UI thread so refreshing with 70,000+ items never freezes the UI.
+struct DbUiSnapshot {
+    items: Vec<MediaItem>,
+    tmdb_map: HashMap<String, TmdbMetadata>,
+    watchlist: HashSet<String>,
+    watched: HashSet<String>,
+    server_list: Vec<ServerConfig>,
+    playlists_raw: Vec<CustomPlaylist>,
+    history: Vec<WatchHistoryEntry>,
+    cache_count: usize,
+    cache_bytes: u64,
+}
+
+fn read_db_ui_snapshot(storage: &Storage) -> DbUiSnapshot {
+    let (cache_count, cache_bytes) = storage.poster_cache_stats();
+    DbUiSnapshot {
+        items: storage.list_media().unwrap_or_default(),
+        tmdb_map: build_tmdb_map(storage),
+        watchlist: storage.list_watchlist().unwrap_or_default(),
+        watched: storage.list_watched().unwrap_or_default(),
+        server_list: storage.list_servers().unwrap_or_default(),
+        playlists_raw: storage.list_playlists().unwrap_or_default(),
+        history: storage.list_history().unwrap_or_default(),
+        cache_count,
+        cache_bytes,
+    }
+}
+
+fn refresh_ui_models_async(
+    ui_weak: Weak<AppWindow>,
+    storage: Storage,
+    health: ServerHealthMap,
+    rt: Arc<tokio::runtime::Runtime>,
+) {
+    let my_epoch = UI_REFRESH_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
+    rt.spawn_blocking(move || {
+        if UI_REFRESH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+            return;
+        }
+        let snap = read_db_ui_snapshot(&storage);
+        if UI_REFRESH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+            return;
+        }
+        let st_apply = storage.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if UI_REFRESH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                return;
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                apply_ui_models_from_snapshot(&ui, snap, &st_apply, &health);
+            }
+        });
+    });
+}
+
 fn refresh_ui_models(ui: &AppWindow, storage: &Storage, health: &ServerHealthMap) {
-    let items = storage.list_media().unwrap_or_default();
-    let tmdb_map = build_tmdb_map(storage);
-    let watchlist = storage.list_watchlist().unwrap_or_default();
-    let watched = storage.list_watched().unwrap_or_default();
-    let server_list = storage.list_servers().unwrap_or_default();
+    let snap = read_db_ui_snapshot(storage);
+    apply_ui_models_from_snapshot(ui, snap, storage, health);
+}
+
+fn apply_ui_models_from_snapshot(
+    ui: &AppWindow,
+    snap: DbUiSnapshot,
+    storage: &Storage,
+    health: &ServerHealthMap,
+) {
+    let DbUiSnapshot {
+        items,
+        tmdb_map,
+        watchlist,
+        watched,
+        server_list,
+        playlists_raw,
+        history,
+        cache_count,
+        cache_bytes,
+    } = snap;
 
     let state = ui.global::<AppState>();
     let mut server_filter = state.get_selected_server_filter().to_string();
@@ -4997,7 +5240,6 @@ fn refresh_ui_models(ui: &AppWindow, storage: &Storage, health: &ServerHealthMap
     state.set_others_list(ModelRc::new(VecModel::from(others)));
 
     // Custom Playlists
-    let playlists_raw = storage.list_playlists().unwrap_or_default();
     let sel_pl_id = state.get_selected_playlist_id().to_string();
     let current_detail_key = state.get_detail().item_key.to_string();
     let pl_models: Vec<PlaylistItemData> = playlists_raw
@@ -5027,7 +5269,6 @@ fn refresh_ui_models(ui: &AppWindow, storage: &Storage, health: &ServerHealthMap
     state.set_playlist_items(ModelRc::new(VecModel::from(pl_cards)));
 
     // Library Insights & Watch Stats
-    let history = storage.list_history().unwrap_or_default();
     let total_secs: f64 = history.iter().map(|h| h.position_secs.max(0.0)).sum();
     let watch_hours_text = if total_secs >= 3600.0 {
         format!("{:.1} hrs", total_secs / 3600.0)
@@ -5055,7 +5296,6 @@ fn refresh_ui_models(ui: &AppWindow, storage: &Storage, health: &ServerHealthMap
         .map(|s| format!("{}: {} videos", s.name, s.item_count))
         .collect::<Vec<_>>()
         .join("  ·  ");
-    let (cache_count, cache_bytes) = storage.poster_cache_stats();
     let cache_info_text = format!("{cache_count} files · {}", format_bytes(cache_bytes));
     state.set_stats(StatsData {
         watch_hours_text: watch_hours_text.into(),
@@ -5067,11 +5307,61 @@ fn refresh_ui_models(ui: &AppWindow, storage: &Storage, health: &ServerHealthMap
         cache_info_text: cache_info_text.into(),
     });
 
-    refresh_servers_only(ui, storage, health);
-    refresh_history(ui, storage);
+    // Populate servers directly from snapshot (no extra DB read on UI thread)
+    {
+        let h_guard = health.lock().unwrap_or_else(|e| e.into_inner());
+        let servers_ui: Vec<ServerItemData> = server_list
+            .into_iter()
+            .map(|s| {
+                let (htext, honline) = h_guard
+                    .get(&s.id)
+                    .cloned()
+                    .unwrap_or_else(|| (String::new(), false));
+                ServerItemData {
+                    id: s.id.into(),
+                    name: s.name.into(),
+                    kind: s.kind.label().into(),
+                    host_or_url: s.host_or_url.into(),
+                    port: s.port.map(|p| p.to_string()).unwrap_or_default().into(),
+                    username: s.username.unwrap_or_default().into(),
+                    password: s.password.unwrap_or_default().into(),
+                    root_path: s.root_path.into(),
+                    exclude_folders: s.exclude_folders.into(),
+                    item_count: s.item_count as i32,
+                    health_text: htext.into(),
+                    health_online: honline,
+                }
+            })
+            .collect();
+        state.set_servers_list(ModelRc::new(VecModel::from(servers_ui)));
+    }
+
+    // Populate watch history directly from snapshot
+    {
+        let hist_ui: Vec<HistoryItemData> = history
+            .into_iter()
+            .take(24)
+            .map(|h| {
+                let progress = if h.duration_secs > 1.0 {
+                    (h.position_secs / h.duration_secs).clamp(0.0, 1.0) as f32
+                } else {
+                    0.0
+                };
+                HistoryItemData {
+                    media_id: h.media_id.into(),
+                    title: h.title.into(),
+                    subtitle: h.subtitle.into(),
+                    progress,
+                }
+            })
+            .collect();
+        state.set_history_list(ModelRc::new(VecModel::from(hist_ui)));
+    }
 
     let q = state.get_search_query().to_string();
-    update_search_results(ui, storage, &q);
+    if !q.trim().is_empty() {
+        update_search_results(ui, storage, &q);
+    }
 }
 
 fn build_hero_data(
