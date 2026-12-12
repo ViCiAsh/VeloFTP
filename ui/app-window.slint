@@ -8,6 +8,7 @@ import { ExternalPlayerModal } from "components/external-player-modal.slint";
 import { SkeletonPosterGrid, SkeletonDirectoryList } from "components/skeleton-loader.slint";
 import { DownloadToast } from "components/download-toast.slint";
 import { CommandPalette } from "components/command-palette.slint";
+import { OnboardingModal } from "components/onboarding-modal.slint";
 import { PlayerView } from "views/player-view.slint";
 
 export { Theme, AppState, Actions }
@@ -2204,6 +2205,12 @@ export component AppWindow inherits Window {
                                 btn-height: 32px;
                                 clicked => { Actions.clear-poster-cache(); }
                             }
+                            AppButton {
+                                label: "Replay Welcome Guide";
+                                variant: "ghost";
+                                btn-height: 32px;
+                                clicked => { AppState.onboarding-open = true; }
+                            }
                         }
                     }
 
@@ -2290,6 +2297,14 @@ export component AppWindow inherits Window {
 
     CommandPalette {
         open: AppState.cmd-palette-open;
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+    }
+
+    OnboardingModal {
+        open: AppState.onboarding-open;
         x: 0px;
         y: 0px;
         width: 100%;

@@ -1,0 +1,492 @@
+import { Palette } from "std-widgets.slint";
+import { Theme, AppState, Actions } from "../globals.slint";
+import { AppButton } from "app-button.slint";
+import { StyledInput, StyledToggle, ChoicePill } from "controls.slint";
+
+component FeatureRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> subtitle;
+
+    border-radius: Theme.radius-sm;
+    background: Theme.surface-elevated;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 12px;
+        alignment: start;
+
+        Rectangle {
+            width: 34px;
+            height: 34px;
+            border-radius: 8px;
+            background: Theme.accent-soft;
+
+            Image {
+                source: root.icon;
+                width: 17px;
+                height: 17px;
+                colorize: Theme.accent;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            alignment: center;
+
+            Text {
+                text: root.title;
+                color: Theme.text-primary;
+                font-size: 13px;
+                font-weight: 700;
+            }
+
+            Text {
+                text: root.subtitle;
+                color: Theme.text-muted;
+                font-size: 11.5px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+export component OnboardingModal inherits Rectangle {
+    in property <bool> open: false;
+
+    private property <int> step: 0;
+    private property <string> srv-name: "";
+    private property <string> srv-kind: "HTTP Index";
+    private property <string> srv-host: "";
+    private property <string> srv-user: "";
+    private property <string> srv-pass: "";
+    private property <bool> server-added: false;
+
+    visible: root.open;
+    background: #000000B8;
+    opacity: root.open ? 1.0 : 0.0;
+
+    animate opacity { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
+    // Block clicks from passing through to the app behind the welcome wizard
+    TouchArea {}
+
+    Rectangle {
+        width: Math.min(parent.width - 48px, 600px);
+        height: card-layout.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000090;
+        clip: true;
+
+        card-layout := VerticalLayout {
+            padding: 28px;
+            spacing: 20px;
+
+            // Header: Logo + Step Progress Pills
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: space-between;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+
+                    Rectangle {
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 9px;
+                        background: transparent;
+                        clip: true;
+
+                        Image {
+                            source: AppState.app-icon;
+                            width: 100%;
+                            height: 100%;
+                            image-fit: contain;
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 1px;
+
+                        Text {
+                            text: "VeloFTP";
+                            color: Theme.text-primary;
+                            font-size: 16px;
+                            font-weight: 800;
+                            letter-spacing: -0.3px;
+                        }
+
+                        Text {
+                            text: root.step == 0 ? "Step 1 of 3 · Welcome"
+                                : root.step == 1 ? "Step 2 of 3 · Media Server"
+                                : "Step 3 of 3 · Personalize";
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                            font-weight: 500;
+                        }
+                    }
+                }
+
+                // Step indicator bars
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: center;
+
+                    for idx in [0, 1, 2] : Rectangle {
+                        width: root.step == idx ? 26px : 10px;
+                        height: 5px;
+                        border-radius: 3px;
+                        background: root.step >= idx ? Theme.accent : Theme.border-strong;
+
+                        animate width { duration: Theme.dur-fast; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+                        animate background { duration: Theme.dur-fast; easing: ease-out; }
+                    }
+                }
+            }
+
+            // =====================================================
+            // Step 0: Welcome & Theme Picker
+            // =====================================================
+            if root.step == 0 : VerticalLayout {
+                spacing: 14px;
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "Your FTP & HTTP media, turned into a cinema.";
+                        color: Theme.text-primary;
+                        font-size: 22px;
+                        font-weight: 800;
+                        letter-spacing: -0.4px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "Connect local ISP/BDIX servers or FTP hosts, stream instantly with the built-in player, and download episodes offline — all in one fast desktop app.";
+                        color: Theme.text-secondary;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+
+                    FeatureRow {
+                        icon: @image-url("../assets/icons/server.svg");
+                        title: "Instant FTP & HTTP Indexing";
+                        subtitle: "Auto-categorizes Movies, TV Shows, and Anime with live folder browsing.";
+                    }
+                    FeatureRow {
+                        icon: @image-url("../assets/icons/play.svg");
+                        title: "Built-in Cinema Player";
+                        subtitle: "Subtitles, multi-audio, Audio EQ, Skip Intro, 3D → 2D, and external players.";
+                    }
+                    FeatureRow {
+                        icon: @image-url("../assets/icons/download.svg");
+                        title: "Offline Downloads & Curated Lists";
+                        subtitle: "Resumable batch season downloads, Watchlist, and custom playlists.";
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    padding-top: 2px;
+
+                    Text {
+                        text: "Choose your look";
+                        color: Theme.text-secondary;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        for preset-name in ["Midnight Cinema", "VeloFTP Studio", "AMOLED Pitch", "Daylight Frost"] : ChoicePill {
+                            label: preset-name;
+                            active: Theme.preset == preset-name;
+                            clicked => {
+                                Theme.preset = preset-name;
+                                Palette.color-scheme = Theme.is-light ? ColorScheme.light : ColorScheme.dark;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // =====================================================
+            // Step 1: Connect First Media Server
+            // =====================================================
+            if root.step == 1 : VerticalLayout {
+                spacing: 14px;
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "Connect your first media server";
+                        color: Theme.text-primary;
+                        font-size: 20px;
+                        font-weight: 800;
+                        letter-spacing: -0.3px;
+                    }
+                    Text {
+                        text: "Paste an HTTP directory index URL or FTP host below. You can always add more servers or edit exclusions later in the Servers tab.";
+                        color: Theme.text-secondary;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    ChoicePill {
+                        label: "HTTP Index";
+                        active: root.srv-kind == "HTTP Index";
+                        clicked => { root.srv-kind = "HTTP Index"; }
+                    }
+                    ChoicePill {
+                        label: "FTP";
+                        active: root.srv-kind == "FTP";
+                        clicked => { root.srv-kind = "FTP"; }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 10px;
+
+                    StyledInput {
+                        placeholder: "Display Name (e.g. DhakaFlix or Home NAS)";
+                        text <=> root.srv-name;
+                    }
+
+                    StyledInput {
+                        placeholder: root.srv-kind == "FTP"
+                            ? "FTP Host (e.g. 192.168.1.10 or ftp.example.com)"
+                            : "HTTP Directory URL (e.g. http://172.16.50.7/Movies/)";
+                        text <=> root.srv-host;
+                    }
+
+                    if root.srv-kind == "FTP" : HorizontalLayout {
+                        spacing: 10px;
+                        StyledInput {
+                            horizontal-stretch: 1;
+                            placeholder: "Username (optional)";
+                            text <=> root.srv-user;
+                        }
+                        StyledInput {
+                            horizontal-stretch: 1;
+                            placeholder: "Password (optional)";
+                            is-password: true;
+                            text <=> root.srv-pass;
+                        }
+                    }
+                }
+
+                if root.server-added : Text {
+                    text: "Server saved and indexing started in the background!";
+                    color: Theme.success;
+                    font-size: 12px;
+                    font-weight: 600;
+                }
+            }
+
+            // =====================================================
+            // Step 2: Optional TMDB & Desktop Preferences
+            // =====================================================
+            if root.step == 2 : VerticalLayout {
+                spacing: 14px;
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "Posters & desktop preferences";
+                        color: Theme.text-primary;
+                        font-size: 20px;
+                        font-weight: 800;
+                        letter-spacing: -0.3px;
+                    }
+                    Text {
+                        text: "VeloFTP works out of the box without any account. Add a free TMDB API key if you want automatic posters, backdrops, ratings, and synopses.";
+                        color: Theme.text-secondary;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "TMDB API Key (Optional)";
+                        color: Theme.text-secondary;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                    StyledInput {
+                        placeholder: "Paste TMDB v3 API key (optional)...";
+                        text <=> AppState.tmdb-api-key;
+                    }
+                }
+
+                Rectangle {
+                    border-radius: Theme.radius-sm;
+                    background: Theme.surface-elevated;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 12px;
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    text: "Start automatically at Windows startup";
+                                    color: Theme.text-primary;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: "Launch VeloFTP automatically when you sign in to Windows.";
+                                    color: Theme.text-muted;
+                                    font-size: 11.5px;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                StyledToggle {
+                                    checked: AppState.start-at-startup;
+                                    toggled(v) => { AppState.start-at-startup = v; }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.border;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    text: "Closing the app keeps it in the system tray";
+                                    color: Theme.text-primary;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: "Minimize to tray on close so background downloads stay active.";
+                                    color: Theme.text-muted;
+                                    font-size: 11.5px;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                StyledToggle {
+                                    checked: AppState.close-to-tray;
+                                    toggled(v) => { AppState.close-to-tray = v; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Footer Navigation
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: space-between;
+
+                if root.step == 0 : AppButton {
+                    label: "Skip";
+                    variant: "ghost";
+                    btn-height: 36px;
+                    clicked => {
+                        root.step = 0;
+                        Actions.complete-onboarding();
+                    }
+                }
+
+                if root.step > 0 : AppButton {
+                    label: "Back";
+                    variant: "ghost";
+                    btn-height: 36px;
+                    clicked => { root.step -= 1; }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    if root.step == 1 : AppButton {
+                        label: "Skip for now";
+                        variant: "ghost";
+                        btn-height: 36px;
+                        clicked => { root.step = 2; }
+                    }
+
+                    if root.step == 0 : AppButton {
+                        label: "Get Started";
+                        variant: "primary";
+                        btn-height: 36px;
+                        clicked => { root.step = 1; }
+                    }
+
+                    if root.step == 1 : AppButton {
+                        label: root.srv-host != "" ? "Save & Continue" : "Continue";
+                        variant: "primary";
+                        btn-height: 36px;
+                        clicked => {
+                            if root.srv-host != "" {
+                                Actions.save-server(
+                                    "",
+                                    root.srv-name != "" ? root.srv-name : "My Server",
+                                    root.srv-kind,
+                                    root.srv-host,
+                                    root.srv-kind == "FTP" ? "21" : "",
+                                    root.srv-user,
+                                    root.srv-pass,
+                                    "/",
+                                    "Games, Software, Samples, Extras"
+                                );
+                                root.server-added = true;
+                            }
+                            root.step = 2;
+                        }
+                    }
+
+                    if root.step == 2 : AppButton {
+                        label: "Start Watching";
+                        icon: @image-url("../assets/icons/play.svg");
+                        has-icon: true;
+                        variant: "primary";
+                        btn-height: 36px;
+                        clicked => {
+                            root.step = 0;
+                            Actions.complete-onboarding();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

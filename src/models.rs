@@ -171,6 +171,7 @@ pub struct AppSettings {
     pub download_speed_limit_mbps: i32,
     pub start_at_startup: bool,
     pub close_to_tray: bool,
+    pub onboarding_completed: bool,
 }
 
 impl Default for AppSettings {
@@ -205,6 +206,7 @@ impl Default for AppSettings {
             download_speed_limit_mbps: 0,
             start_at_startup: false,
             close_to_tray: false,
+            onboarding_completed: false,
         }
     }
 }

@@ -150,6 +150,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_download_speed_limit(settings.download_speed_limit_mbps);
         state.set_start_at_startup(settings.start_at_startup);
         state.set_close_to_tray(settings.close_to_tray);
+        let has_servers = storage
+            .list_servers()
+            .map(|s| !s.is_empty())
+            .unwrap_or(false);
+        state.set_onboarding_open(!settings.onboarding_completed && !has_servers);
         builtin_player.set_hw_accel(settings.hw_accel);
         download_mgr.set_speed_limit_mbps(settings.download_speed_limit_mbps.max(0) as u64);
         state.set_detected_player("Detecting...".into());
@@ -408,6 +413,57 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         actions.on_quit_app(move || {
             let _ = slint::quit_event_loop();
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let health_c = server_health.clone();
+        let rt_c = rt.clone();
+        actions.on_complete_onboarding(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let state = ui.global::<AppState>();
+            let theme = ui.global::<Theme>();
+            state.set_onboarding_open(false);
+
+            let theme_preset = theme.get_preset().to_string();
+            let tmdb_key = state.get_tmdb_api_key().trim().to_string();
+            let start_at_startup = state.get_start_at_startup();
+            let close_to_tray = state.get_close_to_tray();
+
+            let storage_bg = storage_c.clone();
+            let ui_w = ui_weak.clone();
+            let health_bg = health_c.clone();
+            let rt_bg = rt_c.clone();
+            rt_c.spawn_blocking(move || {
+                let mut settings = storage_bg.get_settings().unwrap_or_default();
+                settings.onboarding_completed = true;
+                settings.theme_preset = theme_preset;
+                settings.tmdb_api_key = tmdb_key;
+                settings.start_at_startup = start_at_startup;
+                settings.close_to_tray = close_to_tray;
+                if let Err(e) = storage_bg.save_settings(&settings) {
+                    error!("Failed saving onboarding settings: {e:#}");
+                }
+                if let Err(e) = tray_startup::set_windows_startup(start_at_startup) {
+                    error!("Failed updating Windows startup registry: {e:#}");
+                }
+                if let Ok(servers) = storage_bg.list_servers() {
+                    let unindexed: Vec<_> = servers
+                        .into_iter()
+                        .filter(|s| s.enabled && s.item_count == 0)
+                        .collect();
+                    if !unindexed.is_empty() {
+                        spawn_crawl_task(
+                            ui_w,
+                            storage_bg,
+                            health_bg,
+                            rt_bg,
+                            unindexed,
+                        );
+                    }
+                }
+            });
         });
     }
     {
@@ -1879,6 +1935,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     download_speed_limit_mbps,
                     start_at_startup,
                     close_to_tray,
+                    onboarding_completed: existing.onboarding_completed,
                 };
 
                 let save_res = storage_bg.save_settings(&settings);
