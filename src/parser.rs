@@ -68,6 +68,16 @@ fn season_folder_re() -> Option<&'static Regex> {
         .as_ref()
 }
 
+/// Matches a folder whose entire name is just a season container (e.g. "Season 1", "S02", "Season 01 [1080p]"),
+/// NOT a show folder like "Attack on Titan Season 1 (2013)".
+fn pure_season_folder_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)^(?:season[\s._-]*|s)\d{1,2}(?:[\s._-]*(?:complete|full|part[\s._-]*\d+|\[[^\]]*\]|\([^)]*\)))*$").ok()
+    })
+    .as_ref()
+}
+
 fn ep_only_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
@@ -132,6 +142,35 @@ fn alpha_bucket_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"(?i)^(?:[a-z0-9]\s*[-–—]\s*[a-z0-9]|[a-z])$").ok())
         .as_ref()
+}
+
+/// Extracts trailing season/part markers from a folder or show title:
+/// e.g. "Attack on Titan Season 2", "Demon Slayer S03", "86 Part 2", "Overlord 2nd Season"
+fn trailing_season_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)(?:[\s._:-]+(?:season|s|part|cour)[\s._-]*(\d{1,2})|[\s._:-]+(\d{1,2})(?:st|nd|rd|th)\s+season)\s*$",
+        )
+        .ok()
+    })
+    .as_ref()
+}
+
+pub fn normalize_group_key(title: &str) -> String {
+    title
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> ParsedMedia {
@@ -243,10 +282,29 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
 
     if is_episode && (use_folder_title || clean_title(&candidate).is_empty()) {
         if let Some(show_folder) = find_show_folder(parent_folders) {
-            let (folder_title, folder_year) = clean_folder_show_title(&show_folder);
+            let (folder_title, folder_year, folder_sn) = clean_folder_show_title(&show_folder);
             candidate = folder_title;
             if folder_year.is_some() {
                 year = folder_year;
+            }
+            if let Some(sn) = folder_sn {
+                if folder_season.is_none() {
+                    season = Some(sn);
+                }
+            }
+        }
+    }
+
+    // Also strip trailing "Season 2" / "2nd Season" / "Part 2" from episode show titles
+    // so separate season folders merge into one unified anime/series card
+    if is_episode {
+        let (stripped, title_sn) = strip_trailing_season(&candidate);
+        if let Some(sn) = title_sn {
+            if !stripped.is_empty() {
+                candidate = stripped;
+            }
+            if season.unwrap_or(1) == 1 && folder_season.is_none() {
+                season = Some(sn);
             }
         }
     }
@@ -292,11 +350,12 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
         MediaKind::Movie
     };
 
+    let norm_key = normalize_group_key(&final_title);
     let tmdb_key = match kind {
-        MediaKind::Episode => format!("tv:{}", final_title.to_lowercase()),
+        MediaKind::Episode => format!("tv:{norm_key}"),
         _ => match year {
-            Some(y) => format!("movie:{}:{}", final_title.to_lowercase(), y),
-            None => format!("movie:{}", final_title.to_lowercase()),
+            Some(y) => format!("movie:{norm_key}:{y}"),
+            None => format!("movie:{norm_key}"),
         },
     };
 
@@ -317,7 +376,7 @@ fn is_generic_container_folder(name: &str) -> bool {
     if trimmed.is_empty() {
         return true;
     }
-    if season_folder_re().map(|re| re.is_match(trimmed)).unwrap_or(false) {
+    if pure_season_folder_re().map(|re| re.is_match(trimmed)).unwrap_or(false) {
         return true;
     }
     if alpha_bucket_re().map(|re| re.is_match(trimmed)).unwrap_or(false) {
@@ -368,7 +427,21 @@ fn find_show_folder(parent_folders: &[String]) -> Option<String> {
     None
 }
 
-fn clean_folder_show_title(folder: &str) -> (String, Option<u16>) {
+fn strip_trailing_season(raw: &str) -> (String, Option<u16>) {
+    if let Some(caps) = trailing_season_re().and_then(|re| re.captures(raw)) {
+        let sn = caps
+            .get(1)
+            .or_else(|| caps.get(2))
+            .and_then(|m| m.as_str().parse::<u16>().ok());
+        if let Some(full) = caps.get(0) {
+            let stripped = raw[..full.start()].trim().to_string();
+            return (stripped, sn);
+        }
+    }
+    (raw.trim().to_string(), None)
+}
+
+fn clean_folder_show_title(folder: &str) -> (String, Option<u16>, Option<u16>) {
     let mut s = folder.trim().to_string();
     let mut year: Option<u16> = None;
 
@@ -381,7 +454,8 @@ fn clean_folder_show_title(folder: &str) -> (String, Option<u16>) {
     if let Some(re) = bracket_tag_re() {
         s = re.replace_all(&s, "").to_string();
     }
-    (s.trim().to_string(), year)
+    let (s, sn) = strip_trailing_season(&s);
+    (s.trim().to_string(), year, sn)
 }
 
 fn detect_folder_category(parent_folders: &[String]) -> Option<MediaCategory> {
@@ -498,5 +572,14 @@ mod tests {
         assert_eq!(p2.category, MediaCategory::Anime);
         assert_eq!(p2.title, "Grisaia no Kajitsu");
         assert_eq!(p2.episode, Some(1));
+
+        // Separate season folders with the same anime name merge into one tv: key with distinct seasons
+        let s1_parents = vec!["Anime".to_string(), "Attack on Titan Season 1 (2013)".to_string()];
+        let s2_parents = vec!["Anime".to_string(), "Attack on Titan 2nd Season (2017)".to_string()];
+        let ep1 = parse_media_filename("01 - To You.mkv", &s1_parents);
+        let ep2 = parse_media_filename("01 - Beast Titan.mkv", &s2_parents);
+        assert_eq!(ep1.tmdb_key, ep2.tmdb_key);
+        assert_eq!(ep1.season, Some(1));
+        assert_eq!(ep2.season, Some(2));
     }
 }

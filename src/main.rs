@@ -303,6 +303,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
+    // Shared pause/cancel control for live indexing crawls
+    let crawl_control = crawler::CrawlControl::default();
+
     // Scheduled Auto-Sync Timer (checks every 10 minutes)
     let auto_sync_timer = Timer::default();
     {
@@ -311,6 +314,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let health_c = server_health.clone();
         let rt_c = rt.clone();
         let last_sync_c = last_auto_sync.clone();
+        let crawl_ctrl_c = crawl_control.clone();
         auto_sync_timer.start(TimerMode::Repeated, Duration::from_secs(600), move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             let st = ui.global::<AppState>();
@@ -329,6 +333,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             health_c.clone(),
                             rt_c.clone(),
                             servers,
+                            crawl_ctrl_c.clone(),
                         );
                     }
                 }
@@ -451,6 +456,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let storage_c = storage.clone();
         let health_c = server_health.clone();
         let rt_c = rt.clone();
+        let crawl_ctrl_c = crawl_control.clone();
         actions.on_complete_onboarding(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             let state = ui.global::<AppState>();
@@ -466,6 +472,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let ui_w = ui_weak.clone();
             let health_bg = health_c.clone();
             let rt_bg = rt_c.clone();
+            let crawl_ctrl_bg = crawl_ctrl_c.clone();
             rt_c.spawn_blocking(move || {
                 let mut settings = storage_bg.get_settings().unwrap_or_default();
                 settings.onboarding_completed = true;
@@ -491,6 +498,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             health_bg,
                             rt_bg,
                             unindexed,
+                            crawl_ctrl_bg,
                         );
                     }
                 }
@@ -2173,21 +2181,28 @@ fn main() -> Result<(), Box<dyn Error>> {
         actions.on_save_server(
             move |edit_id, name, kind_str, host, port_str, user, pass, root, excludes| {
                 let Some(ui) = ui_weak.upgrade() else { return };
-                let host = host.trim().to_string();
+                let mut host = host.trim().to_string();
                 if host.is_empty() {
                     ui.global::<AppState>()
                         .set_status_banner("Host or URL is required".into());
                     return;
                 }
+                // Auto-detect HTTP Index when someone pastes an http:// or https:// URL
+                let host_low = host.to_ascii_lowercase();
+                let kind = if host_low.starts_with("http://") || host_low.starts_with("https://") {
+                    ServerKind::HttpIndex
+                } else if kind_str.as_str() == "HTTP Index" {
+                    ServerKind::HttpIndex
+                } else {
+                    if host_low.starts_with("ftp://") {
+                        host = host[6..].trim_start_matches('/').to_string();
+                    }
+                    ServerKind::Ftp
+                };
                 let name = if name.trim().is_empty() {
                     host.clone()
                 } else {
                     name.trim().to_string()
-                };
-                let kind = if kind_str.as_str() == "HTTP Index" {
-                    ServerKind::HttpIndex
-                } else {
-                    ServerKind::Ftp
                 };
                 let port = port_str.trim().parse::<u16>().ok();
                 let root_path = if root.trim().is_empty() {
@@ -2522,6 +2537,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let storage_c = storage.clone();
         let health_c = server_health.clone();
         let rt_c = rt.clone();
+        let crawl_ctrl_c = crawl_control.clone();
         actions.on_index_server(move |server_id| {
             let Ok(servers) = storage_c.list_servers() else { return };
             let Some(server) = servers.into_iter().find(|s| s.id == server_id.as_str()) else { return };
@@ -2531,6 +2547,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 health_c.clone(),
                 rt_c.clone(),
                 vec![server],
+                crawl_ctrl_c.clone(),
             );
         });
     }
@@ -2541,6 +2558,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let storage_c = storage.clone();
         let health_c = server_health.clone();
         let rt_c = rt.clone();
+        let crawl_ctrl_c = crawl_control.clone();
         actions.on_index_all_servers(move || {
             let Ok(servers) = storage_c.list_servers() else { return };
             if servers.is_empty() {
@@ -2557,6 +2575,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 health_c.clone(),
                 rt_c.clone(),
                 servers,
+                crawl_ctrl_c.clone(),
             );
         });
     }
@@ -3085,6 +3104,274 @@ fn main() -> Result<(), Box<dyn Error>> {
                         .set_status_banner(format!("Clear cache failed: {e}").into());
                 }
             }
+        });
+    }
+
+    // Pause / Resume Live Indexing
+    {
+        let ui_weak = ui.as_weak();
+        let crawl_ctrl_c = crawl_control.clone();
+        actions.on_toggle_pause_crawl(move || {
+            let prev = crawl_ctrl_c.paused.fetch_xor(true, Ordering::Relaxed);
+            let now_paused = !prev;
+            if let Some(ui) = ui_weak.upgrade() {
+                let st = ui.global::<AppState>();
+                st.set_crawl_paused(now_paused);
+                st.set_status_banner(
+                    if now_paused {
+                        "Indexing paused — click Resume to continue"
+                    } else {
+                        "Resuming indexing..."
+                    }
+                    .into(),
+                );
+            }
+        });
+    }
+
+    // Stop Live Indexing (preserves already-discovered items)
+    {
+        let ui_weak = ui.as_weak();
+        let crawl_ctrl_c = crawl_control.clone();
+        actions.on_stop_crawl(move || {
+            crawl_ctrl_c.cancelled.store(true, Ordering::Relaxed);
+            crawl_ctrl_c.paused.store(false, Ordering::Relaxed);
+            if let Some(ui) = ui_weak.upgrade() {
+                let st = ui.global::<AppState>();
+                st.set_crawl_paused(false);
+                st.set_status_banner("Stopping indexing (keeping discovered items)...".into());
+            }
+        });
+    }
+
+    // Auto-detect protocol from pasted URL
+    {
+        actions.on_detect_url_protocol(move |raw| {
+            let low = raw.trim().to_ascii_lowercase();
+            if low.starts_with("http://") || low.starts_with("https://") {
+                "HTTP Index".into()
+            } else if low.starts_with("ftp://") {
+                "FTP".into()
+            } else {
+                SharedString::default()
+            }
+        });
+    }
+
+    // Re-Parse All Existing Titles Offline (applies latest folder/season merging without re-crawling)
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let health_c = server_health.clone();
+        let rt_c = rt.clone();
+        actions.on_reparse_library(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.global::<AppState>()
+                    .set_status_banner("Re-parsing library titles & merging seasons...".into());
+            }
+            let storage_bg = storage_c.clone();
+            let health_bg = health_c.clone();
+            let ui_w = ui_weak.clone();
+            rt_c.spawn_blocking(move || {
+                let servers = storage_bg.list_servers().unwrap_or_default();
+                let srv_map: HashMap<String, ServerConfig> =
+                    servers.into_iter().map(|s| (s.id.clone(), s)).collect();
+                let all_media = storage_bg.list_media().unwrap_or_default();
+                let total = all_media.len();
+
+                let mut by_server: HashMap<String, Vec<MediaItem>> = HashMap::new();
+                for mut item in all_media {
+                    let mut parents: Vec<String> = Vec::new();
+                    if let Some(srv) = srv_map.get(&item.server_id) {
+                        if let Ok(parsed_url) = url::Url::parse(&srv.host_or_url) {
+                            for seg in parsed_url.path().split('/').filter(|s| !s.is_empty()) {
+                                let dec = percent_encoding::percent_decode_str(seg)
+                                    .decode_utf8_lossy()
+                                    .to_string();
+                                if !dec.is_empty() {
+                                    parents.push(dec);
+                                }
+                            }
+                        }
+                    }
+
+                    let remote_segs: Vec<String> = item
+                        .remote_path
+                        .split('/')
+                        .filter(|s| !s.is_empty())
+                        .map(|seg| {
+                            percent_encoding::percent_decode_str(seg)
+                                .decode_utf8_lossy()
+                                .to_string()
+                        })
+                        .collect();
+                    if remote_segs.len() > 1 {
+                        for seg in &remote_segs[..remote_segs.len() - 1] {
+                            if !seg.is_empty() && parents.last().map(|p| p != seg).unwrap_or(true) {
+                                parents.push(seg.clone());
+                            }
+                        }
+                    }
+
+                    let parsed = parser::parse_media_filename(&item.file_name, &parents);
+                    item.kind = parsed.kind;
+                    item.category = parsed.category;
+                    item.title = parsed.title;
+                    item.year = parsed.year;
+                    item.season = parsed.season;
+                    item.episode = parsed.episode;
+                    item.quality = parsed.quality;
+                    item.tmdb_key = Some(parsed.tmdb_key);
+
+                    by_server.entry(item.server_id.clone()).or_default().push(item);
+                }
+
+                for (srv_id, items) in by_server {
+                    if let Err(e) = storage_bg.replace_server_media(&srv_id, &items) {
+                        error!("Re-parse save failed for server {srv_id}: {e:#}");
+                    }
+                }
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        refresh_ui_models(&ui, &storage_bg, &health_bg);
+                        trigger_motion_entrance(&ui, false, true);
+                        ui.global::<AppState>().set_status_banner(
+                            format!("Re-parsed {total} items — matching anime & series merged").into(),
+                        );
+                    }
+                });
+            });
+        });
+    }
+
+    // Manual Fix Title / Season / Category Override (merges same-name anime & series)
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let health_c = server_health.clone();
+        let dl_mgr_c = download_mgr.clone();
+        let rt_c = rt.clone();
+        actions.on_manual_fix_media(move |item_key, new_title, new_season_str, new_category_str| {
+            let trimmed_title = new_title.trim().to_string();
+            if trimmed_title.is_empty() {
+                if let Some(ui) = ui_weak.upgrade() {
+                    let mut d = ui.global::<AppState>().get_detail();
+                    d.fix_match_status = "Enter a title to apply a manual fix.".into();
+                    ui.global::<AppState>().set_detail(d);
+                }
+                return;
+            }
+            let target_key = item_key.to_string();
+            let parsed_season = new_season_str.trim().parse::<u16>().ok();
+            let cat_str = new_category_str.trim().to_string();
+
+            let storage_bg = storage_c.clone();
+            let health_bg = health_c.clone();
+            let dl_bg = dl_mgr_c.clone();
+            let ui_w = ui_weak.clone();
+            rt_c.spawn_blocking(move || {
+                let all_media = storage_bg.list_media().unwrap_or_default();
+                let mut by_server: HashMap<String, Vec<MediaItem>> = HashMap::new();
+                let mut touched_servers: HashSet<String> = HashSet::new();
+                let mut updated_count = 0usize;
+                let mut first_updated_id = String::new();
+                let mut final_is_show = false;
+                let mut final_group_key = String::new();
+
+                let norm = parser::normalize_group_key(&trimmed_title);
+
+                for mut item in all_media {
+                    if item_group_key(&item) == target_key {
+                        let new_cat = match cat_str.as_str() {
+                            "Anime" => MediaCategory::Anime,
+                            "Series" => MediaCategory::Series,
+                            "Movie" => MediaCategory::Movie,
+                            "Documentary" => MediaCategory::Documentary,
+                            _ => item.category,
+                        };
+                        let is_episodic = matches!(new_cat, MediaCategory::Anime | MediaCategory::Series)
+                            || parsed_season.is_some();
+
+                        item.title = trimmed_title.clone();
+                        item.category = new_cat;
+                        if is_episodic {
+                            item.kind = MediaKind::Episode;
+                            if let Some(sn) = parsed_season {
+                                item.season = Some(sn);
+                            } else if item.season.is_none() {
+                                item.season = Some(1);
+                            }
+                            if item.episode.is_none() {
+                                item.episode = Some((updated_count as u16) + 1);
+                            }
+                            let key = format!("tv:{norm}");
+                            item.tmdb_key = Some(key.clone());
+                            final_is_show = true;
+                            final_group_key = key;
+                        } else {
+                            item.kind = MediaKind::Movie;
+                            item.season = None;
+                            item.episode = None;
+                            let key = match item.year {
+                                Some(y) => format!("movie:{norm}:{y}"),
+                                None => format!("movie:{norm}"),
+                            };
+                            item.tmdb_key = Some(key.clone());
+                            final_is_show = false;
+                            final_group_key = key;
+                        }
+
+                        if first_updated_id.is_empty() {
+                            first_updated_id = item.id.clone();
+                        }
+                        touched_servers.insert(item.server_id.clone());
+                        updated_count += 1;
+                    }
+                    by_server.entry(item.server_id.clone()).or_default().push(item);
+                }
+
+                for srv_id in touched_servers {
+                    if let Some(items) = by_server.get(&srv_id) {
+                        if let Err(e) = storage_bg.replace_server_media(&srv_id, items) {
+                            error!("Manual fix save failed for server {srv_id}: {e:#}");
+                        }
+                    }
+                }
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        refresh_ui_models(&ui, &storage_bg, &health_bg);
+                        if updated_count > 0 {
+                            if final_is_show {
+                                open_detail_modal(
+                                    &ui,
+                                    &storage_bg,
+                                    &dl_bg,
+                                    &final_group_key,
+                                    "Show",
+                                    parsed_season.map(|s| s as i32),
+                                );
+                            } else if !first_updated_id.is_empty() {
+                                open_detail_modal(
+                                    &ui,
+                                    &storage_bg,
+                                    &dl_bg,
+                                    &first_updated_id,
+                                    "Movie",
+                                    None,
+                                );
+                            }
+                            ui.global::<AppState>().set_status_banner(
+                                format!(
+                                    "Updated {updated_count} item(s) to '{trimmed_title}'"
+                                )
+                                .into(),
+                            );
+                        }
+                    }
+                });
+            });
         });
     }
 
@@ -3920,11 +4207,14 @@ fn spawn_crawl_task(
     health: ServerHealthMap,
     rt: Arc<tokio::runtime::Runtime>,
     servers: Vec<ServerConfig>,
+    crawl_control: crawler::CrawlControl,
 ) {
+    crawl_control.reset();
     if let Some(ui) = ui_weak.upgrade() {
-        ui.global::<AppState>().set_is_crawling(true);
-        ui.global::<AppState>()
-            .set_status_banner("Indexing servers...".into());
+        let st = ui.global::<AppState>();
+        st.set_is_crawling(true);
+        st.set_crawl_paused(false);
+        st.set_status_banner("Indexing servers...".into());
     }
 
     rt.spawn(async move {
@@ -3991,12 +4281,15 @@ fn spawn_crawl_task(
             }
         });
 
-        for mut server in servers {
+        for server in servers {
+            if crawl_control.is_cancelled() {
+                break;
+            }
             let srv_name = server.name.clone();
             let ui_p = ui_weak.clone();
             let tx_p = batch_tx.clone();
             let mut last_ui_push = Instant::now() - Duration::from_secs(1);
-            match crawl_server(&server, settings.max_crawl_depth, move |prog| {
+            match crawl_server(&server, settings.max_crawl_depth, &crawl_control, move |prog| {
                 if !prog.new_items.is_empty() {
                     let _ = tx_p.send(prog.new_items);
                 }
@@ -4019,20 +4312,39 @@ fn spawn_crawl_task(
             {
                 Ok(items) => {
                     total_files += items.len();
-                    server.item_count = items.len();
-                    server.last_indexed_ts = Some(now_unix_ts());
+                    let was_stopped = crawl_control.is_cancelled();
                     let storage_w = storage.clone();
-                    let srv_save = server.clone();
+                    let mut srv_save = server.clone();
                     let items_save = items.clone();
                     let _ = tokio::task::spawn_blocking(move || {
-                        if let Err(e) = storage_w.replace_server_media(&srv_save.id, &items_save) {
-                            error!("Failed saving indexed media: {e:#}");
+                        if was_stopped {
+                            // Keep previously indexed items intact when stopped mid-crawl
+                            if let Err(e) = storage_w.upsert_media_batch(&items_save) {
+                                error!("Failed saving partial indexed media: {e:#}");
+                            }
+                            let count = storage_w
+                                .list_media()
+                                .unwrap_or_default()
+                                .iter()
+                                .filter(|m| m.server_id == srv_save.id)
+                                .count();
+                            srv_save.item_count = count;
+                            srv_save.last_indexed_ts = Some(now_unix_ts());
+                        } else {
+                            srv_save.item_count = items_save.len();
+                            srv_save.last_indexed_ts = Some(now_unix_ts());
+                            if let Err(e) = storage_w.replace_server_media(&srv_save.id, &items_save) {
+                                error!("Failed saving indexed media: {e:#}");
+                            }
                         }
                         if let Err(e) = storage_w.upsert_server(&srv_save) {
                             error!("Failed updating server stats: {e:#}");
                         }
                     })
                     .await;
+                    if was_stopped {
+                        break;
+                    }
                 }
                 Err(e) => {
                     error!("Crawl failed for '{}': {e:#}", server.name);
@@ -4040,17 +4352,27 @@ fn spawn_crawl_task(
             }
         }
 
+        let was_cancelled = crawl_control.is_cancelled();
+
         // Wait for any in-flight live TMDB poster fetches to finish
         drop(batch_tx);
         let _ = live_worker.await;
 
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                ui.global::<AppState>().set_is_crawling(false);
+                let st = ui.global::<AppState>();
+                st.set_is_crawling(false);
+                st.set_crawl_paused(false);
                 refresh_ui_models(&ui, &storage, &health);
                 trigger_motion_entrance(&ui, false, true);
-                ui.global::<AppState>()
-                    .set_status_banner(format!("Indexed {total_files} videos").into());
+                st.set_status_banner(
+                    if was_cancelled {
+                        format!("Indexing stopped — saved {total_files} discovered videos")
+                    } else {
+                        format!("Indexed {total_files} videos")
+                    }
+                    .into(),
+                );
             }
         });
     });

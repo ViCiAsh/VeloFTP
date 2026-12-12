@@ -274,6 +274,11 @@ export component OnboardingModal inherits Rectangle {
                             ? "FTP Host (e.g. 192.168.1.10 or ftp.example.com)"
                             : "HTTP Directory URL (e.g. http://172.16.50.7/Movies/)";
                         text <=> root.srv-host;
+                        edited(txt) => {
+                            if Actions.detect-url-protocol(txt) != "" {
+                                root.srv-kind = Actions.detect-url-protocol(txt);
+                            }
+                        }
                     }
 
                     if root.srv-kind == "FTP" : HorizontalLayout {

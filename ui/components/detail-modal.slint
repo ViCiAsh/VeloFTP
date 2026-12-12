@@ -7,6 +7,9 @@ import { MorphDownloadButton } from "download-button.slint";
 export component DetailModal inherits Rectangle {
     in property <bool> open: false;
     private property <string> fix-query: "";
+    private property <string> manual-title: "";
+    private property <string> manual-season: "";
+    private property <string> manual-category: "Anime";
 
     background: #000000B8;
     opacity: root.open ? 1.0 : 0.0;
@@ -204,6 +207,8 @@ export component DetailModal inherits Rectangle {
                             variant: "ghost";
                             clicked => {
                                 root.fix-query = AppState.detail.title;
+                                root.manual-title = AppState.detail.title;
+                                root.manual-season = AppState.detail.is-show ? "\{AppState.detail.selected-season}" : "";
                                 AppState.detail.fix-match-open = !AppState.detail.fix-match-open;
                                 if AppState.detail.fix-match-open {
                                     Actions.fix-match-search(AppState.detail.title);
@@ -256,6 +261,8 @@ export component DetailModal inherits Rectangle {
                             variant: "ghost";
                             clicked => {
                                 root.fix-query = AppState.detail.title;
+                                root.manual-title = AppState.detail.title;
+                                root.manual-season = AppState.detail.is-show ? "\{AppState.detail.selected-season}" : "";
                                 AppState.detail.fix-match-open = !AppState.detail.fix-match-open;
                                 if AppState.detail.fix-match-open {
                                     Actions.fix-match-search(AppState.detail.title);
@@ -277,32 +284,79 @@ export component DetailModal inherits Rectangle {
                 }
             }
 
-            // Inline Manual Metadata Fix Match Panel
+            // Inline Manual Metadata Fix Match & Merge Panel
             if AppState.detail.fix-match-open : Rectangle {
                 border-radius: Theme.radius-md;
                 background: Theme.bg;
                 border-width: 1px;
                 border-color: Theme.border-strong;
-                height: 184px;
+                height: 276px;
                 clip: true;
 
                 VerticalLayout {
                     padding: 12px;
                     spacing: 8px;
 
+                    // Manual Title / Season / Category Override (merges same-name anime/series)
+                    HorizontalLayout {
+                        spacing: 6px;
+                        StyledInput {
+                            horizontal-stretch: 1;
+                            input-height: 30px;
+                            placeholder: "Manual series / movie title (exact match merges shows)...";
+                            text <=> root.manual-title;
+                        }
+                        StyledInput {
+                            width: 72px;
+                            input-height: 30px;
+                            placeholder: "Season #";
+                            text <=> root.manual-season;
+                        }
+                        AppButton {
+                            label: "Apply Fix";
+                            variant: "primary";
+                            btn-height: 30px;
+                            clicked => {
+                                Actions.manual-fix-media(
+                                    AppState.detail.item-key,
+                                    root.manual-title,
+                                    root.manual-season,
+                                    root.manual-category
+                                );
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "Category:";
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        for cat in ["Anime", "Series", "Movie", "Documentary"] : ChoicePill {
+                            label: cat;
+                            active: root.manual-category == cat;
+                            clicked => { root.manual-category = cat; }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.border; }
+
                     HorizontalLayout {
                         spacing: 8px;
                         StyledInput {
                             horizontal-stretch: 1;
-                            input-height: 32px;
-                            placeholder: "Search TMDB title to fix poster & metadata...";
+                            input-height: 30px;
+                            placeholder: "Or search TMDB to fix poster & metadata...";
                             text <=> root.fix-query;
                             accepted(q) => { Actions.fix-match-search(q); }
                         }
                         AppButton {
-                            label: "Search";
-                            variant: "primary";
-                            btn-height: 32px;
+                            label: "Search TMDB";
+                            variant: "secondary";
+                            btn-height: 30px;
                             clicked => { Actions.fix-match-search(root.fix-query); }
                         }
                     }

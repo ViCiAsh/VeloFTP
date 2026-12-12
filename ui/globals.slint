@@ -409,6 +409,7 @@ export global AppState {
     in-out property <PlayerState> player;
     in property <string> status-banner: "Ready";
     in property <bool> is-crawling: false;
+    in property <bool> crawl-paused: false;
     in property <int> total-videos-count: 0;
     in property <int> tmdb-enriched-count: 0;
 
@@ -574,6 +575,11 @@ export global Actions {
     callback browser-stream-file(string, string);
     callback index-server(string);
     callback index-all-servers();
+    callback toggle-pause-crawl();
+    callback stop-crawl();
+    callback reparse-library();
+    callback manual-fix-media(string, string, string, string);
+    pure callback detect-url-protocol(string) -> string;
     callback delete-server(string);
 
     // Settings & Theme persistence

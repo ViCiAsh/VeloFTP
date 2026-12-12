@@ -3,8 +3,29 @@ use crate::parser::{extension_of, is_subtitle_file, is_video_file, parse_media_f
 use crate::sources::create_source;
 use anyhow::Result;
 use std::collections::{HashMap, VecDeque};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tracing::{info, warn};
+
+#[derive(Clone, Default)]
+pub struct CrawlControl {
+    pub paused: Arc<AtomicBool>,
+    pub cancelled: Arc<AtomicBool>,
+}
+
+impl CrawlControl {
+    pub fn reset(&self) {
+        self.paused.store(false, Ordering::Relaxed);
+        self.cancelled.store(false, Ordering::Relaxed);
+    }
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
 
 pub fn now_unix_ts() -> i64 {
     SystemTime::now()
@@ -23,6 +44,7 @@ pub struct CrawlProgress {
 pub async fn crawl_server<F>(
     server: &ServerConfig,
     max_depth: usize,
+    control: &CrawlControl,
     mut on_progress: F,
 ) -> Result<Vec<MediaItem>>
 where
@@ -69,6 +91,13 @@ where
     let ts = now_unix_ts();
 
     while let Some((dir_path, depth, parent_folders)) = queue.pop_front() {
+        while control.is_paused() && !control.is_cancelled() {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        if control.is_cancelled() {
+            info!("Crawl cancelled on '{}' after {dirs_scanned} dirs ({} videos)", server.name, items.len());
+            break;
+        }
         dirs_scanned += 1;
         let entries = match source.list_dir(&dir_path).await {
             Ok(list) => list,
