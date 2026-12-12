@@ -3751,10 +3751,14 @@ fn refresh_ui_models(ui: &AppWindow, storage: &Storage, health: &ServerHealthMap
         }
     }
     let mut top_genres: Vec<(String, usize)> = genre_counts.into_iter().collect();
-    top_genres.sort_by(|a, b| b.1.cmp(&a.1));
+    // Deterministic tie-break by name so genres with equal counts never randomly shuffle or drop out
+    top_genres.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let mut genre_opts: Vec<SharedString> = vec!["All Genres".into()];
-    for (g, _) in top_genres.into_iter().take(10) {
+    for (g, _) in top_genres.into_iter().take(12) {
         genre_opts.push(g.into());
+    }
+    if genre_filter != "All Genres" && !genre_opts.iter().any(|g| g.as_str() == genre_filter) {
+        genre_opts.push(genre_filter.clone().into());
     }
     state.set_genre_filter_options(ModelRc::new(VecModel::from(genre_opts)));
 
