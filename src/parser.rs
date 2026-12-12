@@ -106,6 +106,34 @@ fn junk_tail_re() -> Option<&'static Regex> {
     .as_ref()
 }
 
+/// Matches episode filenames that start with a leading episode number:
+/// e.g. "00 - Pilot", "001 Puss Gets the Boot", "001-Ordinary Academy Life", "01. Episode"
+fn leading_ep_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^(\d{1,4})(?:\s*[-._–—:]\s*|\s+)(.+)$").ok())
+        .as_ref()
+}
+
+/// Matches parenthetical TV/Anime folder suffixes like "(TV Series 1940–1967)", "(TV Cartoon 2021-2022)", "(2014)"
+fn folder_paren_meta_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\s*\((?:tv\s*(?:series|cartoon|mini\s*series|show)?\s*)?(19\d{2}|20\d{2})[^)]*\).*$").ok()
+    })
+    .as_ref()
+}
+
+fn bracket_tag_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\s*\[[^\]]*\]").ok()).as_ref()
+}
+
+fn alpha_bucket_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)^(?:[a-z0-9]\s*[-–—]\s*[a-z0-9]|[a-z])$").ok())
+        .as_ref()
+}
+
 pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> ParsedMedia {
     let stem = match file_name.rfind('.') {
         Some(idx) => &file_name[..idx],
@@ -145,6 +173,13 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
     let mut season: Option<u16> = None;
     let mut episode: Option<u16> = None;
     let mut split_at: Option<usize> = None;
+    let mut use_folder_title = false;
+
+    let folder_season = parent_folders
+        .iter()
+        .rev()
+        .find_map(|f| season_folder_re().and_then(|re| re.captures(f)).and_then(|c| c.get(1)))
+        .and_then(|m| m.as_str().parse::<u16>().ok());
 
     if let Some(caps) = sxxexx_re().and_then(|re| re.captures(stem)) {
         season = caps.get(1).and_then(|m| m.as_str().parse().ok());
@@ -154,21 +189,44 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
         season = caps.get(1).and_then(|m| m.as_str().parse().ok());
         episode = caps.get(2).and_then(|m| m.as_str().parse().ok());
         split_at = caps.get(0).map(|m| m.start());
-    } else if let Some(s_folder) = parent_folders
-        .iter()
-        .rev()
-        .find_map(|f| season_folder_re().and_then(|re| re.captures(f)).and_then(|c| c.get(1)))
-    {
-        season = s_folder.as_str().parse().ok();
+    } else if let Some(s_num) = folder_season {
+        season = Some(s_num);
         if let Some(ecaps) = ep_only_re().and_then(|re| re.captures(stem)) {
             episode = ecaps.get(1).and_then(|m| m.as_str().parse().ok());
             split_at = ecaps.get(0).map(|m| m.start());
+        } else if let Some(lcaps) = leading_ep_re().and_then(|re| re.captures(stem.trim())) {
+            if let Some(ep_num) = lcaps.get(1).and_then(|m| m.as_str().parse::<u16>().ok()) {
+                if ep_num < 1900 {
+                    episode = Some(ep_num);
+                    use_folder_title = true;
+                }
+            }
+        }
+    } else if find_show_folder(parent_folders).is_some() {
+        // Episode inside a series/anime folder with no explicit "Season X" subfolder:
+        // e.g. "001 Puss Gets the Boot.mkv", "001-Ordinary Academy Life.mkv", "00 - Pilot.mkv", "Episode 05.mkv"
+        if let Some(lcaps) = leading_ep_re().and_then(|re| re.captures(stem.trim())) {
+            if let Some(ep_num) = lcaps.get(1).and_then(|m| m.as_str().parse::<u16>().ok()) {
+                if ep_num < 1900 {
+                    season = Some(1);
+                    episode = Some(ep_num);
+                    use_folder_title = true;
+                }
+            }
+        } else if let Some(ecaps) = ep_only_re().and_then(|re| re.captures(stem)) {
+            if let Some(ep_num) = ecaps.get(1).and_then(|m| m.as_str().parse::<u16>().ok()) {
+                season = Some(1);
+                episode = Some(ep_num);
+                split_at = ecaps.get(0).map(|m| m.start());
+            }
         }
     }
 
     let is_episode = season.is_some() && episode.is_some();
 
-    let mut candidate = if let Some(idx) = split_at {
+    let mut candidate = if use_folder_title {
+        String::new()
+    } else if let Some(idx) = split_at {
         stem[..idx].to_string()
     } else {
         stem.to_string()
@@ -181,28 +239,29 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
         }
     }
 
-    if is_episode && clean_title(&candidate).is_empty() {
-        for folder in parent_folders.iter().rev() {
-            let is_season_dir = season_folder_re()
-                .map(|re| re.is_match(folder))
-                .unwrap_or(false);
-            if !is_season_dir && !folder.is_empty() {
-                candidate = folder.clone();
-                break;
+    let mut year: Option<u16> = None;
+
+    if is_episode && (use_folder_title || clean_title(&candidate).is_empty()) {
+        if let Some(show_folder) = find_show_folder(parent_folders) {
+            let (folder_title, folder_year) = clean_folder_show_title(&show_folder);
+            candidate = folder_title;
+            if folder_year.is_some() {
+                year = folder_year;
             }
         }
     }
 
-    let mut year: Option<u16> = None;
-    if let Some(ycaps) = year_re().and_then(|re| re.captures(&candidate)) {
-        if let Some(ym) = ycaps.get(1) {
-            year = ym.as_str().parse().ok();
-            if let Some(full) = ycaps.get(0) {
-                candidate = candidate[..full.start()].to_string();
+    if year.is_none() {
+        if let Some(ycaps) = year_re().and_then(|re| re.captures(&candidate)) {
+            if let Some(ym) = ycaps.get(1) {
+                year = ym.as_str().parse().ok();
+                if let Some(full) = ycaps.get(0) {
+                    candidate = candidate[..full.start()].to_string();
+                }
             }
+        } else if let Some(ycaps) = year_re().and_then(|re| re.captures(stem)) {
+            year = ycaps.get(1).and_then(|m| m.as_str().parse().ok());
         }
-    } else if let Some(ycaps) = year_re().and_then(|re| re.captures(stem)) {
-        year = ycaps.get(1).and_then(|m| m.as_str().parse().ok());
     }
 
     if let Some(re) = junk_tail_re() {
@@ -251,6 +310,78 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
         quality,
         tmdb_key,
     }
+}
+
+fn is_generic_container_folder(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if season_folder_re().map(|re| re.is_match(trimmed)).unwrap_or(false) {
+        return true;
+    }
+    if alpha_bucket_re().map(|re| re.is_match(trimmed)).unwrap_or(false) {
+        return true;
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if low.starts_with("dhaka-flix")
+        || low.contains("anime & cartoon")
+        || low.contains("anime-tv series")
+        || low.contains("tv series") && (low.contains('♥') || low.contains("—") || low.contains("a -"))
+    {
+        return true;
+    }
+    matches!(
+        low.as_str(),
+        "anime"
+            | "cartoons"
+            | "cartoon"
+            | "tv shows"
+            | "tv series"
+            | "series"
+            | "movies"
+            | "english movies"
+            | "hindi movies"
+            | "bangla movies"
+            | "3d movies"
+            | "specials"
+            | "ova"
+            | "ovas"
+            | "extras"
+            | "dual audio"
+            | "sub"
+            | "dub"
+            | "1080p"
+            | "720p"
+            | "480p"
+            | "4k"
+            | "2160p"
+    )
+}
+
+fn find_show_folder(parent_folders: &[String]) -> Option<String> {
+    for folder in parent_folders.iter().rev() {
+        if !is_generic_container_folder(folder) {
+            return Some(folder.clone());
+        }
+    }
+    None
+}
+
+fn clean_folder_show_title(folder: &str) -> (String, Option<u16>) {
+    let mut s = folder.trim().to_string();
+    let mut year: Option<u16> = None;
+
+    if let Some(caps) = folder_paren_meta_re().and_then(|re| re.captures(&s)) {
+        year = caps.get(1).and_then(|m| m.as_str().parse().ok());
+        if let Some(full) = caps.get(0) {
+            s = s[..full.start()].to_string();
+        }
+    }
+    if let Some(re) = bracket_tag_re() {
+        s = re.replace_all(&s, "").to_string();
+    }
+    (s.trim().to_string(), year)
 }
 
 fn detect_folder_category(parent_folders: &[String]) -> Option<MediaCategory> {
@@ -339,5 +470,33 @@ mod tests {
         assert_eq!(p.season, Some(1));
         assert_eq!(p.episode, Some(5));
         assert_eq!(p.quality.as_deref(), Some("1080p"));
+    }
+
+    #[test]
+    fn parses_numbered_anime_episodes_from_show_folder() {
+        let parents = vec![
+            "DHAKA-FLIX-10".to_string(),
+            "Anime & Cartoon TV Series".to_string(),
+            "Anime-TV Series ♥ M — R".to_string(),
+            "Pingu (TV Series 1990–2006)".to_string(),
+        ];
+        let p = parse_media_filename("001 Pingu is Introduced.mkv", &parents);
+        assert_eq!(p.kind, MediaKind::Episode);
+        assert_eq!(p.category, MediaCategory::Anime);
+        assert_eq!(p.title, "Pingu");
+        assert_eq!(p.year, Some(1990));
+        assert_eq!(p.season, Some(1));
+        assert_eq!(p.episode, Some(1));
+        assert_eq!(p.tmdb_key, "tv:pingu");
+
+        let parents2 = vec![
+            "Anime & Cartoon TV Series".to_string(),
+            "Grisaia no Kajitsu (TV Series 2014) [720p]".to_string(),
+        ];
+        let p2 = parse_media_filename("001-Ordinary Academy Life.mkv", &parents2);
+        assert_eq!(p2.kind, MediaKind::Episode);
+        assert_eq!(p2.category, MediaCategory::Anime);
+        assert_eq!(p2.title, "Grisaia no Kajitsu");
+        assert_eq!(p2.episode, Some(1));
     }
 }

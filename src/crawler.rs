@@ -42,8 +42,27 @@ where
         .filter(|s| !s.is_empty())
         .collect();
 
+    // Seed parent_folders from the server's base URL / root path so even direct
+    // subfolder URLs (e.g. ".../Anime & Cartoon TV Series/86/") carry full folder context.
+    let initial_parents: Vec<String> = {
+        let raw_path = if let Ok(parsed_url) = url::Url::parse(&server.host_or_url) {
+            parsed_url.path().to_string()
+        } else {
+            start_path.to_string()
+        };
+        raw_path
+            .split('/')
+            .filter(|seg| !seg.is_empty())
+            .map(|seg| {
+                percent_encoding::percent_decode_str(seg)
+                    .decode_utf8_lossy()
+                    .to_string()
+            })
+            .collect()
+    };
+
     let mut queue: VecDeque<(String, usize, Vec<String>)> = VecDeque::new();
-    queue.push_back((start_path.to_string(), 0, Vec::new()));
+    queue.push_back((start_path.to_string(), 0, initial_parents));
 
     let mut items = Vec::new();
     let mut dirs_scanned = 0usize;
