@@ -34,7 +34,7 @@ Add one or more servers, index them in the background into an embedded zero-SQL 
 - **Live Directory Browser**: Browse any server's raw folder tree directly and stream files without waiting for a full index.
 - **Smart Categorization**: Automatically parses titles, years, resolutions (`4K`/`1080p`/`720p`), seasons, episodes, and fansub conventions into **Movies**, **TV Shows**, **Anime**, and **Docs & Others**.
 - **Duplicate Merging & Version Picker**: Automatically groups multiple sources/qualities of the same title so you can pick the best server or encode before playing.
-- **Curation & Productivity**: **Continue Watching**, **My List (Watchlist)**, **Custom Playlists**, **Collections & "More Like This"**, **Watched** badges, **Global Command Palette (`Ctrl+K`)**, and **Watch Stats & Insights**.
+- **Curation & Productivity**: **Continue Watching**, **My List (Watchlist)**, **Custom Playlists**, **Collections & "More Like This"**, **Watched** badges, and **Watch Stats & Insights**.
 - **Optional TMDB Enrichment**: Enter your own TMDB API key in Settings to automatically fetch and locally cache posters, backdrops, ratings, genres, and synopses — plus manual **Fix Match** per title.
 
 ### Built-in Cinema Player
@@ -84,7 +84,6 @@ Download the latest release from the [**GitHub Releases**](https://github.com/Vi
 | `D` | Cycle 3D → 2D Mode |
 | `R` | Cycle Aspect Ratio |
 | `O` | Toggle Always-on-Top |
-| `Ctrl+K` | Global Command Palette (Library) |
 | `Esc` | Close Drawer / Exit Player |
 
 ---

@@ -7,7 +7,6 @@ import { DetailModal } from "components/detail-modal.slint";
 import { ExternalPlayerModal } from "components/external-player-modal.slint";
 import { SkeletonPosterGrid, SkeletonDirectoryList } from "components/skeleton-loader.slint";
 import { DownloadToast } from "components/download-toast.slint";
-import { CommandPalette } from "components/command-palette.slint";
 import { OnboardingModal } from "components/onboarding-modal.slint";
 import { PlayerView } from "views/player-view.slint";
 
@@ -445,26 +444,13 @@ export component AppWindow inherits Window {
 
     init => {
         Palette.color-scheme = Theme.is-light ? ColorScheme.light : ColorScheme.dark;
-        root-scope.focus();
     }
 
-    root-scope := FocusScope {
+    FocusScope {
         x: 0px;
         y: 0px;
         width: 100%;
         height: 100%;
-
-        capture-key-pressed(ev) => {
-            if ev.modifiers.control && (ev.text == "k" || ev.text == "K" || ev.text == "\u{000b}") && !AppState.player.open {
-                AppState.cmd-palette-open = !AppState.cmd-palette-open;
-                return accept;
-            }
-            if ev.text == Key.Escape && AppState.cmd-palette-open {
-                AppState.cmd-palette-open = false;
-                return accept;
-            }
-            reject
-        }
 
     HorizontalLayout {
         x: 0px;
@@ -683,16 +669,6 @@ export component AppWindow inherits Window {
                             variant: "primary";
                             btn-height: 28px;
                             clicked => { Actions.open-external-url(AppState.update-url); }
-                        }
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        AppButton {
-                            label: "Ctrl+K";
-                            variant: "ghost";
-                            btn-height: 30px;
-                            clicked => { AppState.cmd-palette-open = true; }
                         }
                     }
 
@@ -3121,14 +3097,6 @@ export component AppWindow inherits Window {
 
     ExternalPlayerModal {
         open: AppState.external-picker.open;
-        x: 0px;
-        y: 0px;
-        width: 100%;
-        height: 100%;
-    }
-
-    CommandPalette {
-        open: AppState.cmd-palette-open;
         x: 0px;
         y: 0px;
         width: 100%;
