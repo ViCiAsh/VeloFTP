@@ -11,6 +11,7 @@ mod sources;
 mod storage;
 mod subtitles;
 mod tmdb;
+mod tray_startup;
 
 use crate::builtin_player::{BuiltinPlayer, MediaTechInfo, PlaybackCallbacks};
 use crate::crawler::{crawl_server, now_unix_ts};
@@ -146,6 +147,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_hw_accel(settings.hw_accel);
         state.set_auto_sync_hours(settings.auto_sync_hours);
         state.set_download_speed_limit(settings.download_speed_limit_mbps);
+        state.set_start_at_startup(settings.start_at_startup);
+        state.set_close_to_tray(settings.close_to_tray);
         builtin_player.set_hw_accel(settings.hw_accel);
         download_mgr.set_speed_limit_mbps(settings.download_speed_limit_mbps.max(0) as u64);
         state.set_detected_player("Detecting...".into());
@@ -1757,6 +1760,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             let audio_preset = state.get_player().audio_preset.to_string();
             let auto_sync_hours = state.get_auto_sync_hours();
             let download_speed_limit_mbps = state.get_download_speed_limit();
+            let start_at_startup = state.get_start_at_startup();
+            let close_to_tray = state.get_close_to_tray();
             bp_c.set_hw_accel(hw_accel);
             dl_c.set_speed_limit_mbps(download_speed_limit_mbps.max(0) as u64);
 
@@ -1798,9 +1803,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                     },
                     auto_sync_hours,
                     download_speed_limit_mbps,
+                    start_at_startup,
+                    close_to_tray,
                 };
 
                 let save_res = storage_bg.save_settings(&settings);
+                if let Err(e) = tray_startup::set_windows_startup(start_at_startup) {
+                    error!("Failed updating Windows startup registry: {e:#}");
+                }
                 let detected = player::detect_player(&player_path)
                     .map(|p| format!("{} ({})", p.name, p.path.display()))
                     .unwrap_or_else(|| "None detected".to_string());
@@ -2304,7 +2314,48 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
-    ui.run()?;
+    // System Tray Icon & Close-to-Tray Window Lifecycle
+    let _tray_ctrl = tray_startup::TrayController::new().ok();
+    let tray_timer = Timer::default();
+    if let Some(tray) = _tray_ctrl {
+        let ui_weak = ui.as_weak();
+        let bp_c = builtin_player.clone();
+        tray_timer.start(TimerMode::Repeated, Duration::from_millis(200), move || {
+            if let Some(action) = tray.poll_action() {
+                match action {
+                    tray_startup::TrayAction::Show => {
+                        if let Some(ui) = ui_weak.upgrade() {
+                            let _ = ui.show();
+                        }
+                    }
+                    tray_startup::TrayAction::Quit => {
+                        bp_c.stop();
+                        let _ = slint::quit_event_loop();
+                    }
+                }
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let bp_c = builtin_player.clone();
+        ui.window().on_close_requested(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                if ui.global::<AppState>().get_close_to_tray() {
+                    bp_c.stop();
+                    close_builtin_player_ui(&ui);
+                    return slint::CloseRequestResponse::HideWindow;
+                }
+            }
+            bp_c.stop();
+            let _ = slint::quit_event_loop();
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+
+    ui.show()?;
+    slint::run_event_loop_until_quit()?;
     builtin_player.stop();
     Ok(())
 }

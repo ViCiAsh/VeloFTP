@@ -1937,6 +1937,18 @@ export component AppWindow inherits Window {
                         }
 
                         StyledToggle {
+                            label: "Start automatically at Windows startup";
+                            checked <=> AppState.start-at-startup;
+                            toggled => { Actions.save-all-settings(); }
+                        }
+
+                        StyledToggle {
+                            label: "Closing the app keeps it in the system tray";
+                            checked <=> AppState.close-to-tray;
+                            toggled => { Actions.save-all-settings(); }
+                        }
+
+                        StyledToggle {
                             label: "Auto-open Windows default external player when supported";
                             checked <=> AppState.auto-launch-windows-default;
                         }

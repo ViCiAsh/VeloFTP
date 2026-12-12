@@ -169,6 +169,8 @@ pub struct AppSettings {
     pub audio_preset: String,
     pub auto_sync_hours: i32,
     pub download_speed_limit_mbps: i32,
+    pub start_at_startup: bool,
+    pub close_to_tray: bool,
 }
 
 impl Default for AppSettings {
@@ -201,6 +203,8 @@ impl Default for AppSettings {
             audio_preset: "Normal".to_string(),
             auto_sync_hours: 0,
             download_speed_limit_mbps: 0,
+            start_at_startup: false,
+            close_to_tray: false,
         }
     }
 }
