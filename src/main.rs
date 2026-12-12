@@ -143,6 +143,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let sub_pct = settings.sub_size_pct.clamp(50, 250);
         state.set_sub_size_pct(sub_pct);
         state.set_sub_size_pct_text(sub_pct.to_string().into());
+        state.set_sub_bottom_offset(settings.sub_bottom_offset.clamp(12, 240));
         state.set_sub_color(settings.sub_color.clone().into());
         state.set_sub_bg_style(settings.sub_bg_style.clone().into());
         state.set_sub_bold(settings.sub_bold);
@@ -169,6 +170,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
         // Populate the dedicated Downloaded offline library from the Settings download folder
         refresh_offline_videos_async(ui.as_weak(), storage.clone(), rt.clone());
+        // Quietly check GitHub Releases for a newer version in the background
+        spawn_update_check(ui.as_weak(), rt.clone(), false);
 
         let ui_w_init = ui.as_weak();
         let configured_p = settings.player_path.clone();
@@ -326,6 +329,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let actions = ui.global::<Actions>();
+    let osd_epoch = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let pip_saved_rect: Arc<Mutex<Option<(slint::PhysicalPosition, slint::PhysicalSize, bool)>>> =
+        Arc::new(Mutex::new(None));
 
     // Animated Tab Switching + Fullscreen & Window Controls + Toast Dismiss
     {
@@ -813,6 +819,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
 
             if builtin_available {
+                let sidecar = find_local_sidecar_subtitle(&p);
                 open_direct_in_builtin(
                     &ui,
                     &ui_weak,
@@ -823,6 +830,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     "Offline Download".to_string(),
                     proxy_port,
                 );
+                if let Some(sub_path) = sidecar {
+                    load_local_subtitle_into_ui(&ui, &bp, &sub_path);
+                }
             } else {
                 launch_external_for_item(&ui, &storage_c, path_str.as_str(), &title);
             }
@@ -914,6 +924,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
+        let osd = osd_epoch.clone();
         actions.on_player_toggle_pause(move || {
             *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
@@ -923,6 +934,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             pstate.hud_visible = true;
             pstate.status_text = if paused { "Paused" } else { "Playing" }.into();
             ui.global::<AppState>().set_player(pstate);
+            show_player_osd(&ui, &osd, if paused { "Paused" } else { "Playing" });
         });
     }
     {
@@ -950,6 +962,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let storage_c = storage.clone();
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
+        let osd = osd_epoch.clone();
         actions.on_player_skip(move |delta| {
             *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
@@ -964,6 +977,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 proxy_port,
             );
             bp.seek((cur + delta as f64).max(0.0), cbs);
+            let sign = if delta >= 0.0 { "+" } else { "" };
+            show_player_osd(&ui, &osd, &format!("Seek {sign}{:.0}s", delta));
         });
     }
     {
@@ -971,6 +986,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let storage_c = storage.clone();
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
+        let osd = osd_epoch.clone();
         actions.on_player_skip_intro(move || {
             *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
@@ -989,6 +1005,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .get_skip_intro_seconds()
                 .clamp(5, 600) as f64;
             bp.seek(cur + intro_secs, cbs);
+            show_player_osd(&ui, &osd, &format!("Skipped Intro (+{:.0}s)", intro_secs));
         });
     }
     {
@@ -1064,6 +1081,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         let bp = builtin_player.clone();
+        let osd = osd_epoch.clone();
         actions.on_player_set_volume(move |vol| {
             bp.set_volume(vol);
             if let Some(ui) = ui_weak.upgrade() {
@@ -1074,6 +1092,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     bp.set_muted(false);
                 }
                 ui.global::<AppState>().set_player(pstate);
+                show_player_osd(&ui, &osd, &format!("Volume {:.0}%", (vol * 100.0).round()));
             }
         });
     }
@@ -1483,12 +1502,183 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         let bp = builtin_player.clone();
+        let osd = osd_epoch.clone();
         actions.on_player_adjust_sub_delay(move |delta| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let delay = bp.adjust_subtitle_delay(delta as f64);
             let mut pstate = ui.global::<AppState>().get_player();
             pstate.sub_delay_text = format!("{delay:+.1}s").into();
             ui.global::<AppState>().set_player(pstate);
+            show_player_osd(&ui, &osd, &format!("Sub Delay {delay:+.1}s"));
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let pip_rect = pip_saved_rect.clone();
+        let osd = osd_epoch.clone();
+        actions.on_player_toggle_pip(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let state = ui.global::<AppState>();
+            let mut pstate = state.get_player();
+            let win = ui.window();
+            let next_pip = !pstate.pip_mode;
+            if next_pip {
+                let was_max = win.is_maximized();
+                if pstate.fullscreen || win.is_fullscreen() {
+                    win.set_fullscreen(false);
+                    pstate.fullscreen = false;
+                }
+                if was_max {
+                    win.set_maximized(false);
+                }
+                *pip_rect.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((win.position(), win.size(), was_max));
+                let sf = win.scale_factor();
+                let w = (480.0 * sf).round() as u32;
+                let h = (270.0 * sf).round() as u32;
+                win.set_size(slint::PhysicalSize::new(w, h));
+                pstate.pip_mode = true;
+                pstate.active_drawer = 0;
+            } else {
+                pstate.pip_mode = false;
+                if let Some((pos, size, was_max)) =
+                    pip_rect.lock().unwrap_or_else(|e| e.into_inner()).take()
+                {
+                    win.set_size(size);
+                    win.set_position(pos);
+                    if was_max {
+                        win.set_maximized(true);
+                    }
+                }
+            }
+            state.set_player(pstate);
+            show_player_osd(
+                &ui,
+                &osd,
+                if next_pip {
+                    "Mini Player (PiP)"
+                } else {
+                    "Standard Player"
+                },
+            );
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let bp = builtin_player.clone();
+        let act = last_hud_activity.clone();
+        actions.on_player_play_episode(move |ep_id| {
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if let Ok(Some(item)) = storage_c.get_media(ep_id.as_str()) {
+                start_builtin_playback(&ui, &ui_weak, &storage_c, &bp, &item, proxy_port);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let rt_c = rt.clone();
+        actions.on_check_for_updates(move || {
+            spawn_update_check(ui_weak.clone(), rt_c.clone(), true);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_export_full_backup(move || {
+            let ui_w = ui_weak.clone();
+            let storage_bg = storage_c.clone();
+            rt_c.spawn_blocking(move || {
+                let Some(path) = rfd::FileDialog::new()
+                    .set_file_name("VeloFTP-backup.json")
+                    .add_filter("VeloFTP Backup", &["json"])
+                    .save_file()
+                else {
+                    return;
+                };
+                let backup = FullBackup {
+                    version: env!("CARGO_PKG_VERSION").to_string(),
+                    servers: storage_bg.list_servers().unwrap_or_default(),
+                    settings: storage_bg.get_settings().unwrap_or_default(),
+                    watchlist: storage_bg
+                        .list_watchlist()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .collect(),
+                    playlists: storage_bg.list_playlists().unwrap_or_default(),
+                    history: storage_bg.list_history().unwrap_or_default(),
+                };
+                let msg = match serde_json::to_string_pretty(&backup)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|json| std::fs::write(&path, json).map_err(anyhow::Error::from))
+                {
+                    Ok(()) => format!("Full backup saved to {}", path.display()),
+                    Err(e) => format!("Backup export failed: {e}"),
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        ui.global::<AppState>().set_status_banner(msg.into());
+                    }
+                });
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let health_c = server_health.clone();
+        let rt_c = rt.clone();
+        actions.on_import_full_backup(move || {
+            let ui_w = ui_weak.clone();
+            let storage_bg = storage_c.clone();
+            let health_bg = health_c.clone();
+            rt_c.spawn_blocking(move || {
+                let Some(path) = rfd::FileDialog::new()
+                    .add_filter("VeloFTP Backup", &["json"])
+                    .pick_file()
+                else {
+                    return;
+                };
+                let res: anyhow::Result<String> = (|| {
+                    let raw = std::fs::read_to_string(&path)?;
+                    let backup: FullBackup = serde_json::from_str(&raw)?;
+                    let mut srv_count = 0usize;
+                    for srv in backup.servers {
+                        if storage_bg.upsert_server(&srv).is_ok() {
+                            srv_count += 1;
+                        }
+                    }
+                    let _ = storage_bg.save_settings(&backup.settings);
+                    for w in backup.watchlist {
+                        let _ = storage_bg.toggle_watchlist(&w);
+                    }
+                    for pl in backup.playlists {
+                        let _ = storage_bg.upsert_playlist(&pl);
+                    }
+                    for h in backup.history {
+                        let _ = storage_bg.record_watch(&h);
+                    }
+                    Ok(format!(
+                        "Backup restored ({srv_count} servers + settings & playlists)"
+                    ))
+                })();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        match res {
+                            Ok(msg) => {
+                                ui.global::<AppState>().set_status_banner(msg.into());
+                                refresh_ui_models(&ui, &storage_bg, &health_bg);
+                            }
+                            Err(e) => {
+                                ui.global::<AppState>()
+                                    .set_status_banner(format!("Restore failed: {e}").into());
+                            }
+                        }
+                    }
+                });
+            });
         });
     }
     {
@@ -2161,6 +2351,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let reduced_motion = Some(theme.get_reduced_motion());
             let sub_font_size = state.get_sub_font_size();
             let sub_size_pct = state.get_sub_size_pct().clamp(50, 250);
+            let sub_bottom_offset = state.get_sub_bottom_offset().clamp(12, 240);
             let sub_color = state.get_sub_color().to_string();
             let sub_bg_style = state.get_sub_bg_style().to_string();
             let sub_bold = state.get_sub_bold();
@@ -2203,6 +2394,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     reduced_motion,
                     sub_font_size,
                     sub_size_pct,
+                    sub_bottom_offset,
                     sub_color,
                     sub_bg_style,
                     sub_bold,
@@ -2892,8 +3084,10 @@ fn close_builtin_player_ui(ui: &AppWindow) {
     let state = ui.global::<AppState>();
     let mut pstate = state.get_player();
     let was_fs = pstate.fullscreen || ui.window().is_fullscreen();
+    let was_pip = pstate.pip_mode;
     pstate.open = false;
     pstate.fullscreen = false;
+    pstate.pip_mode = false;
     pstate.always_on_top = false;
     pstate.locked = false;
     pstate.active_drawer = 0;
@@ -2904,6 +3098,13 @@ fn close_builtin_player_ui(ui: &AppWindow) {
         if state.get_win_maximized() {
             win.set_maximized(true);
         }
+    } else if was_pip {
+        let win = ui.window();
+        let sf = win.scale_factor();
+        win.set_size(slint::PhysicalSize::new(
+            (1280.0 * sf).round() as u32,
+            (820.0 * sf).round() as u32,
+        ));
     }
 }
 
@@ -3019,6 +3220,7 @@ fn open_direct_in_builtin(
     pstate.stereo_label = stereo_mode_label(stereo).into();
     pstate.subtitle_text = SharedString::default();
     pstate.has_next_episode = false;
+    pstate.season_episodes = ModelRc::new(VecModel::from(Vec::<EpisodeItemData>::new()));
     pstate.has_chapters = false;
     pstate.chapter_ratios = ModelRc::new(VecModel::from(Vec::<f32>::new()));
     pstate.status_text = "Loading...".into();
@@ -3065,6 +3267,7 @@ fn start_builtin_playback(
 
     let stereo = detect_3d_mode(&format!("{} {}", item.file_name, item.remote_path));
     let has_next = find_next_episode(storage, &item.id).is_some();
+    let season_eps = build_season_episodes_for_player(storage, item);
     let mut pstate = ui.global::<AppState>().get_player();
     pstate.open = true;
     pstate.media_id = item.id.clone().into();
@@ -3088,6 +3291,7 @@ fn start_builtin_playback(
     pstate.subtitle_text = SharedString::default();
     pstate.sub_delay_text = "+0.0s".into();
     pstate.has_next_episode = has_next;
+    pstate.season_episodes = ModelRc::new(VecModel::from(season_eps));
     pstate.has_chapters = false;
     pstate.chapter_ratios = ModelRc::new(VecModel::from(Vec::<f32>::new()));
     pstate.online_sub_status = SharedString::default();
@@ -3254,6 +3458,23 @@ fn make_playback_callbacks(
                         .collect();
                     p.has_chapters = !tech.chapters.is_empty();
                     p.chapter_ratios = ModelRc::new(VecModel::from(ratios));
+                    let hw_lbl = if ui.global::<AppState>().get_hw_accel() {
+                        "Auto"
+                    } else {
+                        "Software"
+                    };
+                    let audio_cnt = atracks.len();
+                    let sub_cnt = stracks.len().saturating_sub(1);
+                    p.stats_text = format!(
+                        "Stream: {}\nHW Decode: {} · Output: 24 fps · Lanczos Full-Chroma\nAudio Tracks: {} · Subtitle Tracks: {} · Chapters: {}\nSource: {}",
+                        p.tech_badge,
+                        hw_lbl,
+                        audio_cnt,
+                        sub_cnt,
+                        tech.chapters.len(),
+                        p.subtitle
+                    )
+                    .into();
                     p.audio_tracks = ModelRc::new(VecModel::from(atracks));
                     p.subtitle_tracks = ModelRc::new(VecModel::from(stracks));
                     p.selected_sub_id = default_sub;
@@ -4816,6 +5037,198 @@ fn refresh_offline_videos_async(
             st.set_offline_total_count(total_count);
             st.set_offline_total_size_text(total_size_text.into());
             st.set_offline_videos(ModelRc::new(VecModel::from(items)));
+        });
+    });
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct FullBackup {
+    version: String,
+    servers: Vec<ServerConfig>,
+    settings: AppSettings,
+    watchlist: Vec<String>,
+    playlists: Vec<models::CustomPlaylist>,
+    history: Vec<WatchHistoryEntry>,
+}
+
+fn show_player_osd(
+    ui: &AppWindow,
+    osd_epoch: &Arc<std::sync::atomic::AtomicU64>,
+    text: &str,
+) {
+    let my_epoch = osd_epoch.fetch_add(1, Ordering::Relaxed) + 1;
+    let mut p = ui.global::<AppState>().get_player();
+    p.osd_text = text.into();
+    p.osd_visible = true;
+    ui.global::<AppState>().set_player(p);
+
+    let ui_weak = ui.as_weak();
+    let epoch_c = osd_epoch.clone();
+    Timer::single_shot(Duration::from_millis(1300), move || {
+        if epoch_c.load(Ordering::Relaxed) != my_epoch {
+            return;
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            let mut p = ui.global::<AppState>().get_player();
+            p.osd_visible = false;
+            ui.global::<AppState>().set_player(p);
+        }
+    });
+}
+
+fn find_local_sidecar_subtitle(video_path: &Path) -> Option<String> {
+    let stem = video_path.file_stem()?.to_str()?;
+    let parent = video_path.parent()?;
+    for ext in ["srt", "vtt", "ass", "ssa"] {
+        let candidate = parent.join(format!("{stem}.{ext}"));
+        if candidate.is_file() {
+            return Some(candidate.to_string_lossy().to_string());
+        }
+    }
+    None
+}
+
+fn load_local_subtitle_into_ui(ui: &AppWindow, bp: &BuiltinPlayer, sub_path: &str) {
+    let res = bp.load_external_subtitle_file(sub_path);
+    apply_loaded_subtitle(ui, sub_path, res);
+}
+
+fn build_season_episodes_for_player(storage: &Storage, item: &MediaItem) -> Vec<EpisodeItemData> {
+    if item.kind != MediaKind::Episode {
+        return Vec::new();
+    }
+    let key = item_group_key(item);
+    let target_season = item.season.unwrap_or(1);
+    let mut eps: Vec<MediaItem> = storage
+        .list_media()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|m| {
+            m.kind == MediaKind::Episode
+                && item_group_key(m) == key
+                && m.season.unwrap_or(1) == target_season
+        })
+        .collect();
+    eps.sort_by_key(|m| (m.episode.unwrap_or(0), m.file_name.clone()));
+
+    eps.into_iter()
+        .map(|ep| {
+            let label = format!(
+                "S{:02}E{:02}",
+                ep.season.unwrap_or(1),
+                ep.episode.unwrap_or(0)
+            );
+            let meta = format!(
+                "{} · {}",
+                ep.quality.as_deref().unwrap_or(&ep.extension.to_uppercase()),
+                format_bytes(ep.size_bytes)
+            );
+            EpisodeItemData {
+                media_id: ep.id.into(),
+                season: ep.season.unwrap_or(1) as i32,
+                episode: ep.episode.unwrap_or(0) as i32,
+                label: label.into(),
+                file_name: ep.file_name.into(),
+                server_name: meta.into(),
+                download_state: 0,
+                download_progress: 0.0,
+            }
+        })
+        .collect()
+}
+
+fn is_newer_version(latest: &str, current: &str) -> bool {
+    let parse = |s: &str| -> Vec<u32> {
+        s.trim()
+            .trim_start_matches('v')
+            .split(['.', '-'])
+            .take(3)
+            .filter_map(|p| p.parse::<u32>().ok())
+            .collect()
+    };
+    let l = parse(latest);
+    let c = parse(current);
+    for i in 0..3 {
+        let lv = *l.get(i).unwrap_or(&0);
+        let cv = *c.get(i).unwrap_or(&0);
+        if lv != cv {
+            return lv > cv;
+        }
+    }
+    false
+}
+
+fn spawn_update_check(
+    ui_weak: Weak<AppWindow>,
+    rt: Arc<tokio::runtime::Runtime>,
+    manual: bool,
+) {
+    if manual {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.global::<AppState>()
+                .set_update_status("Checking GitHub Releases...".into());
+        }
+    }
+    rt.spawn(async move {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(8))
+            .build();
+        let Ok(client) = client else { return };
+        let resp = client
+            .get("https://api.github.com/repos/ViCiAsh/VeloFTP/releases/latest")
+            .header("User-Agent", "VeloFTP-UpdateChecker")
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await;
+
+        let current = env!("CARGO_PKG_VERSION");
+        let outcome = match resp {
+            Ok(r) if r.status().is_success() => match r.json::<serde_json::Value>().await {
+                Ok(v) => {
+                    let tag = v
+                        .get("tag_name")
+                        .and_then(|t| t.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let url = v
+                        .get("html_url")
+                        .and_then(|u| u.as_str())
+                        .unwrap_or("https://github.com/ViCiAsh/VeloFTP/releases")
+                        .to_string();
+                    if !tag.is_empty() && is_newer_version(&tag, current) {
+                        Ok(Some((tag, url)))
+                    } else {
+                        Ok(None)
+                    }
+                }
+                Err(e) => Err(e.to_string()),
+            },
+            Ok(r) => Err(format!("HTTP {}", r.status())),
+            Err(e) => Err(e.to_string()),
+        };
+
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let st = ui.global::<AppState>();
+            match outcome {
+                Ok(Some((tag, url))) => {
+                    st.set_update_available(true);
+                    st.set_update_version(tag.clone().into());
+                    st.set_update_url(url.into());
+                    st.set_update_status(format!("New version {tag} is available!").into());
+                }
+                Ok(None) => {
+                    st.set_update_available(false);
+                    if manual {
+                        st.set_update_status(format!("You're up to date (v{current}).").into());
+                    }
+                }
+                Err(e) => {
+                    if manual {
+                        st.set_update_status(format!("Update check failed: {e}").into());
+                    }
+                }
+            }
         });
     });
 }

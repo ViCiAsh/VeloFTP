@@ -245,6 +245,12 @@ export struct PlayerState {
     ab-label: string,
     sleep-timer-label: string,
     audio-preset: string,
+    osd-text: string,
+    osd-visible: bool,
+    stats-visible: bool,
+    stats-text: string,
+    pip-mode: bool,
+    season-episodes: [EpisodeItemData],
     // Tracks & Subtitles
     audio-tracks: [TrackOptionData],
     selected-audio-idx: int,
@@ -428,6 +434,7 @@ export global AppState {
     in-out property <int> sub-font-size: 22;
     in-out property <int> sub-size-pct: 100;
     in-out property <string> sub-size-pct-text: "100";
+    in-out property <int> sub-bottom-offset: 36;
     in-out property <string> sub-color: "White";
     in-out property <string> sub-bg-style: "Translucent Box";
     in-out property <bool> sub-bold: true;
@@ -454,6 +461,10 @@ export global AppState {
     in property <string> offline-total-size-text: "0 B";
     in-out property <string> offline-search-query: "";
     in-out property <string> offline-sort: "Newest";
+    in property <bool> update-available: false;
+    in property <string> update-version: "";
+    in property <string> update-url: "";
+    in property <string> update-status: "";
 }
 
 export global Actions {
@@ -519,6 +530,11 @@ export global Actions {
     callback player-cycle-ab-repeat();
     callback player-set-sleep-timer(int); // 0=off, 15, 30, 60, -1=end of ep
     callback player-set-audio-preset(string);
+    callback player-toggle-pip();
+    callback player-play-episode(string);
+    callback check-for-updates();
+    callback export-full-backup();
+    callback import-full-backup();
 
     // Playlists, Fix Match, Command Palette, Diagnostics & Batch Downloads
     callback create-playlist(string);

@@ -161,6 +161,8 @@ pub struct AppSettings {
     pub sub_font_size: i32,
     #[serde(default = "default_sub_size_pct")]
     pub sub_size_pct: i32,
+    #[serde(default = "default_sub_bottom_offset")]
+    pub sub_bottom_offset: i32,
     pub sub_color: String,
     pub sub_bg_style: String,
     pub sub_bold: bool,
@@ -201,6 +203,7 @@ impl Default for AppSettings {
             reduced_motion: None,
             sub_font_size: 22,
             sub_size_pct: 100,
+            sub_bottom_offset: 36,
             sub_color: "White".to_string(),
             sub_bg_style: "Translucent Box".to_string(),
             sub_bold: true,
@@ -222,6 +225,10 @@ impl Default for AppSettings {
 
 fn default_sub_size_pct() -> i32 {
     100
+}
+
+fn default_sub_bottom_offset() -> i32 {
+    36
 }
 
 fn default_show_skip_intro() -> bool {

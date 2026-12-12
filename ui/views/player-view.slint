@@ -199,6 +199,16 @@ export component PlayerView inherits Rectangle {
                 Actions.player-snapshot();
                 return accept;
             }
+            if event.text == "i" || event.text == "I" {
+                Actions.player-mouse-moved();
+                AppState.player.stats-visible = !AppState.player.stats-visible;
+                return accept;
+            }
+            if event.text == "w" || event.text == "W" {
+                Actions.player-mouse-moved();
+                Actions.player-toggle-pip();
+                return accept;
+            }
             if event.text == "o" || event.text == "O" {
                 if AppState.player.hud-visible {
                     AppState.player.hud-visible = false;
@@ -256,12 +266,24 @@ export component PlayerView inherits Rectangle {
                 opacity: Math.clamp(1.0 - AppState.player.brightness, 0.0, 0.72);
             }
 
-            // Canvas Click / Double-click / Idle-Reset Mouse Move Layer
+            // Canvas Click / Double-click / Scroll Volume / Idle-Reset Mouse Move Layer
             TouchArea {
                 pointer-event(event) => {
                     if event.kind == PointerEventKind.move {
                         Actions.player-mouse-moved();
                     }
+                }
+                scroll-event(ev) => {
+                    if !AppState.player.locked {
+                        Actions.player-mouse-moved();
+                        if ev.delta-y > 0px {
+                            Actions.player-set-volume(Math.clamp(AppState.player.volume + 0.05, 0.0, 1.5));
+                        } else if ev.delta-y < 0px {
+                            Actions.player-set-volume(Math.clamp(AppState.player.volume - 0.05, 0.0, 1.5));
+                        }
+                        return accept;
+                    }
+                    reject
                 }
                 clicked => {
                     key-scope.focus();
@@ -281,12 +303,15 @@ export component PlayerView inherits Rectangle {
                 }
             }
 
-            // Live Subtitle Overlay
+            // Live Subtitle Overlay (respects custom Vertical Position + HUD clearance)
             if AppState.player.subtitle-text != "" : Rectangle {
                 x: (parent.width - self.width) / 2;
-                y: AppState.player.hud-visible && !AppState.player.locked
-                    ? parent.height - self.height - 116px
-                    : parent.height - self.height - 36px;
+                y: Math.max(
+                    64px,
+                    parent.height - self.height
+                        - (AppState.sub-bottom-offset * 1px)
+                        - (AppState.player.hud-visible && !AppState.player.locked ? 84px : 0px)
+                );
                 width: Math.min(sub-lbl.preferred-width + 28px, parent.width - 48px);
                 height: sub-lbl.preferred-height + 14px;
                 border-radius: 6px;
@@ -424,6 +449,26 @@ export component PlayerView inherits Rectangle {
                             font-size: 11px;
                             overflow: elide;
                         }
+                    }
+                }
+
+                if AppState.player.season-episodes.length > 1 : HudIconBtn {
+                    icon: @image-url("../assets/icons/tv.svg");
+                    label: root.width >= 820px ? "Episodes" : "";
+                    active: AppState.player.active-drawer == 4;
+                    clicked => {
+                        key-scope.focus();
+                        AppState.player.active-drawer = AppState.player.active-drawer == 4 ? 0 : 4;
+                    }
+                }
+
+                HudIconBtn {
+                    icon: @image-url("../assets/icons/win-restore.svg");
+                    label: root.width >= 960px ? "PiP" : "";
+                    active: AppState.player.pip-mode;
+                    clicked => {
+                        key-scope.focus();
+                        Actions.player-toggle-pip();
                     }
                 }
 
@@ -1049,6 +1094,26 @@ export component PlayerView inherits Rectangle {
                         }
                     }
 
+                    // Subtitle Vertical Position Slider
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "Vertical Position (\{AppState.sub-bottom-offset}px from bottom)"; color: #A1A1AA; font-size: 11.5px; font-weight: 600; }
+
+                        StyledSlider {
+                            width: 100%;
+                            minimum: 12.0;
+                            maximum: 240.0;
+                            value: AppState.sub-bottom-offset;
+                            track-bg: #FFFFFF30;
+                            track-fill: Theme.accent;
+                            show-thumb-always: true;
+                            changed(v) => {
+                                AppState.sub-bottom-offset = Math.round(v);
+                                Actions.save-all-settings();
+                            }
+                        }
+                    }
+
                     // Text Style (Bold / Italic)
                     VerticalLayout {
                         spacing: 8px;
@@ -1404,12 +1469,174 @@ export component PlayerView inherits Rectangle {
                         toggled => { Actions.save-all-settings(); }
                     }
 
+                    StyledToggle {
+                        label: "Stats for Nerds (I)";
+                        checked <=> AppState.player.stats-visible;
+                    }
+
                     Text {
-                        text: "Click Video / Space: Play · ←/→ or J/L: Seek · ↑/↓: Volume · B: Audio · V: Sub · C: Subtitles · S: Skip Intro · Esc: Back";
+                        text: "Click/Space: Play · Scroll: Volume · ←/→: Seek · B: Audio · V: Sub · S: Skip Intro · I: Stats · W: PiP · Esc: Back";
                         color: #686873;
                         font-size: 11px;
                         wrap: word-wrap;
                     }
+                }
+            }
+
+            // Drawer 4: In-Player Season Episode Switcher
+            if AppState.player.active-drawer == 4 : ScrollView {
+                width: 100%;
+                height: 100%;
+                content-width: drawer.width - 12px;
+
+                VerticalLayout {
+                    alignment: start;
+                    padding: 16px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        Text {
+                            text: "Season Episodes (\{AppState.player.season-episodes.length})";
+                            color: #FFFFFF;
+                            font-size: 15.5px;
+                            font-weight: 700;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+
+                        HudIconBtn {
+                            icon: @image-url("../assets/icons/close.svg");
+                            size: 28px;
+                            clicked => {
+                                AppState.player.active-drawer = 0;
+                                key-scope.focus();
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        for ep in AppState.player.season-episodes : Rectangle {
+                            height: 48px;
+                            border-radius: 8px;
+                            background: AppState.player.media-id == ep.media-id
+                                ? Theme.accent.with-alpha(0.24)
+                                : ep-ta.has-hover ? #FFFFFF18 : #FFFFFF0A;
+                            border-width: AppState.player.media-id == ep.media-id ? 1px : 0px;
+                            border-color: Theme.accent.with-alpha(0.6);
+
+                            ep-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    AppState.player.active-drawer = 0;
+                                    Actions.player-play-episode(ep.media-id);
+                                    key-scope.focus();
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 10px;
+
+                                Text {
+                                    text: ep.label;
+                                    color: AppState.player.media-id == ep.media-id ? Theme.accent : #A1A1AA;
+                                    font-size: 11.5px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    alignment: center;
+                                    spacing: 1px;
+
+                                    Text {
+                                        text: ep.file-name;
+                                        color: #FFFFFF;
+                                        font-size: 12.5px;
+                                        font-weight: AppState.player.media-id == ep.media-id ? 700 : 500;
+                                        min-width: 0px;
+                                        overflow: elide;
+                                    }
+
+                                    Text {
+                                        text: ep.server-name;
+                                        color: #9CA3AF;
+                                        font-size: 10.5px;
+                                        min-width: 0px;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Live OSD Feedback Pill (Volume, Seek, Pause/Play, Track, Speed)
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 84px;
+            width: osd-lbl.preferred-width + 32px;
+            height: 36px;
+            border-radius: 18px;
+            background: #0D0D14E6;
+            border-width: 1px;
+            border-color: #FFFFFF22;
+            opacity: AppState.player.osd-visible && AppState.player.osd-text != "" ? 1.0 : 0.0;
+            visible: self.opacity > 0.01;
+
+            animate opacity { duration: Theme.dur-fast; easing: ease-out; }
+
+            osd-lbl := Text {
+                text: AppState.player.osd-text;
+                color: #FFFFFF;
+                font-size: 13px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // Stats for Nerds Overlay (toggle with I key or Player Settings)
+        if AppState.player.stats-visible : Rectangle {
+            x: 20px;
+            y: 78px;
+            width: Math.min(360px, parent.width - 40px);
+            height: stats-col.preferred-height + 20px;
+            border-radius: 10px;
+            background: #0B0B12DC;
+            border-width: 1px;
+            border-color: #FFFFFF20;
+
+            stats-col := VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+
+                HorizontalLayout {
+                    Text {
+                        text: "Stats for Nerds";
+                        color: Theme.accent;
+                        font-size: 11px;
+                        font-weight: 800;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: "Press I to hide";
+                        color: #9CA3AF;
+                        font-size: 10px;
+                    }
+                }
+
+                Text {
+                    text: AppState.player.stats-text;
+                    color: #E5E7EB;
+                    font-size: 11px;
+                    wrap: word-wrap;
                 }
             }
         }

@@ -409,10 +409,10 @@ export component AppWindow inherits Window {
     no-frame: true;
     preferred-width: 1280px;
     preferred-height: 820px;
-    min-width: 560px;
-    min-height: 480px;
+    min-width: AppState.player.open && AppState.player.pip-mode ? 360px : 560px;
+    min-height: AppState.player.open && AppState.player.pip-mode ? 202px : 480px;
     background: Theme.bg;
-    always-on-top: AppState.player.open && AppState.player.always-on-top;
+    always-on-top: AppState.player.open && (AppState.player.always-on-top || AppState.player.pip-mode);
 
     private property <bool> compact-nav: root.width < 900px || AppState.sidebar-collapsed;
 
@@ -669,6 +669,16 @@ export component AppWindow inherits Window {
                         font-weight: 500;
                         vertical-alignment: center;
                         overflow: elide;
+                    }
+
+                    if AppState.update-available && root.width >= 760px : VerticalLayout {
+                        alignment: center;
+                        AppButton {
+                            label: "Update \{AppState.update-version}";
+                            variant: "primary";
+                            btn-height: 28px;
+                            clicked => { Actions.open-external-url(AppState.update-url); }
+                        }
                     }
 
                     VerticalLayout {
@@ -2592,6 +2602,18 @@ export component AppWindow inherits Window {
                                 clicked => { Actions.clear-poster-cache(); }
                             }
                             AppButton {
+                                label: "Export Full Backup";
+                                variant: "secondary";
+                                btn-height: 32px;
+                                clicked => { Actions.export-full-backup(); }
+                            }
+                            AppButton {
+                                label: "Import Backup";
+                                variant: "secondary";
+                                btn-height: 32px;
+                                clicked => { Actions.import-full-backup(); }
+                            }
+                            AppButton {
                                 label: "Replay Welcome Guide";
                                 variant: "ghost";
                                 btn-height: 32px;
@@ -2882,6 +2904,15 @@ export component AppWindow inherits Window {
                                 }
 
                                 AppButton {
+                                    label: "Check for Updates";
+                                    icon: @image-url("assets/icons/sync.svg");
+                                    has-icon: true;
+                                    variant: "secondary";
+                                    btn-height: 36px;
+                                    clicked => { Actions.check-for-updates(); }
+                                }
+
+                                AppButton {
                                     label: "Releases & Updates";
                                     variant: "secondary";
                                     btn-height: 36px;
@@ -2894,6 +2925,13 @@ export component AppWindow inherits Window {
                                     btn-height: 36px;
                                     clicked => { Actions.open-external-url("https://github.com/ViCiAsh/VeloFTP/issues"); }
                                 }
+                            }
+
+                            if AppState.update-status != "" : Text {
+                                text: AppState.update-status;
+                                color: AppState.update-available ? Theme.success : Theme.text-secondary;
+                                font-size: 12px;
+                                font-weight: 600;
                             }
                         }
                     }
