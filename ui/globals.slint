@@ -164,10 +164,14 @@ export struct DownloadItemData {
     file-name: string,
     progress: float,
     size-text: string,
+    speed-text: string,
+    eta-text: string,
     status: string,
     is-downloading: bool,
     is-paused: bool,
     is-completed: bool,
+    is-failed: bool,
+    can-retry: bool,
     dest-path: string,
 }
 
@@ -423,6 +427,11 @@ export global AppState {
     in-out property <bool> close-to-tray: false;
     in-out property <bool> onboarding-open: false;
     in property <string> app-version: "1.0.0";
+    in property <int> dl-active-count: 0;
+    in property <int> dl-paused-count: 0;
+    in property <int> dl-completed-count: 0;
+    in property <string> dl-total-size-text: "0 B";
+    in-out property <string> dl-filter: "All";
 }
 
 export global Actions {
@@ -505,6 +514,12 @@ export global Actions {
     callback pause-download(string);
     callback resume-download(string);
     callback cancel-download(string);
+    callback remove-download(string);
+    callback delete-download-file(string);
+    callback clear-finished-downloads();
+    callback pause-all-downloads();
+    callback resume-all-downloads();
+    callback set-download-filter(string);
     callback open-download-folder(string);
     callback play-local-file(string);
     callback save-server(string, string, string, string, string, string, string, string, string);

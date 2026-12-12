@@ -29,11 +29,13 @@ pub struct DownloadTask {
     pub dest_path: PathBuf,
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
+    pub speed_bps: u64,
     pub status: DownloadStatus,
     pub cancel_flag: Arc<AtomicBool>,
     pub pause_flag: Arc<AtomicBool>,
     pub item: MediaItem,
     pub server: ServerConfig,
+    pub can_retry: bool,
 }
 
 #[derive(Clone)]
@@ -95,9 +97,213 @@ impl DownloadManager {
     pub fn pause(&self, id: &str) {
         if let Some(task) = self.tasks.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
             task.pause_flag.store(true, Ordering::Relaxed);
+            task.speed_bps = 0;
             if task.status == DownloadStatus::Queued {
                 task.status = DownloadStatus::Paused;
             }
+        }
+    }
+
+    pub fn pause_all(&self) {
+        let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+        for task in tasks.values_mut() {
+            if matches!(task.status, DownloadStatus::Downloading | DownloadStatus::Queued) {
+                task.pause_flag.store(true, Ordering::Relaxed);
+                task.speed_bps = 0;
+                if task.status == DownloadStatus::Queued {
+                    task.status = DownloadStatus::Paused;
+                }
+            }
+        }
+    }
+
+    pub fn resume_all<F>(&self, on_update: F)
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        let paused_ids: Vec<String> = {
+            let tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+            tasks
+                .values()
+                .filter(|t| t.can_retry && t.status == DownloadStatus::Paused)
+                .map(|t| t.id.clone())
+                .collect()
+        };
+        let cb = Arc::new(on_update);
+        for id in paused_ids {
+            let cb_c = cb.clone();
+            self.resume(&id, move || cb_c());
+        }
+    }
+
+    pub fn remove_entry(&self, id: &str) {
+        let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = tasks.remove(id) {
+            t.cancel_flag.store(true, Ordering::Relaxed);
+        }
+        drop(tasks);
+        let mut order = self.order.lock().unwrap_or_else(|e| e.into_inner());
+        order.retain(|x| x != id);
+    }
+
+    pub fn delete_file_and_remove(&self, id: &str) -> Result<()> {
+        let dest = {
+            let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+            let dest = tasks.get(id).map(|t| {
+                t.cancel_flag.store(true, Ordering::Relaxed);
+                t.dest_path.clone()
+            });
+            tasks.remove(id);
+            dest
+        };
+        {
+            let mut order = self.order.lock().unwrap_or_else(|e| e.into_inner());
+            order.retain(|x| x != id);
+        }
+        if let Some(path) = dest {
+            if path.exists() {
+                std::fs::remove_file(&path)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn clear_finished(&self) {
+        let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+        let finished_ids: Vec<String> = tasks
+            .values()
+            .filter(|t| {
+                matches!(
+                    t.status,
+                    DownloadStatus::Completed
+                        | DownloadStatus::Cancelled
+                        | DownloadStatus::Failed(_)
+                )
+            })
+            .map(|t| t.id.clone())
+            .collect();
+        for id in &finished_ids {
+            tasks.remove(id);
+        }
+        drop(tasks);
+        let mut order = self.order.lock().unwrap_or_else(|e| e.into_inner());
+        order.retain(|id| !finished_ids.contains(id));
+    }
+
+    /// Scans the configured download folder on startup so previously downloaded
+    /// offline videos appear in the Downloads tab across restarts.
+    pub fn load_existing_folder(&self, download_dir: &Path) {
+        let Ok(entries) = std::fs::read_dir(download_dir) else {
+            return;
+        };
+        const VIDEO_EXTS: &[&str] = &[
+            "mp4", "mkv", "avi", "mov", "webm", "m4v", "ts", "wmv", "flv", "mpg", "mpeg",
+        ];
+
+        let mut found: Vec<(std::time::SystemTime, PathBuf, String, u64)> = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_lowercase())
+                .unwrap_or_default();
+            if !VIDEO_EXTS.contains(&ext.as_str()) {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.len() == 0 {
+                continue;
+            }
+            let file_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("video")
+                .to_string();
+            let modified = meta
+                .modified()
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            found.push((modified, path, file_name, meta.len()));
+        }
+        // Oldest first so newest ends up at the top when list_tasks() reverses order
+        found.sort_by_key(|(m, _, _, _)| *m);
+
+        let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+        let mut order = self.order.lock().unwrap_or_else(|e| e.into_inner());
+
+        for (_, path, file_name, size) in found {
+            let id = format!("local:{file_name}");
+            if tasks.contains_key(&id)
+                || tasks.values().any(|t| t.dest_path == path)
+            {
+                continue;
+            }
+            let title = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&file_name)
+                .replace('.', " ");
+            let dummy_item = MediaItem {
+                id: id.clone(),
+                server_id: String::new(),
+                server_name: "Offline".to_string(),
+                remote_path: String::new(),
+                file_name: file_name.clone(),
+                size_bytes: size,
+                extension: path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_string(),
+                kind: crate::models::MediaKind::Movie,
+                category: crate::models::MediaCategory::Auto,
+                title: title.clone(),
+                year: None,
+                season: None,
+                episode: None,
+                quality: None,
+                tmdb_key: None,
+                sidecar_subtitle_path: None,
+                added_ts: 0,
+            };
+            let dummy_server = ServerConfig {
+                id: String::new(),
+                name: "Offline".to_string(),
+                kind: ServerKind::HttpIndex,
+                host_or_url: String::new(),
+                port: None,
+                username: None,
+                password: None,
+                root_path: "/".to_string(),
+                exclude_folders: String::new(),
+                enabled: false,
+                last_indexed_ts: None,
+                item_count: 0,
+            };
+            order.push(id.clone());
+            tasks.insert(
+                id.clone(),
+                DownloadTask {
+                    id,
+                    title,
+                    file_name,
+                    dest_path: path,
+                    downloaded_bytes: size,
+                    total_bytes: size,
+                    speed_bps: 0,
+                    status: DownloadStatus::Completed,
+                    cancel_flag: Arc::new(AtomicBool::new(false)),
+                    pause_flag: Arc::new(AtomicBool::new(false)),
+                    item: dummy_item,
+                    server: dummy_server,
+                    can_retry: false,
+                },
+            );
         }
     }
 
@@ -108,16 +314,21 @@ impl DownloadManager {
         let maybe = {
             let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(t) = tasks.get_mut(id) {
-                t.pause_flag.store(false, Ordering::Relaxed);
-                t.cancel_flag.store(false, Ordering::Relaxed);
-                t.status = DownloadStatus::Queued;
-                Some((
-                    t.item.clone(),
-                    t.server.clone(),
-                    t.dest_path.clone(),
-                    t.cancel_flag.clone(),
-                    t.pause_flag.clone(),
-                ))
+                if !t.can_retry {
+                    None
+                } else {
+                    t.pause_flag.store(false, Ordering::Relaxed);
+                    t.cancel_flag.store(false, Ordering::Relaxed);
+                    t.speed_bps = 0;
+                    t.status = DownloadStatus::Queued;
+                    Some((
+                        t.item.clone(),
+                        t.server.clone(),
+                        t.dest_path.clone(),
+                        t.cancel_flag.clone(),
+                        t.pause_flag.clone(),
+                    ))
+                }
             } else {
                 None
             }
@@ -174,11 +385,13 @@ impl DownloadManager {
                     dest_path: dest_path.clone(),
                     downloaded_bytes: 0,
                     total_bytes: item.size_bytes,
+                    speed_bps: 0,
                     status: DownloadStatus::Queued,
                     cancel_flag: cancel_flag.clone(),
                     pause_flag: pause_flag.clone(),
                     item: item.clone(),
                     server: server.clone(),
+                    can_retry: true,
                 },
             );
         }
@@ -244,9 +457,10 @@ impl DownloadManager {
                 cancel_flag.clone(),
                 pause_flag.clone(),
                 limit_ref,
-                |downloaded, total| {
+                |downloaded, total, speed_bps| {
                     if let Some(t) = tasks_map.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&id) {
                         t.downloaded_bytes = downloaded;
+                        t.speed_bps = speed_bps;
                         if total > 0 {
                             t.total_bytes = total;
                         }
@@ -265,6 +479,7 @@ impl DownloadManager {
             {
                 let mut tasks = tasks_map.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(t) = tasks.get_mut(&id) {
+                    t.speed_bps = 0;
                     t.status = match res {
                         Ok(()) => DownloadStatus::Completed,
                         Err(_) if was_cancelled => DownloadStatus::Cancelled,
@@ -310,7 +525,7 @@ async fn run_download<P>(
     mut on_progress: P,
 ) -> Result<()>
 where
-    P: FnMut(u64, u64),
+    P: FnMut(u64, u64, u64),
 {
     let mut throttle_window = Instant::now();
     let mut throttle_bytes: u64 = 0;
@@ -324,6 +539,7 @@ where
         .unwrap_or(0);
 
     let mut downloaded = existing_len;
+    let mut last_report_bytes = existing_len;
     let mut last_report_at = Instant::now();
 
     match server.kind {
@@ -350,6 +566,7 @@ where
                     .await?
             } else {
                 downloaded = 0;
+                last_report_bytes = 0;
                 tokio::fs::File::create(dest).await?
             };
 
@@ -374,13 +591,17 @@ where
                 file.write_all(&bytes).await?;
                 downloaded += bytes.len() as u64;
                 throttle_download(bytes.len() as u64, &speed_limit_mbps, &mut throttle_window, &mut throttle_bytes).await;
-                if last_report_at.elapsed() >= Duration::from_millis(200) {
+                let elapsed = last_report_at.elapsed();
+                if elapsed >= Duration::from_millis(250) {
+                    let delta = downloaded.saturating_sub(last_report_bytes);
+                    let bps = ((delta as f64) / elapsed.as_secs_f64().max(0.001)) as u64;
+                    last_report_bytes = downloaded;
                     last_report_at = Instant::now();
-                    on_progress(downloaded, total);
+                    on_progress(downloaded, total, bps);
                 }
             }
             file.flush().await?;
-            on_progress(downloaded, total);
+            on_progress(downloaded, total, 0);
         }
         ServerKind::Ftp => {
             let ftp_src = FtpSource::new(server.clone());
@@ -399,6 +620,7 @@ where
                     .await?
             } else {
                 downloaded = 0;
+                last_report_bytes = 0;
                 tokio::fs::File::create(dest).await?
             };
 
@@ -419,13 +641,17 @@ where
                 file.write_all(&buf[..n]).await?;
                 downloaded += n as u64;
                 throttle_download(n as u64, &speed_limit_mbps, &mut throttle_window, &mut throttle_bytes).await;
-                if last_report_at.elapsed() >= Duration::from_millis(200) {
+                let elapsed = last_report_at.elapsed();
+                if elapsed >= Duration::from_millis(250) {
+                    let delta = downloaded.saturating_sub(last_report_bytes);
+                    let bps = ((delta as f64) / elapsed.as_secs_f64().max(0.001)) as u64;
+                    last_report_bytes = downloaded;
                     last_report_at = Instant::now();
-                    on_progress(downloaded, total);
+                    on_progress(downloaded, total, bps);
                 }
             }
             file.flush().await?;
-            on_progress(downloaded, total);
+            on_progress(downloaded, total, 0);
         }
     }
 

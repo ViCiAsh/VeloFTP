@@ -160,6 +160,29 @@ fn main() -> Result<(), Box<dyn Error>> {
         download_mgr.set_speed_limit_mbps(settings.download_speed_limit_mbps.max(0) as u64);
         state.set_detected_player("Detecting...".into());
 
+        // Load previously downloaded offline videos from the Settings download folder
+        {
+            let dl_dir = PathBuf::from(&settings.download_dir);
+            let dl_mgr_init = download_mgr.clone();
+            let ui_w_dl = ui.as_weak();
+            let done_init = completed_dl_toasts.clone();
+            let epoch_init = toast_epoch.clone();
+            rt.spawn_blocking(move || {
+                dl_mgr_init.load_existing_folder(&dl_dir);
+                // Pre-mark existing offline files as already notified so they don't fire toasts on boot
+                for t in dl_mgr_init.list_tasks() {
+                    if t.status == DownloadStatus::Completed {
+                        done_init.lock().unwrap_or_else(|e| e.into_inner()).insert(t.id);
+                    }
+                }
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w_dl.upgrade() {
+                        refresh_downloads(&ui, &dl_mgr_init, &done_init, &epoch_init);
+                    }
+                });
+            });
+        }
+
         let ui_w_init = ui.as_weak();
         let configured_p = settings.player_path.clone();
         rt.spawn_blocking(move || {
@@ -1497,6 +1520,101 @@ fn main() -> Result<(), Box<dyn Error>> {
         let epoch_c = toast_epoch.clone();
         actions.on_cancel_download(move |id| {
             dl_mgr.cancel(id.as_str());
+            if let Some(ui) = ui_weak.upgrade() {
+                refresh_downloads(&ui, &dl_mgr, &done_set, &epoch_c);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let dl_mgr = download_mgr.clone();
+        let done_set = completed_dl_toasts.clone();
+        let epoch_c = toast_epoch.clone();
+        actions.on_remove_download(move |id| {
+            dl_mgr.remove_entry(id.as_str());
+            if let Some(ui) = ui_weak.upgrade() {
+                refresh_downloads(&ui, &dl_mgr, &done_set, &epoch_c);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let dl_mgr = download_mgr.clone();
+        let done_set = completed_dl_toasts.clone();
+        let epoch_c = toast_epoch.clone();
+        actions.on_delete_download_file(move |id| {
+            let res = dl_mgr.delete_file_and_remove(id.as_str());
+            if let Some(ui) = ui_weak.upgrade() {
+                match res {
+                    Ok(()) => ui
+                        .global::<AppState>()
+                        .set_status_banner("Deleted downloaded file".into()),
+                    Err(e) => ui
+                        .global::<AppState>()
+                        .set_status_banner(format!("Delete failed: {e}").into()),
+                }
+                refresh_downloads(&ui, &dl_mgr, &done_set, &epoch_c);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let dl_mgr = download_mgr.clone();
+        let done_set = completed_dl_toasts.clone();
+        let epoch_c = toast_epoch.clone();
+        actions.on_clear_finished_downloads(move || {
+            dl_mgr.clear_finished();
+            if let Some(ui) = ui_weak.upgrade() {
+                refresh_downloads(&ui, &dl_mgr, &done_set, &epoch_c);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let dl_mgr = download_mgr.clone();
+        let done_set = completed_dl_toasts.clone();
+        let epoch_c = toast_epoch.clone();
+        actions.on_pause_all_downloads(move || {
+            dl_mgr.pause_all();
+            if let Some(ui) = ui_weak.upgrade() {
+                refresh_downloads(&ui, &dl_mgr, &done_set, &epoch_c);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let dl_mgr = download_mgr.clone();
+        let done_set = completed_dl_toasts.clone();
+        let epoch_c = toast_epoch.clone();
+        let rt_c = rt.clone();
+        actions.on_resume_all_downloads(move || {
+            let ui_w = ui_weak.clone();
+            let mgr_c = dl_mgr.clone();
+            let done_cb = done_set.clone();
+            let epoch_cb = epoch_c.clone();
+            let _guard = rt_c.enter();
+            dl_mgr.resume_all(move || {
+                let ui_w2 = ui_w.clone();
+                let mgr_c2 = mgr_c.clone();
+                let done_c2 = done_cb.clone();
+                let ep2 = epoch_cb.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w2.upgrade() {
+                        refresh_downloads(&ui, &mgr_c2, &done_c2, &ep2);
+                    }
+                });
+            });
+            if let Some(ui) = ui_weak.upgrade() {
+                refresh_downloads(&ui, &dl_mgr, &done_set, &epoch_c);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let dl_mgr = download_mgr.clone();
+        let done_set = completed_dl_toasts.clone();
+        let epoch_c = toast_epoch.clone();
+        actions.on_set_download_filter(move |_filter| {
             if let Some(ui) = ui_weak.upgrade() {
                 refresh_downloads(&ui, &dl_mgr, &done_set, &epoch_c);
             }
@@ -3901,54 +4019,123 @@ fn refresh_downloads(
     let tasks = mgr.list_tasks();
     let mut newly_completed: Option<String> = None;
 
-    let list: Vec<DownloadItemData> = tasks
-        .into_iter()
-        .map(|t| {
-            let progress = if t.total_bytes > 0 {
-                t.downloaded_bytes as f32 / t.total_bytes as f32
-            } else {
-                0.0
-            };
-            let size_text = if t.total_bytes > 0 {
-                format!(
-                    "{} / {}",
-                    format_bytes(t.downloaded_bytes),
-                    format_bytes(t.total_bytes)
-                )
-            } else {
-                format_bytes(t.downloaded_bytes)
-            };
-            let (status, is_downloading, is_paused, is_completed) = match t.status {
-                DownloadStatus::Queued => ("Queued".to_string(), true, false, false),
-                DownloadStatus::Downloading => {
-                    (format!("{:.0}%", progress * 100.0), true, false, false)
-                }
-                DownloadStatus::Paused => ("Paused".to_string(), false, true, false),
-                DownloadStatus::Completed => {
-                    if completed_toasts.lock().unwrap_or_else(|e| e.into_inner()).insert(t.id.clone()) {
-                        newly_completed = Some(t.title.clone());
-                    }
-                    ("Completed".to_string(), false, false, true)
-                }
-                DownloadStatus::Cancelled => ("Cancelled".to_string(), false, false, false),
-                DownloadStatus::Failed(e) => (format!("Failed: {e}"), false, true, false),
-            };
-            DownloadItemData {
-                id: t.id.into(),
-                title: t.title.into(),
-                file_name: t.file_name.into(),
-                progress,
-                size_text: size_text.into(),
-                status: status.into(),
-                is_downloading,
-                is_paused,
-                is_completed,
-                dest_path: t.dest_path.to_string_lossy().to_string().into(),
-            }
-        })
-        .collect();
-
     let state = ui.global::<AppState>();
+    let active_filter = state.get_dl_filter().to_string();
+
+    let mut active_count: i32 = 0;
+    let mut paused_count: i32 = 0;
+    let mut completed_count: i32 = 0;
+    let mut completed_bytes: u64 = 0;
+
+    let mut list: Vec<DownloadItemData> = Vec::with_capacity(tasks.len());
+    for t in tasks {
+        let progress = if t.total_bytes > 0 {
+            t.downloaded_bytes as f32 / t.total_bytes as f32
+        } else {
+            0.0
+        };
+        let size_text = if t.total_bytes > 0 && t.status != DownloadStatus::Completed {
+            format!(
+                "{} / {}",
+                format_bytes(t.downloaded_bytes),
+                format_bytes(t.total_bytes)
+            )
+        } else {
+            format_bytes(t.downloaded_bytes.max(t.total_bytes))
+        };
+
+        let (speed_text, eta_text) =
+            if t.status == DownloadStatus::Downloading && t.speed_bps > 0 {
+                let speed = format!("{}/s", format_bytes(t.speed_bps));
+                let eta = if t.total_bytes > t.downloaded_bytes {
+                    let rem_secs = (t.total_bytes - t.downloaded_bytes) / t.speed_bps.max(1);
+                    if rem_secs >= 3600 {
+                        format!("~{}h {}m", rem_secs / 3600, (rem_secs % 3600) / 60)
+                    } else if rem_secs >= 60 {
+                        format!("~{}m {}s", rem_secs / 60, rem_secs % 60)
+                    } else {
+                        format!("~{}s", rem_secs.max(1))
+                    }
+                } else {
+                    "finishing".to_string()
+                };
+                (speed, eta)
+            } else {
+                (String::new(), String::new())
+            };
+
+        let (status, is_downloading, is_paused, is_completed, is_failed) = match &t.status {
+            DownloadStatus::Queued => {
+                active_count += 1;
+                ("Queued".to_string(), true, false, false, false)
+            }
+            DownloadStatus::Downloading => {
+                active_count += 1;
+                (
+                    format!("{:.0}%", progress * 100.0),
+                    true,
+                    false,
+                    false,
+                    false,
+                )
+            }
+            DownloadStatus::Paused => {
+                paused_count += 1;
+                ("Paused".to_string(), false, true, false, false)
+            }
+            DownloadStatus::Completed => {
+                completed_count += 1;
+                completed_bytes += t.downloaded_bytes.max(t.total_bytes);
+                if completed_toasts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(t.id.clone())
+                {
+                    newly_completed = Some(t.title.clone());
+                }
+                ("Completed".to_string(), false, false, true, false)
+            }
+            DownloadStatus::Cancelled => ("Cancelled".to_string(), false, false, false, true),
+            DownloadStatus::Failed(e) => (format!("Failed: {e}"), false, false, false, true),
+        };
+
+        let matches_filter = match active_filter.as_str() {
+            "Active" => is_downloading,
+            "Completed" => is_completed,
+            "Paused" => is_paused || is_failed,
+            _ => true,
+        };
+        if !matches_filter {
+            continue;
+        }
+
+        list.push(DownloadItemData {
+            id: t.id.into(),
+            title: t.title.into(),
+            file_name: t.file_name.into(),
+            progress,
+            size_text: size_text.into(),
+            speed_text: speed_text.into(),
+            eta_text: eta_text.into(),
+            status: status.into(),
+            is_downloading,
+            is_paused,
+            is_completed,
+            is_failed,
+            can_retry: t.can_retry,
+            dest_path: t.dest_path.to_string_lossy().to_string().into(),
+        });
+    }
+
+    state.set_dl_active_count(active_count);
+    state.set_dl_paused_count(paused_count);
+    state.set_dl_completed_count(completed_count);
+    state.set_dl_total_size_text(if completed_bytes > 0 {
+        format_bytes(completed_bytes).into()
+    } else {
+        "0 B".into()
+    });
+
     // Update the existing VecModel in place so Slint never destroys/recreates
     // active Pause/Cancel/Folder/Play buttons mid-click while downloads tick.
     let existing_model = state.get_downloads_list();
