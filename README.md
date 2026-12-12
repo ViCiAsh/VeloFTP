@@ -35,6 +35,9 @@ Add one or more servers, index them in the background into an embedded zero-SQL 
 ### Movies Library & Genre Filters
 ![VeloFTP Movies](git_assets/Movies.jpg)
 
+### Built-in Cinema Player
+![VeloFTP Player](git_assets/Player.jpg)
+
 ### Media Servers & Live Indexing
 ![VeloFTP Servers](git_assets/Servers.jpg)
 
