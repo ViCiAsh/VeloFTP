@@ -578,7 +578,7 @@ export component AppWindow inherits Window {
                         }
 
                         NavButton { label: "Servers"; badge: "\{AppState.servers-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/server.svg"); active: AppState.active-tab == 4 || AppState.active-tab == 10; clicked => { Actions.switch-tab(4); } }
-                        NavButton { label: "Downloads"; badge: "\{AppState.downloads-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/download.svg"); active: AppState.active-tab == 6; clicked => { Actions.switch-tab(6); } }
+                        NavButton { label: "Downloads"; badge: "\{AppState.dl-total-count}"; compact: root.compact-nav; icon: @image-url("assets/icons/download.svg"); active: AppState.active-tab == 6; clicked => { Actions.switch-tab(6); } }
                         NavButton { label: "Downloaded"; badge: "\{AppState.offline-total-count}"; compact: root.compact-nav; icon: @image-url("assets/icons/offline.svg"); active: AppState.active-tab == 12; clicked => { Actions.switch-tab(12); } }
                         NavButton { label: "Settings"; compact: root.compact-nav; icon: @image-url("assets/icons/settings.svg"); active: AppState.active-tab == 5; clicked => { Actions.switch-tab(5); } }
                         NavButton { label: "About"; compact: root.compact-nav; icon: @image-url("assets/icons/info.svg"); active: AppState.active-tab == 11; clicked => { Actions.switch-tab(11); } }
@@ -653,42 +653,49 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    if root.width >= 680px : Rectangle {
-                        private property <bool> any-active: AppState.is-crawling || AppState.is-tmdb-fetching || AppState.is-busy-task;
-                        height: 28px;
-                        border-radius: 14px;
-                        background: any-active ? Theme.accent-soft : transparent;
-                        border-width: any-active ? 1px : 0px;
-                        border-color: Theme.accent;
+                    if root.width >= 680px : VerticalLayout {
+                        alignment: center;
+                        max-width: 320px;
+                        min-width: 0px;
 
-                        HorizontalLayout {
-                            padding-left: any-active ? 10px : 0px;
-                            padding-right: any-active ? 10px : 0px;
-                            spacing: 7px;
+                        Rectangle {
+                            private property <bool> any-active: AppState.is-crawling || AppState.is-tmdb-fetching || AppState.is-busy-task;
+                            height: 28px;
+                            border-radius: 14px;
+                            background: any-active ? Theme.accent-soft : transparent;
+                            border-width: any-active ? 1px : 0px;
+                            border-color: Theme.accent;
 
-                            if any-active : VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 7px;
-                                    height: 7px;
-                                    border-radius: 3.5px;
-                                    background: AppState.crawl-paused ? #F59E0B : Theme.accent;
+                            HorizontalLayout {
+                                padding-left: any-active ? 10px : 0px;
+                                padding-right: any-active ? 10px : 0px;
+                                spacing: 7px;
+
+                                if any-active : VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 7px;
+                                        height: 7px;
+                                        border-radius: 3.5px;
+                                        background: AppState.crawl-paused ? #F59E0B : Theme.accent;
+                                    }
                                 }
-                            }
 
-                            Text {
-                                text: AppState.is-crawling
-                                    ? (AppState.crawl-paused ? "Paused · \{AppState.status-banner}" : AppState.status-banner)
-                                    : AppState.is-tmdb-fetching
-                                        ? AppState.tmdb-progress-text
-                                        : AppState.is-busy-task
-                                            ? AppState.busy-task-text
-                                            : AppState.status-banner;
-                                color: any-active ? Theme.text-primary : Theme.text-muted;
-                                font-size: 12px;
-                                font-weight: any-active ? 600 : 500;
-                                vertical-alignment: center;
-                                overflow: elide;
+                                Text {
+                                    text: AppState.is-crawling
+                                        ? (AppState.crawl-paused ? "Paused · \{AppState.status-banner}" : AppState.status-banner)
+                                        : AppState.is-tmdb-fetching
+                                            ? AppState.tmdb-progress-text
+                                            : AppState.is-busy-task
+                                                ? AppState.busy-task-text
+                                                : AppState.status-banner;
+                                    color: any-active ? Theme.text-primary : Theme.text-muted;
+                                    font-size: 12px;
+                                    font-weight: any-active ? 600 : 500;
+                                    vertical-alignment: center;
+                                    min-width: 0px;
+                                    overflow: elide;
+                                }
                             }
                         }
                     }
@@ -769,6 +776,7 @@ export component AppWindow inherits Window {
             // =====================================================
             if AppState.active-tab == 0 : ScrollView {
                 vertical-stretch: 1;
+                content-width: self.visible-width;
 
                 VerticalLayout {
                     alignment: start;
@@ -1234,13 +1242,16 @@ export component AppWindow inherits Window {
                                     vertical-alignment: center;
                                 }
 
-                                if !entry.is-dir : AppButton {
-                                    label: "Stream";
-                                    icon: @image-url("assets/icons/play.svg");
-                                    has-icon: true;
-                                    variant: "primary";
-                                    btn-height: 30px;
-                                    clicked => { Actions.browser-stream-file(entry.path, entry.name); }
+                                if !entry.is-dir : VerticalLayout {
+                                    alignment: center;
+                                    AppButton {
+                                        label: "Stream";
+                                        icon: @image-url("assets/icons/play.svg");
+                                        has-icon: true;
+                                        variant: "primary";
+                                        btn-height: 30px;
+                                        clicked => { Actions.browser-stream-file(entry.path, entry.name); }
+                                    }
                                 }
                             }
                         }
@@ -1766,9 +1777,8 @@ export component AppWindow inherits Window {
                                     }
                                 }
 
-                                HorizontalLayout {
+                                FlexboxLayout {
                                     spacing: 8px;
-                                    alignment: start;
 
                                     AppButton {
                                         label: AppState.is-tmdb-fetching ? "Fetching Posters..." : "Fetch Missing Posters";
@@ -1794,6 +1804,7 @@ export component AppWindow inherits Window {
                                         label: "Prune Orphans";
                                         variant: "secondary";
                                         btn-height: 34px;
+                                        enabled: !AppState.is-busy-task;
                                         clicked => { Actions.prune-orphan-media(); }
                                     }
 
@@ -1801,6 +1812,7 @@ export component AppWindow inherits Window {
                                         label: "Clear Posters";
                                         variant: "danger";
                                         btn-height: 34px;
+                                        enabled: !AppState.is-busy-task;
                                         clicked => { Actions.clear-poster-cache(); }
                                     }
                                 }
@@ -2114,7 +2126,25 @@ export component AppWindow inherits Window {
                                             enabled: !AppState.is-crawling;
                                             clicked => { Actions.index-server(srv.id); }
                                         }
-                                        AppButton { label: "Remove"; variant: "danger"; btn-height: 32px; clicked => { Actions.delete-server(srv.id); } }
+                                        AppButton {
+                                            label: "Remove";
+                                            variant: "danger";
+                                            btn-height: 32px;
+                                            enabled: !AppState.is-busy-task;
+                                            clicked => {
+                                                if root.editing-srv-id == srv.id {
+                                                    root.editing-srv-id = "";
+                                                    root.srv-name = "";
+                                                    root.srv-host = "";
+                                                    root.srv-port = "";
+                                                    root.srv-user = "";
+                                                    root.srv-pass = "";
+                                                    root.srv-root = "/";
+                                                    root.srv-excludes = "Games, Software, Samples, Extras";
+                                                }
+                                                Actions.delete-server(srv.id);
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -2281,65 +2311,72 @@ export component AppWindow inherits Window {
                                 }
                             }
 
-                            if dl.is-downloading : AppButton {
-                                label: "Pause";
-                                variant: "secondary";
-                                btn-height: 32px;
-                                clicked => { Actions.pause-download(dl.id); }
-                            }
+                            VerticalLayout {
+                                alignment: center;
+                                HorizontalLayout {
+                                    spacing: 8px;
 
-                            if dl.is-paused && dl.can-retry : AppButton {
-                                label: "Resume";
-                                variant: "primary";
-                                btn-height: 32px;
-                                clicked => { Actions.resume-download(dl.id); }
-                            }
+                                    if dl.is-downloading : AppButton {
+                                        label: "Pause";
+                                        variant: "secondary";
+                                        btn-height: 32px;
+                                        clicked => { Actions.pause-download(dl.id); }
+                                    }
 
-                            if dl.is-failed && dl.can-retry : AppButton {
-                                label: "Retry";
-                                variant: "primary";
-                                btn-height: 32px;
-                                clicked => { Actions.resume-download(dl.id); }
-                            }
+                                    if dl.is-paused && dl.can-retry : AppButton {
+                                        label: "Resume";
+                                        variant: "primary";
+                                        btn-height: 32px;
+                                        clicked => { Actions.resume-download(dl.id); }
+                                    }
 
-                            if dl.is-downloading || dl.is-paused : AppButton {
-                                label: "Cancel";
-                                variant: "danger";
-                                btn-height: 32px;
-                                clicked => { Actions.cancel-download(dl.id); }
-                            }
+                                    if dl.is-failed && dl.can-retry : AppButton {
+                                        label: "Retry";
+                                        variant: "primary";
+                                        btn-height: 32px;
+                                        clicked => { Actions.resume-download(dl.id); }
+                                    }
 
-                            if dl.is-completed : AppButton {
-                                label: "Play";
-                                icon: @image-url("assets/icons/play.svg");
-                                has-icon: true;
-                                variant: "primary";
-                                btn-height: 32px;
-                                clicked => { Actions.play-local-file(dl.dest-path); }
-                            }
+                                    if dl.is-downloading || dl.is-paused : AppButton {
+                                        label: "Cancel";
+                                        variant: "danger";
+                                        btn-height: 32px;
+                                        clicked => { Actions.cancel-download(dl.id); }
+                                    }
 
-                            if dl.is-completed : AppButton {
-                                icon: @image-url("assets/icons/folder.svg");
-                                has-icon: true;
-                                label: "Folder";
-                                variant: "secondary";
-                                btn-height: 32px;
-                                clicked => { Actions.open-download-folder(dl.dest-path); }
-                            }
+                                    if dl.is-completed : AppButton {
+                                        label: "Play";
+                                        icon: @image-url("assets/icons/play.svg");
+                                        has-icon: true;
+                                        variant: "primary";
+                                        btn-height: 32px;
+                                        clicked => { Actions.play-local-file(dl.dest-path); }
+                                    }
 
-                            if dl.is-completed || dl.is-paused : AppButton {
-                                label: "Delete";
-                                variant: "danger";
-                                btn-height: 32px;
-                                clicked => { Actions.delete-download-file(dl.id); }
-                            }
+                                    if dl.is-completed : AppButton {
+                                        icon: @image-url("assets/icons/folder.svg");
+                                        has-icon: true;
+                                        label: "Folder";
+                                        variant: "secondary";
+                                        btn-height: 32px;
+                                        clicked => { Actions.open-download-folder(dl.dest-path); }
+                                    }
 
-                            if !dl.is-downloading : AppButton {
-                                icon: @image-url("assets/icons/close.svg");
-                                has-icon: true;
-                                variant: "ghost";
-                                btn-height: 32px;
-                                clicked => { Actions.remove-download(dl.id); }
+                                    if dl.is-completed || dl.is-paused : AppButton {
+                                        label: "Delete";
+                                        variant: "danger";
+                                        btn-height: 32px;
+                                        clicked => { Actions.delete-download-file(dl.id); }
+                                    }
+
+                                    if !dl.is-downloading : AppButton {
+                                        icon: @image-url("assets/icons/close.svg");
+                                        has-icon: true;
+                                        variant: "ghost";
+                                        btn-height: 32px;
+                                        clicked => { Actions.remove-download(dl.id); }
+                                    }
+                                }
                             }
                         }
                     }
@@ -2572,41 +2609,43 @@ export component AppWindow inherits Window {
                             }
 
                             // Action Buttons
-                            HorizontalLayout {
+                            VerticalLayout {
                                 alignment: center;
-                                spacing: 6px;
+                                HorizontalLayout {
+                                    spacing: 6px;
 
-                                AppButton {
-                                    label: "Play";
-                                    icon: @image-url("assets/icons/play.svg");
-                                    has-icon: true;
-                                    variant: "primary";
-                                    btn-height: 34px;
-                                    clicked => { Actions.play-local-file(vid.path); }
-                                }
+                                    AppButton {
+                                        label: "Play";
+                                        icon: @image-url("assets/icons/play.svg");
+                                        has-icon: true;
+                                        variant: "primary";
+                                        btn-height: 34px;
+                                        clicked => { Actions.play-local-file(vid.path); }
+                                    }
 
-                                AppButton {
-                                    label: "External";
-                                    icon: @image-url("assets/icons/external.svg");
-                                    has-icon: true;
-                                    variant: "secondary";
-                                    btn-height: 34px;
-                                    clicked => { Actions.play-local-external(vid.path); }
-                                }
+                                    AppButton {
+                                        label: "External";
+                                        icon: @image-url("assets/icons/external.svg");
+                                        has-icon: true;
+                                        variant: "secondary";
+                                        btn-height: 34px;
+                                        clicked => { Actions.play-local-external(vid.path); }
+                                    }
 
-                                AppButton {
-                                    icon: @image-url("assets/icons/folder.svg");
-                                    has-icon: true;
-                                    variant: "ghost";
-                                    btn-height: 34px;
-                                    clicked => { Actions.open-download-folder(vid.path); }
-                                }
+                                    AppButton {
+                                        icon: @image-url("assets/icons/folder.svg");
+                                        has-icon: true;
+                                        variant: "ghost";
+                                        btn-height: 34px;
+                                        clicked => { Actions.open-download-folder(vid.path); }
+                                    }
 
-                                AppButton {
-                                    label: "Delete";
-                                    variant: "danger";
-                                    btn-height: 34px;
-                                    clicked => { Actions.delete-offline-file(vid.path); }
+                                    AppButton {
+                                        label: "Delete";
+                                        variant: "danger";
+                                        btn-height: 34px;
+                                        clicked => { Actions.delete-offline-file(vid.path); }
+                                    }
                                 }
                             }
                         }
@@ -3085,6 +3124,7 @@ export component AppWindow inherits Window {
             // =====================================================
             if AppState.active-tab == 11 : ScrollView {
                 vertical-stretch: 1;
+                content-width: self.visible-width;
 
                 VerticalLayout {
                     alignment: start;

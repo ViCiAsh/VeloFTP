@@ -198,18 +198,35 @@ fn parse_ftp_list_fallback(line: &str) -> Option<(String, bool, u64)> {
     }
     // DOS file format: "01-12-24  03:45PM         12345678 Movie Name.mkv"
     if trimmed.as_bytes().first().map(|b| b.is_ascii_digit()).unwrap_or(false) {
-        let mut iter = trimmed.split_whitespace();
-        let _date = iter.next()?;
-        let _time = iter.next()?;
-        if let Some(size_tok) = iter.next() {
-            if let Ok(sz) = size_tok.parse::<u64>() {
-                // Find the size token in the original line to preserve exact filename spaces
-                if let Some(pos) = trimmed.find(size_tok) {
-                    let name = trimmed[pos + size_tok.len()..].trim_start();
-                    if !name.is_empty() {
-                        return Some((name.to_string(), false, sz));
-                    }
-                }
+        let bytes = trimmed.as_bytes();
+        let mut i = 0usize;
+        let mut tok_idx = 0usize;
+        let mut size_val: Option<u64> = None;
+        let mut name_start: Option<usize> = None;
+        while i < bytes.len() {
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            if tok_idx == 3 {
+                name_start = Some(i);
+                break;
+            }
+            let start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if tok_idx == 2 {
+                size_val = trimmed[start..i].parse::<u64>().ok();
+            }
+            tok_idx += 1;
+        }
+        if let (Some(sz), Some(ns)) = (size_val, name_start) {
+            let name = trimmed[ns..].trim();
+            if !name.is_empty() {
+                return Some((name.to_string(), false, sz));
             }
         }
     }

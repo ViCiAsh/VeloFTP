@@ -85,6 +85,9 @@ export component PlayerView inherits Rectangle {
         height: 100%;
 
         capture-key-pressed(event) => {
+            if AppState.external-picker.open || AppState.onboarding-open {
+                return reject;
+            }
             if event.text == Key.Escape {
                 if AppState.player.locked {
                     AppState.player.hud-visible = !AppState.player.hud-visible;
@@ -102,7 +105,7 @@ export component PlayerView inherits Rectangle {
         }
 
         key-pressed(event) => {
-            if AppState.player.locked {
+            if AppState.external-picker.open || AppState.onboarding-open || AppState.player.locked || AppState.player.active-drawer != 0 {
                 return reject;
             }
             if event.text == " " || event.text == "k" || event.text == "K" {
@@ -321,7 +324,7 @@ export component PlayerView inherits Rectangle {
                 height: sub-lbl.preferred-height + 14px;
                 border-radius: 6px;
                 background: AppState.sub-bg-style == "Solid Black" ? #000000F2
-                    : AppState.sub-bg-style == "None" ? #00000038
+                    : AppState.sub-bg-style == "None" ? transparent
                     : #000000A8;
 
                 animate y { duration: 140ms; }
@@ -465,7 +468,7 @@ export component PlayerView inherits Rectangle {
                     }
                 }
 
-                if AppState.player.season-episodes.length > 1 : HudIconBtn {
+                if !AppState.player.pip-mode && root.width >= 560px && AppState.player.season-episodes.length > 1 : HudIconBtn {
                     icon: @image-url("../assets/icons/tv.svg");
                     label: root.width >= 820px ? "Episodes" : "";
                     active: AppState.player.active-drawer == 4;
@@ -485,7 +488,7 @@ export component PlayerView inherits Rectangle {
                     }
                 }
 
-                HudIconBtn {
+                if !AppState.player.pip-mode && root.width >= 600px : HudIconBtn {
                     icon: @image-url("../assets/icons/camera.svg");
                     clicked => {
                         key-scope.focus();
@@ -493,7 +496,7 @@ export component PlayerView inherits Rectangle {
                     }
                 }
 
-                HudIconBtn {
+                if !AppState.player.pip-mode && root.width >= 600px : HudIconBtn {
                     icon: @image-url("../assets/icons/pin.svg");
                     active: AppState.player.always-on-top;
                     clicked => {
@@ -502,7 +505,7 @@ export component PlayerView inherits Rectangle {
                     }
                 }
 
-                HudIconBtn {
+                if !AppState.player.pip-mode && root.width >= 560px : HudIconBtn {
                     icon: @image-url("../assets/icons/stereo3d.svg");
                     label: root.width >= 760px ? AppState.player.stereo-label : "";
                     active: AppState.player.stereo-mode != 0;
@@ -512,7 +515,7 @@ export component PlayerView inherits Rectangle {
                     }
                 }
 
-                HudIconBtn {
+                if !AppState.player.pip-mode && root.width >= 560px : HudIconBtn {
                     icon: @image-url("../assets/icons/audio-track.svg");
                     label: root.width >= 760px ? AppState.player.speed-label : "";
                     active: AppState.player.active-drawer == 2;
@@ -522,7 +525,7 @@ export component PlayerView inherits Rectangle {
                     }
                 }
 
-                HudIconBtn {
+                if !AppState.player.pip-mode && root.width >= 560px : HudIconBtn {
                     icon: @image-url("../assets/icons/subtitles.svg");
                     label: root.width >= 760px ? "CC" : "";
                     active: AppState.player.active-drawer == 1;
@@ -532,12 +535,12 @@ export component PlayerView inherits Rectangle {
                     }
                 }
 
-                if AppState.player.media-id != "" : HudIconBtn {
+                if !AppState.player.pip-mode && root.width >= 560px && AppState.player.media-id != "" : HudIconBtn {
                     icon: @image-url("../assets/icons/external.svg");
                     clicked => { Actions.open-external-picker(AppState.player.media-id); }
                 }
 
-                HudIconBtn {
+                if !AppState.player.pip-mode && root.width >= 560px : HudIconBtn {
                     icon: @image-url("../assets/icons/settings.svg");
                     active: AppState.player.active-drawer == 3;
                     clicked => {
@@ -556,7 +559,7 @@ export component PlayerView inherits Rectangle {
             x: 0px;
             y: parent.height - self.height + (Theme.reduced-motion || show-hud ? 0px : 14px);
             width: 100%;
-            height: 116px;
+            height: AppState.player.pip-mode ? 96px : 116px;
             background: @linear-gradient(0deg, #000000EA 0%, #00000099 58%, transparent 100%);
             opacity: show-hud ? 1.0 : 0.0;
             visible: self.opacity > 0.01;
@@ -723,7 +726,7 @@ export component PlayerView inherits Rectangle {
                             }
                         }
 
-                        VerticalLayout {
+                        if !AppState.player.pip-mode && root.width >= 540px : VerticalLayout {
                             alignment: center;
                             width: root.width < 660px ? 68px : 104px;
 
@@ -760,7 +763,7 @@ export component PlayerView inherits Rectangle {
                         spacing: 10px;
                         alignment: center;
 
-                        if AppState.player.has-prev-episode : HudIconBtn {
+                        if AppState.player.has-prev-episode && !AppState.player.pip-mode && root.width >= 540px : HudIconBtn {
                             icon: @image-url("../assets/icons/prev.svg");
                             clicked => {
                                 key-scope.focus();
@@ -812,7 +815,7 @@ export component PlayerView inherits Rectangle {
                             }
                         }
 
-                        if AppState.player.has-next-episode : HudIconBtn {
+                        if AppState.player.has-next-episode && !AppState.player.pip-mode && root.width >= 540px : HudIconBtn {
                             icon: @image-url("../assets/icons/next.svg");
                             clicked => {
                                 key-scope.focus();
@@ -839,7 +842,7 @@ export component PlayerView inherits Rectangle {
                             }
                         }
 
-                        HudIconBtn {
+                        if !AppState.player.pip-mode && root.width >= 500px : HudIconBtn {
                             icon: @image-url("../assets/icons/lock.svg");
                             clicked => {
                                 AppState.player.active-drawer = 0;
@@ -1495,7 +1498,7 @@ export component PlayerView inherits Rectangle {
 
                     StyledToggle {
                         label: "Loop Video";
-                        checked: AppState.player.loop-enabled;
+                        checked <=> AppState.player.loop-enabled;
                         toggled => { Actions.player-toggle-loop(); }
                     }
 
@@ -1687,7 +1690,7 @@ export component PlayerView inherits Rectangle {
             background: #101018F2;
             border-width: 1px;
             border-color: Theme.accent.with-alpha(0.5);
-            opacity: AppState.player.up-next-visible && !AppState.player.locked ? 1.0 : 0.0;
+            opacity: AppState.player.up-next-visible && !AppState.player.locked && !drawer.drawer-open ? 1.0 : 0.0;
             visible: self.opacity > 0.01;
 
             animate opacity { duration: Theme.dur-normal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }

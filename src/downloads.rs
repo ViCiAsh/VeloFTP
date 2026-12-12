@@ -67,8 +67,9 @@ impl DownloadManager {
     }
 
     pub fn list_tasks(&self) -> Vec<DownloadTask> {
-        let order = self.order.lock().unwrap_or_else(|e| e.into_inner());
+        // Canonical lock order: tasks -> order (matches start_download to prevent AB-BA deadlock)
         let tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+        let order = self.order.lock().unwrap_or_else(|e| e.into_inner());
         order
             .iter()
             .rev()
@@ -326,11 +327,20 @@ impl DownloadManager {
             };
 
             if cancel_flag.load(Ordering::Relaxed) {
-                let mut tasks = tasks_map.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(t) = tasks.get_mut(&id) {
-                    t.status = DownloadStatus::Cancelled;
+                let should_remove_file = {
+                    let mut tasks = tasks_map.lock().unwrap_or_else(|e| e.into_inner());
+                    match tasks.get_mut(&id) {
+                        Some(t) if Arc::ptr_eq(&t.cancel_flag, &cancel_flag) => {
+                            t.status = DownloadStatus::Cancelled;
+                            true
+                        }
+                        None => true, // Entry was deleted via delete_file_and_remove while queued
+                        Some(_) => false, // Replaced by a newer worker for the same id
+                    }
+                };
+                if should_remove_file {
+                    let _ = tokio::fs::remove_file(&dest_path).await;
                 }
-                drop(tasks);
                 cb();
                 return;
             }
@@ -338,7 +348,9 @@ impl DownloadManager {
             if pause_flag.load(Ordering::Relaxed) {
                 let mut tasks = tasks_map.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(t) = tasks.get_mut(&id) {
-                    t.status = DownloadStatus::Paused;
+                    if Arc::ptr_eq(&t.cancel_flag, &cancel_flag) {
+                        t.status = DownloadStatus::Paused;
+                    }
                 }
                 drop(tasks);
                 cb();
@@ -348,7 +360,12 @@ impl DownloadManager {
             {
                 let mut tasks = tasks_map.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(t) = tasks.get_mut(&id) {
+                    if !Arc::ptr_eq(&t.cancel_flag, &cancel_flag) {
+                        return;
+                    }
                     t.status = DownloadStatus::Downloading;
+                } else {
+                    return;
                 }
             }
             cb();
@@ -362,10 +379,12 @@ impl DownloadManager {
                 limit_ref,
                 |downloaded, total, speed_bps| {
                     if let Some(t) = tasks_map.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&id) {
-                        t.downloaded_bytes = downloaded;
-                        t.speed_bps = speed_bps;
-                        if total > 0 {
-                            t.total_bytes = total;
+                        if Arc::ptr_eq(&t.cancel_flag, &cancel_flag) {
+                            t.downloaded_bytes = downloaded;
+                            t.speed_bps = speed_bps;
+                            if total > 0 {
+                                t.total_bytes = total;
+                            }
                         }
                     }
                     cb();
@@ -375,21 +394,25 @@ impl DownloadManager {
 
             let was_cancelled = res.is_err() && cancel_flag.load(Ordering::Relaxed);
             let was_paused = res.is_err() && pause_flag.load(Ordering::Relaxed) && !was_cancelled;
-            if was_cancelled {
-                let _ = tokio::fs::remove_file(&dest_path).await;
-            }
-
-            {
+            let is_still_owner_or_deleted = {
                 let mut tasks = tasks_map.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(t) = tasks.get_mut(&id) {
-                    t.speed_bps = 0;
-                    t.status = match res {
-                        Ok(()) => DownloadStatus::Completed,
-                        Err(_) if was_cancelled => DownloadStatus::Cancelled,
-                        Err(_) if was_paused => DownloadStatus::Paused,
-                        Err(e) => DownloadStatus::Failed(e.to_string()),
-                    };
+                match tasks.get_mut(&id) {
+                    Some(t) if Arc::ptr_eq(&t.cancel_flag, &cancel_flag) => {
+                        t.speed_bps = 0;
+                        t.status = match res {
+                            Ok(()) => DownloadStatus::Completed,
+                            Err(_) if was_cancelled => DownloadStatus::Cancelled,
+                            Err(_) if was_paused => DownloadStatus::Paused,
+                            Err(e) => DownloadStatus::Failed(e.to_string()),
+                        };
+                        true
+                    }
+                    None => true, // Entry was removed via delete_file_and_remove
+                    Some(_) => false, // Replaced by a newer worker — do NOT delete its file
                 }
+            };
+            if was_cancelled && is_still_owner_or_deleted {
+                let _ = tokio::fs::remove_file(&dest_path).await;
             }
             cb();
         });
@@ -530,6 +553,10 @@ where
                 Ok(s) if s > 0 => s as u64,
                 _ => item.size_bytes,
             };
+            if total > 0 && existing_len >= total {
+                on_progress(existing_len, total, 0);
+                return Ok(());
+            }
 
             let resumed = existing_len > 0 && ftp.resume_transfer(existing_len as usize).await.is_ok();
             let mut file = if resumed {
@@ -554,7 +581,11 @@ where
                     file.flush().await?;
                     return Err(anyhow!("Paused"));
                 }
-                let n = stream.read(&mut buf).await?;
+                let n = match tokio::time::timeout(Duration::from_secs(30), stream.read(&mut buf)).await {
+                    Ok(Ok(n)) => n,
+                    Ok(Err(e)) => return Err(e.into()),
+                    Err(_) => return Err(anyhow!("FTP download timed out waiting for data")),
+                };
                 if n == 0 {
                     break;
                 }

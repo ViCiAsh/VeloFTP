@@ -81,6 +81,7 @@ struct SessionState {
     sub_delay_secs: f64,
     sub_cues: Arc<Mutex<Vec<SubtitleCue>>>,
     sub_generation: Arc<AtomicU64>,
+    sub_child: Arc<Mutex<Option<Child>>>,
     chapters: Vec<ChapterMarker>,
     last_frame: Arc<Mutex<Option<(Vec<u8>, u32, u32)>>>,
     audio_samples_played: Arc<AtomicU64>,
@@ -130,6 +131,7 @@ impl BuiltinPlayer {
                 sub_delay_secs: 0.0,
                 sub_cues: Arc::new(Mutex::new(Vec::new())),
                 sub_generation: Arc::new(AtomicU64::new(0)),
+                sub_child: Arc::new(Mutex::new(None)),
                 chapters: Vec::new(),
                 last_frame: Arc::new(Mutex::new(None)),
                 audio_samples_played: Arc::new(AtomicU64::new(0)),
@@ -202,7 +204,7 @@ impl BuiltinPlayer {
                 .map(|t| t.id.clone())
                 .unwrap_or_else(|| "off".to_string());
 
-            let (cues_ref, sub_gen, my_sub_gen) = {
+            let (cues_ref, sub_gen, sub_child_ref, my_sub_gen, should_spawn_sub) = {
                 let mut st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
                 if st.generation != generation {
                     return;
@@ -218,10 +220,29 @@ impl BuiltinPlayer {
                 st.last_position_secs = start_at_secs.max(0.0);
                 st.audio_track_count = probe.audio_tracks.len();
                 st.chapters = probe.chapters.clone();
-                st.selected_sub_id = default_sub.clone();
-                st.sub_enabled = default_sub != "off";
-                let g = st.sub_generation.fetch_add(1, Ordering::Relaxed) + 1;
-                (st.sub_cues.clone(), st.sub_generation.clone(), g)
+                // Preserve an already-loaded local/offline sidecar subtitle (`file:...`)
+                let keep_local_sub = st.selected_sub_id.starts_with("file:");
+                if !keep_local_sub {
+                    st.selected_sub_id = default_sub.clone();
+                    st.sub_enabled = default_sub != "off";
+                    let g = st.sub_generation.fetch_add(1, Ordering::Relaxed) + 1;
+                    (
+                        st.sub_cues.clone(),
+                        st.sub_generation.clone(),
+                        st.sub_child.clone(),
+                        g,
+                        default_sub != "off",
+                    )
+                } else {
+                    let g = st.sub_generation.load(Ordering::Relaxed);
+                    (
+                        st.sub_cues.clone(),
+                        st.sub_generation.clone(),
+                        st.sub_child.clone(),
+                        g,
+                        false,
+                    )
+                }
             };
 
             (callbacks.on_tracks)(MediaTechInfo {
@@ -232,13 +253,14 @@ impl BuiltinPlayer {
                 chapters: probe.chapters,
             });
 
-            if default_sub != "off" {
+            if should_spawn_sub {
                 spawn_subtitle_loader(
                     url.clone(),
                     sidecar_sub_url,
                     default_sub,
                     cues_ref,
                     sub_gen,
+                    sub_child_ref,
                     my_sub_gen,
                 );
             }
@@ -381,17 +403,19 @@ impl BuiltinPlayer {
     }
 
     pub fn select_subtitle_track(&self, sub_id: &str) {
-        let (url, sidecar, cues_ref, sub_gen, my_sub_gen) = {
+        let (url, sidecar, cues_ref, sub_gen, sub_child_ref, my_sub_gen) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.selected_sub_id = sub_id.to_string();
             st.sub_enabled = sub_id != "off";
             st.sub_cues.lock().unwrap_or_else(|e| e.into_inner()).clear();
             let g = st.sub_generation.fetch_add(1, Ordering::Relaxed) + 1;
+            kill_sub_child(&st.sub_child);
             (
                 st.url.clone(),
                 st.sidecar_sub_url.clone(),
                 st.sub_cues.clone(),
                 st.sub_generation.clone(),
+                st.sub_child.clone(),
                 g,
             )
         };
@@ -402,6 +426,7 @@ impl BuiltinPlayer {
                 sub_id.to_string(),
                 cues_ref,
                 sub_gen,
+                sub_child_ref,
                 my_sub_gen,
             );
         }
@@ -418,15 +443,29 @@ impl BuiltinPlayer {
             .unwrap_or("External Subtitle")
             .to_string();
         let id = format!("file:{}", p.display());
-        let (cues_ref, sub_gen, my_sub_gen) = {
+        let (cues_ref, sub_gen, sub_child_ref, my_sub_gen) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.selected_sub_id = id.clone();
             st.sub_enabled = true;
             st.sub_cues.lock().unwrap_or_else(|e| e.into_inner()).clear();
             let g = st.sub_generation.fetch_add(1, Ordering::Relaxed) + 1;
-            (st.sub_cues.clone(), st.sub_generation.clone(), g)
+            kill_sub_child(&st.sub_child);
+            (
+                st.sub_cues.clone(),
+                st.sub_generation.clone(),
+                st.sub_child.clone(),
+                g,
+            )
         };
-        spawn_subtitle_loader(String::new(), None, id, cues_ref, sub_gen, my_sub_gen);
+        spawn_subtitle_loader(
+            String::new(),
+            None,
+            id,
+            cues_ref,
+            sub_gen,
+            sub_child_ref,
+            my_sub_gen,
+        );
         Ok(label)
     }
 
@@ -513,7 +552,15 @@ impl BuiltinPlayer {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.generation += 1;
         st.sub_generation.fetch_add(1, Ordering::Relaxed);
+        kill_sub_child(&st.sub_child);
         kill_children(&mut st);
+    }
+}
+
+fn kill_sub_child(sub_child: &Arc<Mutex<Option<Child>>>) {
+    if let Some(mut c) = sub_child.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = c.kill();
+        let _ = c.wait();
     }
 }
 
@@ -557,6 +604,7 @@ fn spawn_subtitle_loader(
     sub_id: String,
     cues_ref: Arc<Mutex<Vec<SubtitleCue>>>,
     sub_gen: Arc<AtomicU64>,
+    sub_child_ref: Arc<Mutex<Option<Child>>>,
     my_sub_gen: u64,
 ) {
     std::thread::spawn(move || {
@@ -604,6 +652,18 @@ fn spawn_subtitle_loader(
             let _ = child.wait();
             return;
         };
+        {
+            let mut slot = sub_child_ref.lock().unwrap_or_else(|e| e.into_inner());
+            if sub_gen.load(Ordering::Relaxed) != my_sub_gen {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            if let Some(mut prev) = slot.replace(child) {
+                let _ = prev.kill();
+                let _ = prev.wait();
+            }
+        }
 
         let mut reader = BufReader::new(stdout);
         let mut block = String::new();
@@ -611,8 +671,7 @@ fn spawn_subtitle_loader(
 
         loop {
             if sub_gen.load(Ordering::Relaxed) != my_sub_gen {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_sub_child(&sub_child_ref);
                 return;
             }
             line.clear();
@@ -639,7 +698,9 @@ fn spawn_subtitle_loader(
             let parsed = parse_subtitles(&block);
             insert_cues_sorted(&cues_ref, parsed);
         }
-        let _ = child.wait();
+        if sub_gen.load(Ordering::Relaxed) == my_sub_gen {
+            kill_sub_child(&sub_child_ref);
+        }
     });
 }
 
@@ -809,13 +870,30 @@ fn start_streams(
     .stdout(Stdio::piped())
     .stderr(Stdio::null());
 
-    let mut vchild = vcmd
-        .spawn()
-        .context("Failed to spawn ffmpeg. Ensure ffmpeg is bundled alongside veloftp.exe or installed on PATH.")?;
-    let mut vstdout = vchild
-        .stdout
-        .take()
-        .ok_or_else(|| anyhow!("Missing ffmpeg video stdout"))?;
+    let mut vchild = match vcmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let mut st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if st.generation == generation {
+                kill_children(&mut st);
+            }
+            return Err(e).context(
+                "Failed to spawn ffmpeg. Ensure ffmpeg is bundled alongside veloftp.exe or installed on PATH.",
+            );
+        }
+    };
+    let mut vstdout = match vchild.stdout.take() {
+        Some(s) => s,
+        None => {
+            let _ = vchild.kill();
+            let _ = vchild.wait();
+            let mut st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if st.generation == generation {
+                kill_children(&mut st);
+            }
+            return Err(anyhow!("Missing ffmpeg video stdout"));
+        }
+    };
 
     {
         let mut st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
@@ -835,6 +913,7 @@ fn start_streams(
     let wall_start = Instant::now();
     let mut paused_accum = Duration::ZERO;
     let mut last_progress = Instant::now();
+    let mut consecutive_drops: u32 = 0;
 
     loop {
         if state_arc.lock().unwrap_or_else(|e| e.into_inner()).generation != generation {
@@ -874,14 +953,22 @@ fn start_streams(
 
         let ahead_media = frame_media_pts - media_clock;
         let ahead_wall = ahead_media / speed;
-        if ahead_wall > 0.004 && ahead_wall < 2.0 {
+        let drop_frame = if ahead_wall > 0.004 && ahead_wall < 2.0 {
             std::thread::sleep(Duration::from_secs_f64(ahead_wall));
-        } else if ahead_wall < -0.15 {
-            continue;
-        }
+            consecutive_drops = 0;
+            false
+        } else if ahead_wall < -0.15 && consecutive_drops < 4 {
+            consecutive_drops += 1;
+            true
+        } else {
+            consecutive_drops = 0;
+            false
+        };
 
-        let pixel_buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(&buf, width, height);
-        (callbacks.on_frame)(pixel_buf);
+        if !drop_frame {
+            let pixel_buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(&buf, width, height);
+            (callbacks.on_frame)(pixel_buf);
+        }
 
         if last_progress.elapsed() >= Duration::from_millis(120) {
             last_progress = Instant::now();
@@ -919,19 +1006,19 @@ fn start_streams(
         }
     }
 
-    let should_loop = {
+    let (same_gen, should_loop) = {
         let mut st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
-        let lp = st.generation == generation && st.loop_playback;
-        if lp {
+        let same = st.generation == generation;
+        if same {
             kill_children(&mut st);
         }
-        lp
+        (same, same && st.loop_playback)
     };
 
     if should_loop {
         seek_secs = 0.0;
         continue 'restart;
-    } else if state_arc.lock().unwrap_or_else(|e| e.into_inner()).generation == generation {
+    } else if same_gen {
         (callbacks.on_ended)();
     }
 

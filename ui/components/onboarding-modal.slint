@@ -139,18 +139,20 @@ export component OnboardingModal inherits Rectangle {
                 }
 
                 // Step indicator bars
-                HorizontalLayout {
-                    spacing: 6px;
+                VerticalLayout {
                     alignment: center;
+                    HorizontalLayout {
+                        spacing: 6px;
 
-                    for idx in [0, 1, 2] : Rectangle {
-                        width: root.step == idx ? 26px : 10px;
-                        height: 5px;
-                        border-radius: 3px;
-                        background: root.step >= idx ? Theme.accent : Theme.border-strong;
+                        for idx in [0, 1, 2] : Rectangle {
+                            width: root.step == idx ? 26px : 10px;
+                            height: 5px;
+                            border-radius: 3px;
+                            background: root.step >= idx ? Theme.accent : Theme.border-strong;
 
-                        animate width { duration: Theme.dur-fast; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
-                        animate background { duration: Theme.dur-fast; easing: ease-out; }
+                            animate width { duration: Theme.dur-fast; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+                            animate background { duration: Theme.dur-fast; easing: ease-out; }
+                        }
                     }
                 }
             }
@@ -210,7 +212,7 @@ export component OnboardingModal inherits Rectangle {
                         font-weight: 600;
                     }
 
-                    HorizontalLayout {
+                    FlexboxLayout {
                         spacing: 8px;
                         for preset-name in ["Midnight Cinema", "VeloFTP Studio", "AMOLED Pitch", "Daylight Frost"] : ChoicePill {
                             label: preset-name;
@@ -372,8 +374,7 @@ export component OnboardingModal inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
                                 StyledToggle {
-                                    checked: AppState.start-at-startup;
-                                    toggled(v) => { AppState.start-at-startup = v; }
+                                    checked <=> AppState.start-at-startup;
                                 }
                             }
                         }
@@ -403,8 +404,7 @@ export component OnboardingModal inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
                                 StyledToggle {
-                                    checked: AppState.close-to-tray;
-                                    toggled(v) => { AppState.close-to-tray = v; }
+                                    checked <=> AppState.close-to-tray;
                                 }
                             }
                         }

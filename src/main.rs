@@ -244,8 +244,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         let bp_c = builtin_player.clone();
         let storage_c = storage.clone();
         let deadline_c = sleep_deadline.clone();
-        let end_ep_c = sleep_end_of_ep.clone();
-        let cancel_un_c = up_next_cancelled.clone();
         hud_timer.start(TimerMode::Repeated, Duration::from_millis(500), move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             let state = ui.global::<AppState>();
@@ -268,12 +266,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                     false
                 }
             };
-            if sleep_hit && !p.paused {
-                let paused = bp_c.toggle_pause();
-                p.paused = paused;
-                p.hud_visible = true;
+            if sleep_hit {
+                if !p.paused {
+                    let paused = bp_c.toggle_pause();
+                    p.paused = paused;
+                    p.hud_visible = true;
+                    p.status_text = "Sleep timer paused playback".into();
+                }
                 p.sleep_timer_label = "Off".into();
-                p.status_text = "Sleep timer paused playback".into();
                 state.set_player(p);
                 return;
             }
@@ -283,8 +283,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             if p.has_next_episode
                 && !p.media_id.is_empty()
                 && state.get_autoplay_next()
-                && !end_ep_c.load(Ordering::Relaxed)
-                && !cancel_un_c.load(Ordering::Relaxed)
+                && !SLEEP_END_OF_EP.load(Ordering::Relaxed)
+                && !UP_NEXT_CANCELLED.load(Ordering::Relaxed)
                 && p.duration_secs > 60.0
                 && remaining <= 15.0
                 && remaining > 0.4
@@ -300,23 +300,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                     p.up_next_countdown = remaining.ceil() as i32;
                     state.set_player(p.clone());
                 }
-            } else if p.up_next_visible && (remaining > 16.0 || cancel_un_c.load(Ordering::Relaxed)) {
+            } else if p.up_next_visible
+                && (remaining > 16.0 || UP_NEXT_CANCELLED.load(Ordering::Relaxed))
+            {
                 p.up_next_visible = false;
                 state.set_player(p.clone());
             }
 
-            // 3. Auto-hide HUD while playing
-            if p.locked {
-                return;
-            }
-            if p.paused {
+            // 3. Auto-hide HUD while playing (including Unlock pill in Locked Mode)
+            if p.paused && !p.locked {
                 if !p.hud_visible {
                     p.hud_visible = true;
                     state.set_player(p);
                 }
                 return;
             }
-            if p.active_drawer == 0
+            if (p.locked || p.active_drawer == 0)
                 && p.hud_visible
                 && activity.lock().unwrap_or_else(|e| e.into_inner()).elapsed() >= Duration::from_secs(3)
             {
@@ -710,6 +709,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         actions.on_close_detail(move || {
+            DETAIL_OPEN_EPOCH.fetch_add(1, Ordering::SeqCst);
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut detail = ui.global::<AppState>().get_detail();
             detail.open = false;
@@ -1725,11 +1725,24 @@ fn main() -> Result<(), Box<dyn Error>> {
                     if let Ok(Some(meta)) = storage_bg.get_tmdb(&key_s) {
                         if meta.tmdb_id > 0 {
                             let media_type = if key_s.starts_with("tv:") { "tv" } else { "movie" };
-                            let url = format!(
-                                "https://api.themoviedb.org/3/{media_type}/{}/videos?api_key={api_key}",
-                                meta.tmdb_id
-                            );
-                            if let Ok(resp) = reqwest::Client::new().get(&url).send().await {
+                            let client = reqwest::Client::builder()
+                                .timeout(Duration::from_secs(10))
+                                .build()
+                                .unwrap_or_else(|_| reqwest::Client::new());
+                            let req = if api_key.len() > 40 {
+                                let url = format!(
+                                    "https://api.themoviedb.org/3/{media_type}/{}/videos",
+                                    meta.tmdb_id
+                                );
+                                client.get(&url).bearer_auth(&api_key)
+                            } else {
+                                let url = format!(
+                                    "https://api.themoviedb.org/3/{media_type}/{}/videos?api_key={api_key}",
+                                    meta.tmdb_id
+                                );
+                                client.get(&url)
+                            };
+                            if let Ok(resp) = req.send().await {
                                 if let Ok(v) = resp.json::<serde_json::Value>().await {
                                     if let Some(arr) = v.get("results").and_then(|r| r.as_array()) {
                                         let yt_key = arr
@@ -1857,12 +1870,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         let storage_c = storage.clone();
         let health_c = server_health.clone();
         let discord_imp = discord_rpc.clone();
+        let bp_imp = builtin_player.clone();
+        let dl_imp = download_mgr.clone();
         let rt_c = rt.clone();
         actions.on_import_full_backup(move || {
             let ui_w = ui_weak.clone();
             let storage_bg = storage_c.clone();
             let health_bg = health_c.clone();
             let discord_bg = discord_imp.clone();
+            let bp_bg = bp_imp.clone();
+            let dl_bg = dl_imp.clone();
             let rt_imp = rt_c.clone();
             rt_c.spawn_blocking(move || {
                 let Some(path) = rfd::FileDialog::new()
@@ -1945,6 +1962,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 st.set_hw_accel(restored.hw_accel);
                                 st.set_auto_sync_hours(restored.auto_sync_hours);
                                 st.set_download_speed_limit(restored.download_speed_limit_mbps);
+                                st.set_sub_font_size(restored.sub_font_size);
                                 st.set_sub_size_pct(restored.sub_size_pct.clamp(50, 250));
                                 st.set_sub_size_pct_text(
                                     restored.sub_size_pct.clamp(50, 250).to_string().into(),
@@ -1955,6 +1973,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 st.set_discord_rpc(restored.discord_rpc);
                                 st.set_preferred_audio_lang(restored.preferred_audio_lang.into());
                                 st.set_preferred_sub_lang(restored.preferred_sub_lang.into());
+                                let mut pstate = st.get_player();
+                                pstate.audio_preset = restored.audio_preset.into();
+                                st.set_player(pstate);
+                                bp_bg.set_hw_accel(restored.hw_accel);
+                                dl_bg.set_speed_limit_mbps(restored.download_speed_limit_mbps.max(0) as u64);
                                 discord_bg.set_enabled(restored.discord_rpc);
                                 let _ = tray_startup::set_windows_startup(restored.start_at_startup);
                                 st.set_status_banner(msg.into());
@@ -1984,6 +2007,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     state.set_win_maximized(true);
                     win.set_maximized(false);
                 }
+                pstate.pip_mode = false;
                 win.set_fullscreen(true);
             } else {
                 win.set_fullscreen(false);
@@ -2007,7 +2031,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             bp.stop();
             *sleep_dl.lock().unwrap_or_else(|e| e.into_inner()) = None;
             sleep_ep.store(false, Ordering::Relaxed);
+            SLEEP_END_OF_EP.store(false, Ordering::Relaxed);
             cancel_un.store(false, Ordering::Relaxed);
+            UP_NEXT_CANCELLED.store(false, Ordering::Relaxed);
             if let Some(ui) = ui_weak.upgrade() {
                 close_builtin_player_ui(&ui, Some(&pip_r));
                 refresh_history(&ui, &storage_c);
@@ -2113,6 +2139,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let dl_dir = PathBuf::from(&settings.download_dir);
 
             let display_title = format_item_title(&item);
+            done_set.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             ui.global::<AppState>()
                 .set_status_banner(format!("Queued download: '{}'", item.file_name).into());
             show_download_toast(&ui, &epoch_c, "Download Started", &display_title, false);
@@ -2205,6 +2232,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let storage_c_del = storage.clone();
         let rt_c_del = rt.clone();
         actions.on_delete_download_file(move |id| {
+            done_set
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(id.as_str());
             let res = dl_mgr.delete_file_and_remove(id.as_str());
             if let Some(ui) = ui_weak.upgrade() {
                 match res {
@@ -2961,9 +2992,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     {
         let ui_weak = ui.as_weak();
-        let cancel_un = up_next_cancelled.clone();
         actions.on_player_cancel_up_next(move || {
-            cancel_un.store(true, Ordering::Relaxed);
+            UP_NEXT_CANCELLED.store(true, Ordering::Relaxed);
             if let Some(ui) = ui_weak.upgrade() {
                 let mut p = ui.global::<AppState>().get_player();
                 p.up_next_visible = false;
@@ -2988,20 +3018,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         let dl_ref = sleep_deadline.clone();
-        let end_ep_ref = sleep_end_of_ep.clone();
         actions.on_player_set_sleep_timer(move |mins| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let label = if mins == 0 {
                 *dl_ref.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                end_ep_ref.store(false, Ordering::Relaxed);
+                SLEEP_END_OF_EP.store(false, Ordering::Relaxed);
                 "Off".to_string()
             } else if mins < 0 {
                 *dl_ref.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                end_ep_ref.store(true, Ordering::Relaxed);
+                SLEEP_END_OF_EP.store(true, Ordering::Relaxed);
                 "End of Ep".to_string()
             } else {
                 *dl_ref.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + Duration::from_secs((mins as u64) * 60));
-                end_ep_ref.store(false, Ordering::Relaxed);
+                SLEEP_END_OF_EP.store(false, Ordering::Relaxed);
                 format!("{mins}m")
             };
             let mut p = ui.global::<AppState>().get_player();
@@ -3131,6 +3160,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Some(ui) = ui_weak.upgrade() else { return };
             let api_key = storage_c.get_settings().unwrap_or_default().tmdb_api_key;
             let mut det = ui.global::<AppState>().get_detail();
+            let target_key = det.item_key.to_string();
             let is_show = det.is_show;
             det.fix_match_status = "Searching TMDB...".into();
             ui.global::<AppState>().set_detail(det);
@@ -3142,6 +3172,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_w.upgrade() {
                         let mut d = ui.global::<AppState>().get_detail();
+                        if !d.open || d.item_key.as_str() != target_key.as_str() {
+                            return;
+                        }
                         match res {
                             Ok(hits) => {
                                 d.fix_match_status = format!("Found {} matches — click one to apply", hits.len()).into();
@@ -3186,6 +3219,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 det.primary_media_id.to_string()
             };
             let sel_season = det.selected_season;
+            let apply_epoch = DETAIL_OPEN_EPOCH.load(Ordering::SeqCst);
             det.fix_match_status = "Applying match...".into();
             ui.global::<AppState>().set_detail(det);
 
@@ -3221,23 +3255,31 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     h_bg,
                                     rt_bg.clone(),
                                 );
-                                open_detail_modal_async(
-                                    ui_w.clone(),
-                                    st_bg,
-                                    dl_bg,
-                                    open_id,
-                                    if is_show { "Show" } else { "Movie" }.to_string(),
-                                    if is_show { Some(sel_season) } else { None },
-                                    rt_bg,
-                                );
+                                let cur_det = ui.global::<AppState>().get_detail();
+                                if cur_det.open
+                                    && cur_det.item_key.as_str() == item_key.as_str()
+                                    && DETAIL_OPEN_EPOCH.load(Ordering::SeqCst) == apply_epoch
+                                {
+                                    open_detail_modal_async(
+                                        ui_w.clone(),
+                                        st_bg,
+                                        dl_bg,
+                                        open_id,
+                                        if is_show { "Show" } else { "Movie" }.to_string(),
+                                        if is_show { Some(sel_season) } else { None },
+                                        rt_bg,
+                                    );
+                                }
                                 ui.global::<AppState>().set_status_banner(
                                     format!("Updated match to '{}'", meta.title).into(),
                                 );
                             }
                             Err(e) => {
                                 let mut d = ui.global::<AppState>().get_detail();
-                                d.fix_match_status = format!("Apply failed: {e}").into();
-                                ui.global::<AppState>().set_detail(d);
+                                if d.open && d.item_key.as_str() == item_key.as_str() {
+                                    d.fix_match_status = format!("Apply failed: {e}").into();
+                                    ui.global::<AppState>().set_detail(d);
+                                }
                             }
                         }
                     }
@@ -3265,6 +3307,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let Some(ep) = det.episodes.row_data(i) else { continue };
                 let Ok(Some(item)) = storage_c.get_media(ep.media_id.as_str()) else { continue };
                 let Some(server) = servers.iter().find(|s| s.id == item.server_id).cloned() else { continue };
+                done_set.lock().unwrap_or_else(|e| e.into_inner()).remove(&item.id);
                 let ui_w = ui_weak.clone();
                 let mgr_c = dl_mgr.clone();
                 let done_cb = done_set.clone();
@@ -3634,8 +3677,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                             "Documentary" => MediaCategory::Documentary,
                             _ => item.category,
                         };
-                        let is_episodic = matches!(new_cat, MediaCategory::Anime | MediaCategory::Series)
-                            || parsed_season.is_some();
+                        let is_episodic = match cat_str.as_str() {
+                            "Movie" => parsed_season.is_some(),
+                            "Series" => true,
+                            _ => item.kind == MediaKind::Episode || parsed_season.is_some(),
+                        };
 
                         item.title = trimmed_title.clone();
                         item.category = new_cat;
@@ -3983,7 +4029,8 @@ fn close_builtin_player_ui(
         if state.get_win_maximized() {
             win.set_maximized(true);
         }
-    } else if was_pip {
+    }
+    if was_pip || pip_saved_rect.as_ref().map(|r| r.lock().unwrap_or_else(|e| e.into_inner()).is_some()).unwrap_or(false) {
         let win = ui.window();
         if let Some((pos, size, was_max)) =
             pip_saved_rect.and_then(|r| r.lock().unwrap_or_else(|e| e.into_inner()).take())
@@ -3994,7 +4041,7 @@ fn close_builtin_player_ui(
                 win.set_maximized(true);
                 state.set_win_maximized(true);
             }
-        } else {
+        } else if was_pip {
             let sf = win.scale_factor();
             win.set_size(slint::PhysicalSize::new(
                 (1280.0 * sf).round() as u32,
@@ -4119,9 +4166,10 @@ fn open_direct_in_builtin(
     pstate.stereo_mode = stereo as i32;
     pstate.stereo_label = stereo_mode_label(stereo).into();
     pstate.selected_audio_idx = 0;
+    UP_NEXT_CANCELLED.store(false, Ordering::Relaxed);
     pstate.subtitle_text = SharedString::default();
     pstate.sub_delay_text = "+0.0s".into();
-    pstate.ab_label = "A–B".into();
+    pstate.ab_label = "Off".into();
     pstate.up_next_visible = false;
     pstate.hover_time_text = SharedString::default();
     pstate.hover_chapter_text = SharedString::default();
@@ -4206,9 +4254,10 @@ fn start_builtin_playback(
     pstate.stereo_mode = stereo as i32;
     pstate.stereo_label = stereo_mode_label(stereo).into();
     pstate.selected_audio_idx = 0;
+    UP_NEXT_CANCELLED.store(false, Ordering::Relaxed);
     pstate.subtitle_text = SharedString::default();
     pstate.sub_delay_text = "+0.0s".into();
-    pstate.ab_label = "A–B".into();
+    pstate.ab_label = "Off".into();
     pstate.up_next_visible = false;
     pstate.hover_time_text = SharedString::default();
     pstate.hover_chapter_text = SharedString::default();
@@ -4473,11 +4522,14 @@ fn make_playback_callbacks(
                 }
             });
         }),
-        on_state: Arc::new(move |_playing, msg| {
+        on_state: Arc::new(move |playing, msg| {
             let ui_w = ui_state.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_w.upgrade() {
                     let mut p = ui.global::<AppState>().get_player();
+                    if playing && p.paused {
+                        p.paused = false;
+                    }
                     p.status_text = msg.into();
                     ui.global::<AppState>().set_player(p);
                 }
@@ -4493,6 +4545,7 @@ fn make_playback_callbacks(
                     let cur_p = st.get_player();
                     // Honor Sleep Timer "End of Ep" by halting auto-play cleanly
                     if cur_p.sleep_timer_label.as_str() == "End of Ep" {
+                        SLEEP_END_OF_EP.store(false, Ordering::Relaxed);
                         let mut p = cur_p;
                         p.paused = true;
                         p.hud_visible = true;
@@ -4788,12 +4841,15 @@ fn spawn_crawl_task(
         let live_worker = tokio::spawn(async move {
             let mut last_refresh = Instant::now() - Duration::from_secs(2);
             loop {
+                let notified = live_ctrl.cancel_notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
                 if live_ctrl.is_cancelled() {
                     break;
                 }
                 let maybe_batch = tokio::select! {
                     biased;
-                    _ = live_ctrl.cancel_notify.notified() => break,
+                    _ = &mut notified => break,
                     b = batch_rx.recv() => b,
                 };
                 let Some(mut batch) = maybe_batch else {
@@ -5452,6 +5508,8 @@ static UI_REFRESH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 static SEARCH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DETAIL_OPEN_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static POSTER_DECODE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static UP_NEXT_CANCELLED: AtomicBool = AtomicBool::new(false);
+static SLEEP_END_OF_EP: AtomicBool = AtomicBool::new(false);
 
 struct UiFilterParams {
     server_filter: String,
@@ -6231,6 +6289,7 @@ fn refresh_downloads(
     epoch_counter: &Arc<AtomicI64>,
 ) {
     let tasks = mgr.list_tasks();
+    let total_tasks = tasks.len() as i32;
     let mut newly_completed: Option<String> = None;
 
     let state = ui.global::<AppState>();
@@ -6344,6 +6403,7 @@ fn refresh_downloads(
     state.set_dl_active_count(active_count);
     state.set_dl_paused_count(paused_count);
     state.set_dl_completed_count(completed_count);
+    state.set_dl_total_count(total_tasks);
     state.set_dl_total_size_text(if completed_bytes > 0 {
         format_bytes(completed_bytes).into()
     } else {
@@ -6383,35 +6443,53 @@ fn refresh_downloads(
         ui.global::<Actions>().invoke_refresh_offline_videos();
     }
 
-    // Live-sync morphing download buttons inside DetailModal if open
+    // Live-sync morphing download buttons inside DetailModal in-place (never rebuild ModelRc per tick)
     let mut detail = state.get_detail();
     if detail.open {
         let (ds, dp) = media_download_state(mgr, detail.primary_media_id.as_str());
-        detail.download_state = ds;
-        detail.download_progress = dp;
+        let primary_changed = detail.download_state != ds || (detail.download_progress - dp).abs() > 0.0005;
+        if primary_changed {
+            detail.download_state = ds;
+            detail.download_progress = dp;
+        }
 
-        let eps: Vec<EpisodeItemData> = (0..detail.episodes.row_count())
-            .filter_map(|i| detail.episodes.row_data(i))
-            .map(|mut ep| {
-                let (s, p) = media_download_state(mgr, ep.media_id.as_str());
-                ep.download_state = s;
-                ep.download_progress = p;
-                ep
-            })
-            .collect();
-        detail.episodes = ModelRc::new(VecModel::from(eps));
+        if let Some(vm) = detail
+            .episodes
+            .as_any()
+            .downcast_ref::<VecModel<EpisodeItemData>>()
+        {
+            for i in 0..vm.row_count() {
+                if let Some(mut ep) = vm.row_data(i) {
+                    let (s, p) = media_download_state(mgr, ep.media_id.as_str());
+                    if ep.download_state != s || (ep.download_progress - p).abs() > 0.0005 {
+                        ep.download_state = s;
+                        ep.download_progress = p;
+                        vm.set_row_data(i, ep);
+                    }
+                }
+            }
+        }
 
-        let vers: Vec<VersionItemData> = (0..detail.versions.row_count())
-            .filter_map(|i| detail.versions.row_data(i))
-            .map(|mut v| {
-                let (s, p) = media_download_state(mgr, v.media_id.as_str());
-                v.download_state = s;
-                v.download_progress = p;
-                v
-            })
-            .collect();
-        detail.versions = ModelRc::new(VecModel::from(vers));
-        state.set_detail(detail);
+        if let Some(vm) = detail
+            .versions
+            .as_any()
+            .downcast_ref::<VecModel<VersionItemData>>()
+        {
+            for i in 0..vm.row_count() {
+                if let Some(mut v) = vm.row_data(i) {
+                    let (s, p) = media_download_state(mgr, v.media_id.as_str());
+                    if v.download_state != s || (v.download_progress - p).abs() > 0.0005 {
+                        v.download_state = s;
+                        v.download_progress = p;
+                        vm.set_row_data(i, v);
+                    }
+                }
+            }
+        }
+
+        if primary_changed {
+            state.set_detail(detail);
+        }
     }
 }
 

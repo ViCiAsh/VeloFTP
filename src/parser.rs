@@ -236,7 +236,7 @@ fn trailing_season_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)(?:[\s._:-]+(?:season|s|part|cour)[\s._-]*(\d{1,2})(?:[\s._:-]+(?:part|cour)[\s._-]*\d{1,2})?|[\s._:-]+(\d{1,2})(?:st|nd|rd|th)\s+season(?:[\s._:-]+(?:part|cour)[\s._-]*\d{1,2})?|[\s._:-]+(?:the\s+)?final\s+season(?:[\s._:-]+(?:part|cour)[\s._-]*\d{1,2})?|[\s._:-]+(II|III|IV|V))\s*$",
+            r"(?:(?i:[\s._:-]+(?:season|s|part|cour)[\s._-]*(\d{1,2})(?:[\s._:-]+(?:part|cour)[\s._-]*\d{1,2})?|[\s._:-]+(\d{1,2})(?:st|nd|rd|th)\s+season(?:[\s._:-]+(?:part|cour)[\s._-]*\d{1,2})?|[\s._:-]+(?:the\s+)?final\s+season(?:[\s._:-]+(?:part|cour)[\s._-]*\d{1,2})?)|[\s._:-]+(II|III|IV))\s*$",
         )
         .ok()
     })
@@ -413,9 +413,14 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
 
     // 0. Check fansub anime format: "[SubsPlease] Solo Leveling 2nd Season - 05 (1080p) [ABCD].mkv"
     // or "[Cleo]3-gatsu_no_Lion_-_01_(Dual Audio_10bit_BD1080p_x265).mkv"
+    if !is_movie_folder_context(parent_folders) {
     if let Some(caps) = fansub_ep_re().and_then(|re| re.captures(stem)) {
         let raw_title = caps.get(2).map(|m| m.as_str()).unwrap_or(stem);
-        let ep: Option<u16> = caps.get(3).and_then(|m| m.as_str().parse().ok());
+        let ep: Option<u16> = caps
+            .get(3)
+            .and_then(|m| m.as_str().parse::<u16>().ok())
+            .filter(|&n| !(1900..=2099).contains(&n));
+        if ep.is_some() {
         // If this fansub file sits inside a clear show folder (e.g. "March Comes in Like a Lion (TV Cartoon 2016-2018)"),
         // prefer the show folder's canonical title so Season 1 & Season 2 with different fansub romanizations always merge!
         let (title, year, folder_sn) = if let Some(ref sf) = show_folder_opt {
@@ -452,6 +457,8 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
             episode: ep,
             quality,
         };
+        }
+    }
     }
 
     // 1. Check for SxxExx, Season X Episode Y, NxNN, or folder-guided episodes

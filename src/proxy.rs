@@ -198,7 +198,8 @@ async fn stream_ftp(
     let (start, end, is_partial) = match range_header.as_deref() {
         Some(hdr) => match parse_byte_range(hdr, total_size) {
             RangeParse::Valid(s, e) if total_size > 0 => (s, e, true),
-            RangeParse::Valid(s, _) => (s, u64::MAX, false),
+            // Unknown total_size: ignore Range so we don't REST + reply 200 OK at an unexpected offset
+            RangeParse::Valid(_, _) => (0, u64::MAX, false),
             RangeParse::Unsatisfiable => {
                 let mut rb = Response::builder().status(StatusCode::RANGE_NOT_SATISFIABLE);
                 if total_size > 0 {

@@ -451,6 +451,7 @@ export component DetailModal inherits Rectangle {
 
                 ScrollView {
                     vertical-stretch: 1;
+                    content-width: self.visible-width;
 
                     VerticalLayout {
                         alignment: start;
@@ -474,22 +475,29 @@ export component DetailModal inherits Rectangle {
                                 VerticalLayout {
                                     alignment: center;
                                     horizontal-stretch: 1;
+                                    min-width: 0px;
                                     spacing: 2px;
 
-                                    Text { text: ver.label; color: Theme.text-primary; font-size: 13px; font-weight: 600; }
+                                    Text { text: ver.label; color: Theme.text-primary; font-size: 13px; font-weight: 600; overflow: elide; }
                                     Text { text: ver.file-name; color: Theme.text-muted; font-size: 11px; overflow: elide; }
                                 }
 
-                                MorphDownloadButton {
-                                    compact: true;
-                                    btn-height: 30px;
-                                    state: ver.download-state;
-                                    progress: ver.download-progress;
-                                    start-download => { Actions.download-media(ver.media-id); }
-                                    open-downloads => { Actions.close-detail(); Actions.switch-tab(6); }
+                                VerticalLayout {
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        MorphDownloadButton {
+                                            compact: true;
+                                            btn-height: 30px;
+                                            state: ver.download-state;
+                                            progress: ver.download-progress;
+                                            start-download => { Actions.download-media(ver.media-id); }
+                                            open-downloads => { Actions.close-detail(); Actions.switch-tab(6); }
+                                        }
+                                        AppButton { icon: @image-url("../assets/icons/external.svg"); has-icon: true; variant: "ghost"; btn-height: 30px; clicked => { Actions.request-external-play(ver.media-id); } }
+                                        AppButton { label: "Play"; icon: @image-url("../assets/icons/play.svg"); has-icon: true; variant: "primary"; btn-height: 30px; clicked => { Actions.play-media(ver.media-id); } }
+                                    }
                                 }
-                                AppButton { icon: @image-url("../assets/icons/external.svg"); has-icon: true; variant: "ghost"; btn-height: 30px; clicked => { Actions.request-external-play(ver.media-id); } }
-                                AppButton { label: "Play"; icon: @image-url("../assets/icons/play.svg"); has-icon: true; variant: "primary"; btn-height: 30px; clicked => { Actions.play-media(ver.media-id); } }
                             }
                         }
                     }
@@ -521,6 +529,7 @@ export component DetailModal inherits Rectangle {
 
                 ScrollView {
                     vertical-stretch: 1;
+                    content-width: self.visible-width;
 
                     VerticalLayout {
                         spacing: 4px;
@@ -543,6 +552,7 @@ export component DetailModal inherits Rectangle {
                                 VerticalLayout {
                                     alignment: center;
                                     horizontal-stretch: 1;
+                                    min-width: 0px;
                                     spacing: 2px;
 
                                     Text {
@@ -550,6 +560,7 @@ export component DetailModal inherits Rectangle {
                                         color: Theme.text-primary;
                                         font-size: 13px;
                                         font-weight: 600;
+                                        overflow: elide;
                                     }
 
                                     Text {
@@ -560,30 +571,36 @@ export component DetailModal inherits Rectangle {
                                     }
                                 }
 
-                                MorphDownloadButton {
-                                    compact: true;
-                                    btn-height: 32px;
-                                    state: ep.download-state;
-                                    progress: ep.download-progress;
-                                    start-download => { Actions.download-media(ep.media-id); }
-                                    open-downloads => { Actions.close-detail(); Actions.switch-tab(6); }
-                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        MorphDownloadButton {
+                                            compact: true;
+                                            btn-height: 32px;
+                                            state: ep.download-state;
+                                            progress: ep.download-progress;
+                                            start-download => { Actions.download-media(ep.media-id); }
+                                            open-downloads => { Actions.close-detail(); Actions.switch-tab(6); }
+                                        }
 
-                                AppButton {
-                                    icon: @image-url("../assets/icons/external.svg");
-                                    has-icon: true;
-                                    variant: "ghost";
-                                    btn-height: 32px;
-                                    clicked => { Actions.request-external-play(ep.media-id); }
-                                }
+                                        AppButton {
+                                            icon: @image-url("../assets/icons/external.svg");
+                                            has-icon: true;
+                                            variant: "ghost";
+                                            btn-height: 32px;
+                                            clicked => { Actions.request-external-play(ep.media-id); }
+                                        }
 
-                                AppButton {
-                                    label: "Play";
-                                    icon: @image-url("../assets/icons/play.svg");
-                                    has-icon: true;
-                                    variant: "primary";
-                                    btn-height: 32px;
-                                    clicked => { Actions.play-media(ep.media-id); }
+                                        AppButton {
+                                            label: "Play";
+                                            icon: @image-url("../assets/icons/play.svg");
+                                            has-icon: true;
+                                            variant: "primary";
+                                            btn-height: 32px;
+                                            clicked => { Actions.play-media(ep.media-id); }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -592,7 +609,7 @@ export component DetailModal inherits Rectangle {
             }
 
             // Franchise / Collection & "More Like This" Shelf (for movies)
-            if !AppState.detail.is-show && (AppState.detail.collection-items.length > 0 || AppState.detail.similar-items.length > 0) : VerticalLayout {
+            if !AppState.detail.fix-match-open && !AppState.detail.is-show && (AppState.detail.collection-items.length > 0 || AppState.detail.similar-items.length > 0) : VerticalLayout {
                 spacing: 8px;
 
                 Text {
@@ -604,9 +621,8 @@ export component DetailModal inherits Rectangle {
                     font-weight: 700;
                 }
 
-                HorizontalLayout {
+                FlexboxLayout {
                     spacing: 10px;
-                    alignment: start;
 
                     for sim in (AppState.detail.collection-items.length > 0 ? AppState.detail.collection-items : AppState.detail.similar-items) : Rectangle {
                         width: 112px;

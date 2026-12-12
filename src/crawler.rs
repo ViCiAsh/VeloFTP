@@ -108,12 +108,21 @@ where
 
     while let Some((dir_path, depth, parent_folders)) = queue.pop_front() {
         while control.is_paused() && !control.is_cancelled() {
+            let notified = control.cancel_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if control.is_cancelled() {
+                break;
+            }
             tokio::select! {
                 biased;
-                _ = control.cancel_notify.notified() => break,
+                _ = &mut notified => break,
                 _ = tokio::time::sleep(Duration::from_millis(150)) => {}
             }
         }
+        let notified = control.cancel_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
         if control.is_cancelled() {
             info!("Crawl cancelled on '{}' after {dirs_scanned} dirs ({} videos)", server.name, items.len());
             break;
@@ -121,7 +130,7 @@ where
         dirs_scanned += 1;
         let list_res = tokio::select! {
             biased;
-            _ = control.cancel_notify.notified() => {
+            _ = &mut notified => {
                 info!("Crawl aborted mid-request on '{}' after {dirs_scanned} dirs ({} videos)", server.name, items.len());
                 break;
             }

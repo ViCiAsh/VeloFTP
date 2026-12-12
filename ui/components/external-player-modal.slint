@@ -109,6 +109,7 @@ export component ExternalPlayerModal inherits Rectangle {
 
             if AppState.external-picker.apps.length > 0 : ScrollView {
                 vertical-stretch: 1;
+                content-width: self.visible-width;
 
                 VerticalLayout {
                     spacing: 8px;
@@ -137,6 +138,7 @@ export component ExternalPlayerModal inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
                                 horizontal-stretch: 1;
+                                min-width: 0px;
                                 spacing: 3px;
 
                                 HorizontalLayout {
@@ -190,12 +192,15 @@ export component ExternalPlayerModal inherits Rectangle {
                                 }
                             }
 
-                            if app.supports-stream : AppButton {
-                                label: "Open";
-                                variant: app.is-windows-default ? "primary" : "secondary";
-                                btn-height: 30px;
-                                clicked => {
-                                    Actions.launch-external-app(app.path, AppState.external-picker.media-id);
+                            if app.supports-stream : VerticalLayout {
+                                alignment: center;
+                                AppButton {
+                                    label: "Open";
+                                    variant: app.is-windows-default ? "primary" : "secondary";
+                                    btn-height: 30px;
+                                    clicked => {
+                                        Actions.launch-external-app(app.path, AppState.external-picker.media-id);
+                                    }
                                 }
                             }
                         }
