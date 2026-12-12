@@ -204,7 +204,7 @@ pub fn start_native_nc_action(hit_test: usize) {
         fn FindWindowW(class_name: *const u16, window_name: *const u16) -> *mut c_void;
         fn GetWindowThreadProcessId(hwnd: *mut c_void, process_id: *mut u32) -> u32;
         fn ReleaseCapture() -> i32;
-        fn SendMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> isize;
+        fn PostMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> i32;
     }
 
     unsafe {
@@ -219,7 +219,9 @@ pub fn start_native_nc_action(hit_test: usize) {
         }
         if !hwnd.is_null() {
             ReleaseCapture();
-            SendMessageW(hwnd, WM_NCLBUTTONDOWN, hit_test, 0);
+            // Must use PostMessageW (async) — SendMessageW synchronously re-enters WndProc
+            // while winit is dispatching WM_LBUTTONDOWN, which deadlocks the UI thread.
+            PostMessageW(hwnd, WM_NCLBUTTONDOWN, hit_test, 0);
         }
     }
 }
