@@ -54,6 +54,8 @@ struct SessionState {
     url: String,
     sidecar_sub_url: Option<String>,
     duration_secs: f64,
+    src_width: u32,
+    src_height: u32,
     width: u32,
     height: u32,
     has_audio: bool,
@@ -93,8 +95,10 @@ impl BuiltinPlayer {
                 url: String::new(),
                 sidecar_sub_url: None,
                 duration_secs: 0.0,
-                width: 960,
-                height: 540,
+                src_width: 1920,
+                src_height: 1080,
+                width: 1920,
+                height: 1080,
                 has_audio: true,
                 audio_track_count: 0,
                 selected_audio_idx: 0,
@@ -185,6 +189,8 @@ impl BuiltinPlayer {
                     return;
                 }
                 st.duration_secs = probe.duration_secs;
+                st.src_width = probe.src_width;
+                st.src_height = probe.src_height;
                 st.width = probe.width;
                 st.height = probe.height;
                 st.has_audio = probe.has_audio;
@@ -560,6 +566,8 @@ fn start_streams(
 ) -> Result<()> {
     let (
         url,
+        src_width,
+        src_height,
         width,
         height,
         duration_secs,
@@ -581,6 +589,8 @@ fn start_streams(
         let eff_vol = if st.muted { 0.0 } else { st.volume };
         (
             st.url.clone(),
+            st.src_width,
+            st.src_height,
             st.width,
             st.height,
             st.duration_secs,
@@ -651,10 +661,13 @@ fn start_streams(
 
     let mut vcmd = Command::new("ffmpeg");
     configure_no_window(&mut vcmd);
-    let scale_filter = match stereo_mode {
-        1 => format!("crop=iw/2:ih:0:0,scale={width}:{height}"),
-        2 => format!("crop=iw:ih/2:0:0,scale={width}:{height}"),
-        _ => format!("scale={width}:{height}"),
+    let vf_opt = match stereo_mode {
+        1 => Some(format!("crop=iw/2:ih:0:0,scale={width}:{height}:flags=lanczos")),
+        2 => Some(format!("crop=iw:ih/2:0:0,scale={width}:{height}:flags=lanczos")),
+        _ if width != src_width || height != src_height => {
+            Some(format!("scale={width}:{height}:flags=lanczos"))
+        }
+        _ => None, // Native 1:1 resolution (e.g. 1080p) — zero rescaling blur
     };
     vcmd.args([
         "-loglevel",
@@ -664,8 +677,13 @@ fn start_streams(
         "-i",
         &url,
         "-an",
-        "-vf",
-        &scale_filter,
+        "-sws_flags",
+        "lanczos+accurate_rnd+full_chroma_int",
+    ]);
+    if let Some(vf) = vf_opt.as_deref() {
+        vcmd.args(["-vf", vf]);
+    }
+    vcmd.args([
         "-r",
         "24",
         "-f",
@@ -786,6 +804,8 @@ fn start_streams(
 
 struct ProbeInfo {
     duration_secs: f64,
+    src_width: u32,
+    src_height: u32,
     width: u32,
     height: u32,
     has_audio: bool,
@@ -809,8 +829,10 @@ impl ProbeInfo {
         }
         Self {
             duration_secs: 0.0,
-            width: 960,
-            height: 540,
+            src_width: 1920,
+            src_height: 1080,
+            width: 1920,
+            height: 1080,
             has_audio: true,
             tech_badge: "HD Stream".to_string(),
             audio_tracks: vec![TrackChoice {
@@ -970,7 +992,8 @@ fn probe_media(url: &str, sidecar_url: Option<&str>) -> Result<ProbeInfo> {
     let has_audio = !audio_tracks.is_empty();
     let tech_badge = format!("{src_w}×{src_h} • {vcodec}");
 
-    let scale = (1280.0 / src_w as f64).min(720.0 / src_h as f64).min(1.0);
+    // Keep native 1080p 1:1 (only downscale 4K+ to 1080p with Lanczos)
+    let scale = (1920.0 / src_w as f64).min(1080.0 / src_h as f64).min(1.0);
     let mut w = ((src_w as f64 * scale).round() as u32).max(2);
     let mut h = ((src_h as f64 * scale).round() as u32).max(2);
     if w % 2 != 0 {
@@ -1001,6 +1024,8 @@ fn probe_media(url: &str, sidecar_url: Option<&str>) -> Result<ProbeInfo> {
 
     Ok(ProbeInfo {
         duration_secs,
+        src_width: src_w,
+        src_height: src_h,
         width: w,
         height: h,
         has_audio,

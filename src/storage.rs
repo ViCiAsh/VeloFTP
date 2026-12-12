@@ -120,6 +120,22 @@ impl Storage {
         Ok(())
     }
 
+    pub fn upsert_media_batch(&self, items: &[MediaItem]) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let write_txn = self.db.begin_write()?;
+        {
+            let mut media = write_txn.open_table(MEDIA_TABLE)?;
+            for item in items {
+                let bytes = serde_json::to_vec(item)?;
+                media.insert(item.id.as_str(), bytes.as_slice())?;
+            }
+        }
+        write_txn.commit()?;
+        Ok(())
+    }
+
     pub fn replace_server_media(&self, server_id: &str, items: &[MediaItem]) -> Result<()> {
         let write_txn = self.db.begin_write()?;
         {

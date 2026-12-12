@@ -63,6 +63,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let toast_epoch = Arc::new(AtomicI64::new(0));
 
     let ui = AppWindow::new()?;
+    ui.window().set_maximized(true);
 
     // Initial settings, theme & player state
     {
@@ -79,7 +80,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
 
         let state = ui.global::<AppState>();
-        state.set_app_fullscreen(true);
+        state.set_app_fullscreen(false);
         state.set_tmdb_api_key(settings.tmdb_api_key.clone().into());
         state.set_opensubtitles_api_key(settings.opensubtitles_api_key.clone().into());
         state.set_player_path(settings.player_path.clone().into());
@@ -2258,13 +2259,77 @@ fn spawn_crawl_task(
 
     rt.spawn(async move {
         let settings = storage.get_settings().unwrap_or_default();
+        let tmdb_key = settings.tmdb_api_key.trim().to_string();
         let mut total_files = 0usize;
+
+        // Live streaming pipeline: persists discovered videos & runs TMDB enrichment
+        // concurrently while crawling, pushing live UI updates as titles arrive.
+        let (batch_tx, mut batch_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<MediaItem>>();
+        let live_storage = storage.clone();
+        let live_health = health.clone();
+        let live_ui = ui_weak.clone();
+        let live_tmdb_key = tmdb_key.clone();
+        let live_worker = tokio::spawn(async move {
+            let mut last_refresh = Instant::now() - Duration::from_secs(2);
+            while let Some(mut batch) = batch_rx.recv().await {
+                // Coalesce any additional batches already queued
+                while let Ok(more) = batch_rx.try_recv() {
+                    batch.extend(more);
+                }
+                if batch.is_empty() {
+                    continue;
+                }
+
+                let st_save = live_storage.clone();
+                let to_save = batch.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Err(e) = st_save.upsert_media_batch(&to_save) {
+                        error!("Failed live-saving batch: {e:#}");
+                    }
+                })
+                .await;
+
+                // Push newly discovered videos to the UI right away
+                if last_refresh.elapsed() >= Duration::from_millis(650) {
+                    last_refresh = Instant::now();
+                    let ui_w = live_ui.clone();
+                    let st_r = live_storage.clone();
+                    let h_r = live_health.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_w.upgrade() {
+                            refresh_ui_models(&ui, &st_r, &h_r);
+                        }
+                    });
+                }
+
+                // Concurrently enrich with TMDB posters & ratings while still indexing
+                if !live_tmdb_key.is_empty() {
+                    let enriched =
+                        tmdb::enrich_missing_tmdb(&live_storage, &live_tmdb_key, &batch).await;
+                    if enriched > 0 {
+                        last_refresh = Instant::now();
+                        let ui_w = live_ui.clone();
+                        let st_r = live_storage.clone();
+                        let h_r = live_health.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_w.upgrade() {
+                                refresh_ui_models(&ui, &st_r, &h_r);
+                            }
+                        });
+                    }
+                }
+            }
+        });
 
         for mut server in servers {
             let srv_name = server.name.clone();
             let ui_p = ui_weak.clone();
+            let tx_p = batch_tx.clone();
             let mut last_ui_push = Instant::now() - Duration::from_secs(1);
             match crawl_server(&server, settings.max_crawl_depth, move |prog| {
+                if !prog.new_items.is_empty() {
+                    let _ = tx_p.send(prog.new_items);
+                }
                 if last_ui_push.elapsed() < Duration::from_millis(160) {
                     return;
                 }
@@ -2298,16 +2363,16 @@ fn spawn_crawl_task(
                         }
                     })
                     .await;
-                    if !settings.tmdb_api_key.trim().is_empty() {
-                        let _ = tmdb::enrich_missing_tmdb(&storage, &settings.tmdb_api_key, &items)
-                            .await;
-                    }
                 }
                 Err(e) => {
                     error!("Crawl failed for '{}': {e:#}", server.name);
                 }
             }
         }
+
+        // Wait for any in-flight live TMDB poster fetches to finish
+        drop(batch_tx);
+        let _ = live_worker.await;
 
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = ui_weak.upgrade() {

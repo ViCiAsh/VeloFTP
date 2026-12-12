@@ -10,7 +10,8 @@ export component AppButton inherits Rectangle {
     callback clicked();
 
     height: root.btn-height;
-    min-width: content-row.preferred-width + (root.label == "" ? 16px : 26px);
+    horizontal-stretch: 0;
+    width: content-row.preferred-width + (root.label == "" ? 16px : 26px);
     border-radius: Theme.radius-sm;
     opacity: !root.enabled ? 0.4 : (ta.pressed ? 0.82 : 1.0);
 

@@ -375,7 +375,7 @@ export component AppWindow inherits Window {
     min-width: 560px;
     min-height: 480px;
     background: Theme.bg;
-    full-screen: AppState.app-fullscreen || (AppState.player.open && AppState.player.fullscreen);
+    full-screen: AppState.player.open && AppState.player.fullscreen;
     always-on-top: AppState.player.open && AppState.player.always-on-top;
 
     private property <bool> compact-nav: root.width < 900px || AppState.sidebar-collapsed;
@@ -593,30 +593,6 @@ export component AppWindow inherits Window {
                         font-weight: 500;
                         vertical-alignment: center;
                         overflow: elide;
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        HorizontalLayout {
-                            spacing: 6px;
-
-                            AppButton {
-                                icon: @image-url("assets/icons/fullscreen.svg");
-                                has-icon: true;
-                                label: AppState.app-fullscreen && root.width >= 900px ? "Windowed" : "";
-                                variant: "ghost";
-                                btn-height: 32px;
-                                clicked => { Actions.toggle-app-fullscreen(); }
-                            }
-
-                            if AppState.app-fullscreen : AppButton {
-                                icon: @image-url("assets/icons/close.svg");
-                                has-icon: true;
-                                variant: "danger";
-                                btn-height: 32px;
-                                clicked => { Actions.quit-app(); }
-                            }
-                        }
                     }
                 }
             }

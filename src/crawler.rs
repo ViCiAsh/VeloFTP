@@ -17,6 +17,7 @@ pub fn now_unix_ts() -> i64 {
 pub struct CrawlProgress {
     pub dirs_scanned: usize,
     pub files_found: usize,
+    pub new_items: Vec<MediaItem>,
 }
 
 pub async fn crawl_server<F>(
@@ -68,6 +69,7 @@ where
             }
         }
 
+        let mut dir_items = Vec::new();
         for entry in entries {
             if entry.is_dir {
                 let name_low = entry.name.to_ascii_lowercase();
@@ -88,7 +90,7 @@ where
                     .unwrap_or_default();
                 let sidecar = subtitle_map.get(&video_stem).cloned();
 
-                items.push(MediaItem {
+                let media_item = MediaItem {
                     id,
                     server_id: server.id.clone(),
                     server_name: server.name.clone(),
@@ -106,13 +108,16 @@ where
                     tmdb_key: Some(parsed.tmdb_key),
                     sidecar_subtitle_path: sidecar,
                     added_ts: ts,
-                });
+                };
+                dir_items.push(media_item.clone());
+                items.push(media_item);
             }
         }
 
         on_progress(CrawlProgress {
             dirs_scanned,
             files_found: items.len(),
+            new_items: dir_items,
         });
     }
 
