@@ -445,17 +445,22 @@ export component AppWindow inherits Window {
 
     init => {
         Palette.color-scheme = Theme.is-light ? ColorScheme.light : ColorScheme.dark;
+        root-scope.focus();
     }
 
-    FocusScope {
+    root-scope := FocusScope {
         x: 0px;
         y: 0px;
         width: 100%;
         height: 100%;
 
         capture-key-pressed(ev) => {
-            if ev.modifiers.control && (ev.text == "k" || ev.text == "K") {
+            if ev.modifiers.control && (ev.text == "k" || ev.text == "K" || ev.text == "\u{000b}") && !AppState.player.open {
                 AppState.cmd-palette-open = !AppState.cmd-palette-open;
+                return accept;
+            }
+            if ev.text == Key.Escape && AppState.cmd-palette-open {
+                AppState.cmd-palette-open = false;
                 return accept;
             }
             reject

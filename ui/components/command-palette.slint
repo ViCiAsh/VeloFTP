@@ -13,8 +13,9 @@ export component CommandPalette inherits Rectangle {
 
     changed open => {
         if root.open {
-            pal-scope.focus();
-            Actions.cmd-palette-search(AppState.cmd-palette-query);
+            AppState.cmd-palette-query = "";
+            pal-input.focus-input();
+            Actions.cmd-palette-search("");
         }
     }
 
@@ -33,6 +34,10 @@ export component CommandPalette inherits Rectangle {
 
         capture-key-pressed(ev) => {
             if ev.text == Key.Escape && root.open {
+                AppState.cmd-palette-open = false;
+                return accept;
+            }
+            if ev.modifiers.control && (ev.text == "k" || ev.text == "K" || ev.text == "\u{000b}") && root.open {
                 AppState.cmd-palette-open = false;
                 return accept;
             }
@@ -60,7 +65,7 @@ export component CommandPalette inherits Rectangle {
                 HorizontalLayout {
                     spacing: 8px;
 
-                    StyledInput {
+                    pal-input := StyledInput {
                         horizontal-stretch: 1;
                         input-height: 40px;
                         icon: @image-url("../assets/icons/search.svg");

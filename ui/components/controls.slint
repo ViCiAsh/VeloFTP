@@ -10,6 +10,10 @@ export component StyledInput inherits Rectangle {
     callback edited(string);
     callback accepted(string);
 
+    public function focus-input() {
+        ti.focus();
+    }
+
     height: root.input-height;
     min-width: 0px;
     border-radius: Theme.radius-sm;

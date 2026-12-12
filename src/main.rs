@@ -3064,8 +3064,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 ("Anime", "Browse Anime catalog", "7"),
                 ("Docs & Others", "Browse documentaries & misc", "8"),
                 ("Servers", "Manage FTP / HTTP servers", "4"),
-                ("Downloads", "View active & offline downloads", "6"),
+                ("Downloads", "View active & session downloads", "6"),
+                ("Downloaded", "Browse & play offline videos", "12"),
                 ("Settings & Insights", "Themes, stats, diagnostics & shortcuts", "5"),
+                ("About VeloFTP", "Version, developer, updates & GitHub links", "11"),
             ];
             for (title, sub, arg) in nav_cmds {
                 if q.is_empty() || title.to_lowercase().contains(&q) || sub.to_lowercase().contains(&q) {
@@ -3139,10 +3141,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                     "sync" => ui.global::<Actions>().invoke_index_all_servers(),
                     "ping" => ui.global::<Actions>().invoke_ping_all_servers(),
                     "clear_cache" => ui.global::<Actions>().invoke_clear_poster_cache(),
+                    "surprise" => ui.global::<Actions>().invoke_surprise_me(),
                     _ => {}
                 },
                 "Movie" | "Show" => {
-                    open_detail_modal(&ui, &storage_c, &dl_c, arg.as_str(), kind.as_str(), None);
+                    let norm_kind = if kind.as_str().eq_ignore_ascii_case("show") {
+                        "show"
+                    } else {
+                        "movie"
+                    };
+                    open_detail_modal(&ui, &storage_c, &dl_c, arg.as_str(), norm_kind, None);
                 }
                 _ => {}
             }
