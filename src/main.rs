@@ -3243,21 +3243,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let mut by_server: HashMap<String, Vec<MediaItem>> = HashMap::new();
                 for mut item in all_media {
                     let mut parents: Vec<String> = Vec::new();
-                    if let Some(srv) = srv_map.get(&item.server_id) {
-                        if let Ok(parsed_url) = url::Url::parse(&srv.host_or_url) {
-                            for seg in parsed_url.path().split('/').filter(|s| !s.is_empty()) {
-                                let dec = percent_encoding::percent_decode_str(seg)
-                                    .decode_utf8_lossy()
-                                    .to_string();
-                                if !dec.is_empty() {
-                                    parents.push(dec);
+                    let remote_path_only = if let Ok(u) = url::Url::parse(&item.remote_path) {
+                        u.path().to_string()
+                    } else {
+                        if let Some(srv) = srv_map.get(&item.server_id) {
+                            if let Ok(parsed_url) = url::Url::parse(&srv.host_or_url) {
+                                for seg in parsed_url.path().split('/').filter(|s| !s.is_empty()) {
+                                    let dec = percent_encoding::percent_decode_str(seg)
+                                        .decode_utf8_lossy()
+                                        .to_string();
+                                    if !dec.is_empty() {
+                                        parents.push(dec);
+                                    }
                                 }
                             }
                         }
-                    }
+                        item.remote_path.clone()
+                    };
 
-                    let remote_segs: Vec<String> = item
-                        .remote_path
+                    let remote_segs: Vec<String> = remote_path_only
                         .split('/')
                         .filter(|s| !s.is_empty())
                         .map(|seg| {

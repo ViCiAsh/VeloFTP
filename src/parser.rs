@@ -58,16 +58,16 @@ fn nxnn_re() -> Option<&'static Regex> {
 fn fansub_ep_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"^\[([^\]]+)\]\s*(.+?)\s*[-–—]\s*(\d{1,4})(?:v\d)?\s*(?:[\[\(._\s-]|$)").ok()
+        Regex::new(r"^\[([^\]]+)\][\s_.]*(.+?)[\s_.]*[-–—][\s_.]*(\d{1,4})(?:v\d)?(?:[\[\(._\s-]|$)").ok()
     })
     .as_ref()
 }
 
-/// Unbracketed "Show Name - 001 [1080p]" or "Show Name - 12" inside anime/series folders
+/// Unbracketed "Show Name - 001 [1080p]" or "Show_Name_-_01_(1080p)" inside anime/series folders
 fn dash_ep_re() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"^(.+?)\s+[-–—]\s+(\d{1,4})(?:v\d)?(?:\s*[\[\(.\s_-]|$)").ok()
+        Regex::new(r"^(.+?)[\s_.]+[-–—][\s_.]+(\d{1,4})(?:v\d)?(?:[\[\(._\s-]|$)").ok()
     })
     .as_ref()
 }
@@ -297,11 +297,52 @@ fn detect_companion_show_folder(parent_folders: &[String]) -> Option<String> {
     None
 }
 
+/// Strips leading release-group bracket tags like "[Cleo]", "[SubsPlease]", "[BDrip]"
+fn strip_leading_brackets(s: &str) -> &str {
+    let mut cur = s.trim_start();
+    while cur.starts_with('[') {
+        if let Some(end) = cur.find(']') {
+            cur = cur[end + 1..].trim_start_matches(|c: char| c.is_whitespace() || c == '_' || c == '.');
+        } else {
+            break;
+        }
+    }
+    cur
+}
+
+/// Returns true when the folder hierarchy clearly belongs to a TV Series / Anime / Cartoon library
+/// (and NOT a standalone Movies library like "English Movies" or "Anime Movies").
+fn is_episodic_folder_context(parent_folders: &[String]) -> bool {
+    let mut saw_episodic = false;
+    for f in parent_folders {
+        let low = f.to_ascii_lowercase();
+        if low.contains("anime movie") || low == "movies" || low.contains("english movie")
+            || low.contains("hindi movie") || low.contains("3d movie") || low.contains("bangla movie")
+        {
+            return false;
+        }
+        if low.contains("tv series")
+            || low.contains("tv show")
+            || low.contains("tv cartoon")
+            || low.contains("anime")
+            || low.contains("cartoon")
+            || low.contains("web series")
+            || low.contains("k-drama")
+            || low.contains("korean drama")
+            || low == "series"
+        {
+            saw_episodic = true;
+        }
+    }
+    saw_episodic
+}
+
 pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> ParsedMedia {
     let stem = match file_name.rfind('.') {
         Some(idx) => &file_name[..idx],
         None => file_name,
     };
+    let clean_stem = strip_leading_brackets(stem);
 
     let quality = quality_re()
         .and_then(|re| re.find(stem))
@@ -314,21 +355,40 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
         .rev()
         .find_map(|f| extract_season_from_folder(f));
     let companion_show = detect_companion_show_folder(parent_folders);
+    let show_folder_opt = find_show_folder(parent_folders);
+    let in_episodic_folder = show_folder_opt.is_some()
+        && (folder_season.is_some() || is_episodic_folder_context(parent_folders))
+        && !is_movie_folder_context(parent_folders);
 
     // 0. Check fansub anime format: "[SubsPlease] Solo Leveling 2nd Season - 05 (1080p) [ABCD].mkv"
+    // or "[Cleo]3-gatsu_no_Lion_-_01_(Dual Audio_10bit_BD1080p_x265).mkv"
     if let Some(caps) = fansub_ep_re().and_then(|re| re.captures(stem)) {
         let raw_title = caps.get(2).map(|m| m.as_str()).unwrap_or(stem);
         let ep: Option<u16> = caps.get(3).and_then(|m| m.as_str().parse().ok());
-        let (stripped_title, title_sn) = strip_trailing_season(raw_title);
-        let title = clean_title(if stripped_title.is_empty() {
-            raw_title
+        // If this fansub file sits inside a clear show folder (e.g. "March Comes in Like a Lion (TV Cartoon 2016-2018)"),
+        // prefer the show folder's canonical title so Season 1 & Season 2 with different fansub romanizations always merge!
+        let (title, year, folder_sn) = if let Some(ref sf) = show_folder_opt {
+            if in_episodic_folder {
+                let (ft, fy, fsn) = clean_folder_show_title(sf);
+                if !ft.is_empty() {
+                    (ft, fy, fsn)
+                } else {
+                    let (st, sn) = strip_trailing_season(raw_title);
+                    (clean_title(if st.is_empty() { raw_title } else { &st }), None, sn)
+                }
+            } else {
+                let (st, sn) = strip_trailing_season(raw_title);
+                (clean_title(if st.is_empty() { raw_title } else { &st }), None, sn)
+            }
         } else {
-            &stripped_title
-        });
+            let (st, sn) = strip_trailing_season(raw_title);
+            (clean_title(if st.is_empty() { raw_title } else { &st }), None, sn)
+        };
+        let (_, title_sn) = strip_trailing_season(raw_title);
         let season = if companion_show.is_some() {
             Some(0)
         } else {
-            title_sn.or(folder_season).or(Some(1))
+            folder_season.or(folder_sn).or(title_sn).or(Some(1))
         };
         let norm = normalize_group_key(&title);
         return ParsedMedia {
@@ -336,7 +396,7 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
             category: MediaCategory::Anime,
             tmdb_key: format!("tv:{norm}"),
             title,
-            year: None,
+            year,
             season,
             episode: ep,
             quality,
@@ -360,17 +420,23 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
             .or_else(|| caps.get(4))
             .and_then(|m| m.as_str().parse().ok());
         split_at = caps.get(0).map(|m| m.start());
+        if in_episodic_folder {
+            use_folder_title = true;
+        }
     } else if let Some(caps) = nxnn_re().and_then(|re| re.captures(stem)) {
         season = caps.get(1).and_then(|m| m.as_str().parse().ok());
         episode = caps.get(2).and_then(|m| m.as_str().parse().ok());
         split_at = caps.get(0).map(|m| m.start());
+        if in_episodic_folder {
+            use_folder_title = true;
+        }
     } else if companion_show.is_some() {
         // Movie, OVA, or Special inside a show's companion folder (e.g. "Demon Slayer/Movies/Mugen Train.mkv"
         // or "Attack on Titan Movies/01 Crimson Bow.mkv") -> Season 0 ("Movies & Specials") under that show!
         season = Some(0);
-        if let Some(ecaps) = ep_only_re().and_then(|re| re.captures(stem)) {
+        if let Some(ecaps) = ep_only_re().and_then(|re| re.captures(clean_stem)) {
             episode = ecaps.get(1).and_then(|m| m.as_str().parse().ok());
-        } else if let Some(lcaps) = leading_ep_re().and_then(|re| re.captures(stem.trim())) {
+        } else if let Some(lcaps) = leading_ep_re().and_then(|re| re.captures(clean_stem)) {
             episode = lcaps
                 .get(1)
                 .and_then(|m| m.as_str().parse::<u16>().ok())
@@ -383,50 +449,31 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
         is_companion_movie = true;
     } else if let Some(s_num) = folder_season {
         season = Some(s_num);
-        if let Some(ecaps) = ep_only_re().and_then(|re| re.captures(stem)) {
+        use_folder_title = show_folder_opt.is_some();
+        if let Some(ecaps) = ep_only_re().and_then(|re| re.captures(clean_stem)) {
             episode = ecaps.get(1).and_then(|m| m.as_str().parse().ok());
-            split_at = ecaps.get(0).map(|m| m.start());
-        } else if let Some(lcaps) = leading_ep_re().and_then(|re| re.captures(stem.trim())) {
-            if let Some(ep_num) = lcaps.get(1).and_then(|m| m.as_str().parse::<u16>().ok()) {
-                if ep_num < 1900 {
-                    episode = Some(ep_num);
-                    use_folder_title = true;
-                }
-            }
-        } else if let Some(dcaps) = dash_ep_re().and_then(|re| re.captures(stem.trim())) {
+        } else if let Some(dcaps) = dash_ep_re().and_then(|re| re.captures(clean_stem)) {
             if let Some(ep_num) = dcaps.get(2).and_then(|m| m.as_str().parse::<u16>().ok()) {
                 if ep_num < 1900 {
                     episode = Some(ep_num);
-                    split_at = dcaps.get(1).map(|m| m.end());
+                }
+            }
+        } else if let Some(lcaps) = leading_ep_re().and_then(|re| re.captures(clean_stem)) {
+            if let Some(ep_num) = lcaps.get(1).and_then(|m| m.as_str().parse::<u16>().ok()) {
+                if ep_num < 1900 {
+                    episode = Some(ep_num);
                 }
             }
         }
-    } else if find_show_folder(parent_folders).is_some() && !is_movie_folder_context(parent_folders) {
-        // Episode inside a series/anime folder with no explicit "Season X" subfolder:
-        // e.g. "001 Puss Gets the Boot.mkv", "001-Ordinary Academy Life.mkv", "00 - Pilot.mkv", "01.mkv", "Naruto - 01.mkv"
-        if let Some(lcaps) = leading_ep_re().and_then(|re| re.captures(stem.trim())) {
-            if let Some(ep_num) = lcaps.get(1).and_then(|m| m.as_str().parse::<u16>().ok()) {
-                if ep_num < 1900 {
-                    season = Some(1);
-                    episode = Some(ep_num);
-                    use_folder_title = true;
-                }
-            }
-        } else if let Some(ecaps) = ep_only_re().and_then(|re| re.captures(stem)) {
-            if let Some(ep_num) = ecaps.get(1).and_then(|m| m.as_str().parse::<u16>().ok()) {
-                season = Some(1);
-                episode = Some(ep_num);
-                split_at = ecaps.get(0).map(|m| m.start());
-            }
-        } else if let Some(dcaps) = dash_ep_re().and_then(|re| re.captures(stem.trim())) {
-            if let Some(ep_num) = dcaps.get(2).and_then(|m| m.as_str().parse::<u16>().ok()) {
-                if ep_num < 1900 {
-                    season = Some(1);
-                    episode = Some(ep_num);
-                    split_at = dcaps.get(1).map(|m| m.end());
-                }
-            }
-        } else if let Some(xcaps) = anime_extra_re().and_then(|re| re.captures(stem.trim())) {
+        // Any video inside a clear "Show / Season X" folder is ALWAYS an episode of that show!
+        if episode.is_none() && show_folder_opt.is_some() {
+            episode = Some(0);
+        }
+    } else if in_episodic_folder {
+        // Episode inside a TV/Anime series folder with no explicit "Season X" subfolder:
+        // Always group under the show folder so unusual filenames never scatter as orphan cards!
+        use_folder_title = true;
+        if let Some(xcaps) = anime_extra_re().and_then(|re| re.captures(clean_stem)) {
             season = Some(0);
             episode = Some(
                 xcaps
@@ -434,7 +481,29 @@ pub fn parse_media_filename(file_name: &str, parent_folders: &[String]) -> Parse
                     .and_then(|m| m.as_str().parse::<u16>().ok())
                     .unwrap_or(0),
             );
-            use_folder_title = true;
+        } else if let Some(ecaps) = ep_only_re().and_then(|re| re.captures(clean_stem)) {
+            if let Some(ep_num) = ecaps.get(1).and_then(|m| m.as_str().parse::<u16>().ok()) {
+                season = Some(1);
+                episode = Some(ep_num);
+            }
+        } else if let Some(dcaps) = dash_ep_re().and_then(|re| re.captures(clean_stem)) {
+            if let Some(ep_num) = dcaps.get(2).and_then(|m| m.as_str().parse::<u16>().ok()) {
+                if ep_num < 1900 {
+                    season = Some(1);
+                    episode = Some(ep_num);
+                }
+            }
+        } else if let Some(lcaps) = leading_ep_re().and_then(|re| re.captures(clean_stem)) {
+            if let Some(ep_num) = lcaps.get(1).and_then(|m| m.as_str().parse::<u16>().ok()) {
+                if ep_num < 1900 {
+                    season = Some(1);
+                    episode = Some(ep_num);
+                }
+            }
+        }
+        if season.is_none() {
+            season = Some(1);
+            episode = Some(0);
         }
     }
 
@@ -932,5 +1001,36 @@ mod tests {
         assert_eq!(c3.episode, Some(20));
         assert_eq!(c4.tmdb_key, "tv:claymore");
         assert_eq!(c4.season, Some(0));
+
+        // 8. Real DhakaFlix paths: [Cleo]3-gatsu_no_Lion_-_01_..., [Group] 09 [BDrip], and [cLT] 009-1 - S01E01
+        let march_s1 = vec![
+            "DHAKA-FLIX-10".to_string(),
+            "Anime & Cartoon TV Series".to_string(),
+            "Anime-TV Series ♥  G  —  M".to_string(),
+            "March Comes in Like a Lion (TV Cartoon 2016–2018) 1080p [Dual Audio]".to_string(),
+            "Season 1".to_string(),
+        ];
+        let m1 = parse_media_filename(
+            "[Cleo]3-gatsu_no_Lion_-_01_(Dual Audio_10bit_BD1080p_x265).mkv",
+            &march_s1,
+        );
+        assert_eq!(m1.kind, MediaKind::Episode);
+        assert_eq!(m1.category, MediaCategory::Anime);
+        assert_eq!(m1.title, "March Comes in Like a Lion");
+        assert_eq!(m1.tmdb_key, "tv:march comes in like a lion");
+        assert_eq!(m1.season, Some(1));
+        assert_eq!(m1.episode, Some(1));
+
+        let bd_show = vec![
+            "DHAKA-FLIX-10".to_string(),
+            "Anime & Cartoon TV Series".to_string(),
+            "Anime-TV Series ♥  A  —  F".to_string(),
+            "Angel Beats (TV Cartoon 2010) 1080p".to_string(),
+        ];
+        let b1 = parse_media_filename("[BDrip] 09.mkv", &bd_show);
+        assert_eq!(b1.kind, MediaKind::Episode);
+        assert_eq!(b1.title, "Angel Beats");
+        assert_eq!(b1.tmdb_key, "tv:angel beats");
+        assert_eq!(b1.episode, Some(9));
     }
 }
