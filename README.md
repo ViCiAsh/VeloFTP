@@ -27,27 +27,43 @@ Add one or more servers, index them in the background into an embedded zero-SQL 
 
 ---
 
+## Preview
+
+### Home & Curated Shelves
+![VeloFTP Home](git_assets/Home.jpg)
+
+### Movies Library & Genre Filters
+![VeloFTP Movies](git_assets/Movies.jpg)
+
+### Media Servers & Live Indexing
+![VeloFTP Servers](git_assets/Servers.jpg)
+
+---
+
 ## Features
 
 ### Library & Discovery
-- **FTP & HTTP Directory Crawling**: Concurrent background BFS crawler with live incremental library updates, folder exclusion lists, server health ping checks, scheduled auto-sync, and JSON server import/export.
+- **FTP & HTTP Directory Crawling**: Concurrent background BFS crawler with live incremental library updates, folder exclusion lists, server latency & throughput checks (`Ping All`), scheduled auto-sync, and JSON server import/export.
 - **Live Directory Browser**: Browse any server's raw folder tree directly and stream files without waiting for a full index.
 - **Smart Categorization**: Automatically parses titles, years, resolutions (`4K`/`1080p`/`720p`), seasons, episodes, and fansub conventions into **Movies**, **TV Shows**, **Anime**, and **Docs & Others**.
 - **Duplicate Merging & Version Picker**: Automatically groups multiple sources/qualities of the same title so you can pick the best server or encode before playing.
-- **Curation & Productivity**: **Continue Watching**, **My List (Watchlist)**, **Custom Playlists**, **Collections & "More Like This"**, **Watched** badges, and **Watch Stats & Insights**.
+- **Curation & Discovery**: **Continue Watching** (with per-item remove & Clear History), **My List (Watchlist)**, **Custom Playlists**, **Collections & "More Like This"**, **Watched** badges, **Surprise Me** random unwatched picker, **Watch Trailer** preview, and **Watch Stats & Insights**.
 - **Optional TMDB Enrichment**: Enter your own TMDB API key in Settings to automatically fetch and locally cache posters, backdrops, ratings, genres, and synopses — plus manual **Fix Match** per title.
 
 ### Built-in Cinema Player
 - **Out-of-the-Box Playback**: Powered by bundled **FFmpeg / FFprobe** + **Rodio** with optional hardware-accelerated decoding (`-hwaccel auto`) and native 1080p Lanczos scaling.
-- **Subtitles**: Embedded MKV/MP4 tracks, sidecar `.srt`/`.vtt`/`.ass` files, local subtitle file browser, **OpenSubtitles** online search & download, live sync delay (`±0.1s` / `±0.5s`), and customizable size, color, background, **Bold**, and **Italic** styles.
-- **Audio & Playback Controls**: Multi-audio track switching, **Audio EQ presets** (Flat, Dialogue Boost, Night Mode, Bass Boost), volume slider up to `150%`, playback speed (`0.5x`–`2.0x`), aspect ratio cycling, **3D SBS / OU → 2D** auto-conversion, **A–B Repeat**, **Sleep Timer**, **PNG Snapshots**, **Always-on-Top**, and **Screen Lock**.
-- **Episode Flow**: MKV chapter navigation, **+85s Skip Intro**, automatic resume, and a **15-second Up-Next** auto-play countdown for TV & Anime episodes.
+- **Natural Cinema Controls**: Click anywhere to pause/resume, scroll wheel to adjust volume (`0%`–`150%`), centered Play/Pause with **Previous / Next Video** switching, live **OSD feedback pill**, **Mini Floating Player (PiP)**, **Stats for Nerds (`I`)**, and **Windows hardware media keys** support.
+- **Subtitles Studio**: Embedded MKV/MP4 tracks, sidecar `.srt`/`.vtt`/`.ass` auto-load (including for offline videos), local file browser, **OpenSubtitles** online search & download, live sync delay (`±0.1s` / `±0.5s`), **percentage size slider + direct input (`50%`–`250%`)**, **vertical position slider**, and Bold/Italic/Color/Background styles.
+- **Audio & Playback Controls**: Multi-audio track switching, **Preferred Default Audio & Subtitle Languages**, **Audio EQ presets** (Normal, Dialogue Boost, Night Mode, Bass Boost), playback speed (`0.5x`–`2.0x`), aspect ratio cycling, **3D SBS / OU → 2D** auto-conversion, **A–B Repeat**, **Sleep Timer**, **PNG Snapshots**, **Always-on-Top**, and **Screen Lock**.
+- **Episode Flow**: **In-player Season Episode switcher drawer**, MKV chapter markers, **customizable Skip Intro** (toggle + custom duration), automatic resume, and a **15-second Up-Next** auto-play countdown for TV & Anime episodes.
+- **Discord Rich Presence**: Optional toggle in Settings displays your currently playing title, resolution/codec, and **real-time video progress bar** on Discord.
 - **External Player Picker**: Auto-detects Windows default and installed players (VLC, mpv, PotPlayer, MPC-HC, etc.) and supports custom `.exe` paths.
 
 ### Offline Downloads & Desktop Polish
-- **Resumable Download Manager**: Queue individual titles or **Batch Download** an entire season with pause/resume, configurable speed limiter, live toast notifications, and offline playback.
-- **Theme Studio**: 7 curated themes (`VeloFTP Studio`, `Midnight Cinema`, `AMOLED Pitch`, `Crimson Theater`, `Tokyo Sakura`, `Emerald Nord`, `Daylight Frost`) with custom accent colors, poster density, corner geometry, and `prefers-reduced-motion` support.
-- **Native Windows Integration**: Custom frameless titlebar, **Start automatically at Windows startup**, **Close to System Tray**, automatic hardware/software renderer fallback for older GPUs, and structured crash logs in `%LOCALAPPDATA%\VeloFTP\logs`.
+- **Full Download Manager**: Live transfer speed & ETA, pause/resume/cancel/retry, **Pause All / Resume All / Clear Finished**, filter pills, configurable speed limiter, **Batch Season Download**, and **Delete** from disk.
+- **Dedicated Downloaded Page**: Persistent offline video library that recursively scans your Settings download folder, displays cached posters offline, supports search & sorting, and plays directly inside the built-in or external player.
+- **Theme Studio & Onboarding**: 3-step first-launch welcome wizard, 7 curated themes (`VeloFTP Studio`, `Midnight Cinema`, `AMOLED Pitch`, `Crimson Theater`, `Tokyo Sakura`, `Emerald Nord`, `Daylight Frost`), custom accent colors, poster density, corner geometry, and `prefers-reduced-motion` support.
+- **Native Windows Integration**: Custom frameless titlebar, **Start automatically at Windows startup**, **Close to System Tray**, **Full JSON Backup & Restore**, automatic **GitHub Update Checker**, hardware/software renderer fallback, and structured crash logs in `%LOCALAPPDATA%\VeloFTP\logs`.
 
 ---
 
@@ -55,35 +71,37 @@ Add one or more servers, index them in the background into an embedded zero-SQL 
 
 Download the latest release from the [**GitHub Releases**](https://github.com/ViCiAsh/VeloFTP/releases/latest) page:
 
-1. **Windows Installer (Recommended)**: Run `VeloFTP-Setup-v1.0.0.exe`
+1. **Windows Installer (Recommended)**: Run `VeloFTP-Setup-vX.Y.Z.exe`
    - Installs VeloFTP into `Program Files\VeloFTP`.
    - **Bundles `ffmpeg.exe` and `ffprobe.exe`** so the built-in player works immediately out of the box.
    - Automatically installs the **Microsoft Visual C++ 2015–2022 Redistributable (x64)** if it is not already present on your PC.
-2. **Portable ZIP**: Extract `VeloFTP-v1.0.0-windows-x86_64.zip` anywhere and run `VeloFTP.exe` (`ffmpeg.exe` and `ffprobe.exe` are included alongside the executable).
+2. **Portable ZIP**: Extract `VeloFTP-vX.Y.Z-windows-x86_64.zip` anywhere and run `VeloFTP.exe` (`ffmpeg.exe` and `ffprobe.exe` are included alongside the executable).
 
 > **Note:** All user data, indexed libraries, poster caches, settings, and logs are stored in standard Windows AppData folders (`%LOCALAPPDATA%\VeloFTP` / `%APPDATA%\VeloFTP`), never inside `Program Files`.
 
 ---
 
-## Player Keyboard Shortcuts
+## Player Keyboard & Mouse Shortcuts
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Space` / `K` | Play / Pause |
-| `←` / `→` | Seek `-10s` / `+10s` |
-| `J` / `L` | Seek `-30s` / `+30s` |
-| `↑` / `↓` | Volume Up / Down |
+| `Click` / `Space` / `K` | Play / Pause |
+| `Double-Click` / `F` | Toggle Fullscreen |
+| `Scroll Wheel` / `↑` `↓` | Volume Up / Down |
+| `←` / `→` or `J` / `L` | Seek Backward / Forward |
 | `M` | Mute / Unmute |
-| `F` | Toggle Fullscreen |
 | `B` | Cycle Audio Track |
 | `V` | Cycle Subtitle Track |
 | `G` / `H` | Subtitle Delay `-0.1s` / `+0.1s` |
 | `[` / `]` / `\` | Playback Speed `-` / `+` / Reset (`1.0x`) |
-| `N` | Next Episode |
-| `PgDn` | Skip Intro (`+85s`) |
+| `S` | Skip Intro (customizable duration) |
+| `PageUp` / `N` | Previous / Next Video |
+| `I` | Toggle Stats for Nerds |
+| `W` | Toggle Mini Floating Player (PiP) |
 | `D` | Cycle 3D → 2D Mode |
-| `R` | Cycle Aspect Ratio |
-| `O` | Toggle Always-on-Top |
+| `R` | Loop Video |
+| `T` | Toggle Always-on-Top |
+| `P` | Save PNG Snapshot |
 | `Esc` | Close Drawer / Exit Player |
 
 ---
@@ -103,11 +121,11 @@ cargo run --release
 
 ### Run Unit Tests
 ```powershell
-cargo test
+cargo test --locked
 ```
 
 ### Building the Windows Installer Locally
-See [BUILDING_INSTALLER.md](BUILDING_INSTALLER.md) for instructions on packaging `VeloFTP-Setup-v1.0.0.exe` with Inno Setup 6 (`ISCC.exe`).
+See [BUILDING_INSTALLER.md](BUILDING_INSTALLER.md) for instructions on packaging `VeloFTP-Setup-vX.Y.Z.exe` with Inno Setup 6 (`ISCC.exe`).
 
 ---
 
