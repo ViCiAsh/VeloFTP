@@ -700,6 +700,12 @@ export component AppWindow inherits Window {
                         }
                     }
 
+                    // Flexible spacer so Top Bar (and Main Viewport) always stretches to 100% width
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: transparent;
+                    }
+
                     if AppState.update-available && root.width >= 760px : VerticalLayout {
                         alignment: center;
                         AppButton {
@@ -779,6 +785,7 @@ export component AppWindow inherits Window {
                 content-width: self.visible-width;
 
                 VerticalLayout {
+                    width: parent.visible-width;
                     alignment: start;
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
@@ -3127,6 +3134,7 @@ export component AppWindow inherits Window {
                 content-width: self.visible-width;
 
                 VerticalLayout {
+                    width: parent.visible-width;
                     alignment: start;
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
