@@ -371,6 +371,7 @@ component ShortcutChip inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "VeloFTP";
+    icon: AppState.app-icon;
     preferred-width: 1280px;
     preferred-height: 820px;
     min-width: 560px;
@@ -460,7 +461,8 @@ export component AppWindow inherits Window {
                         width: 32px;
                         height: 32px;
                         border-radius: 8px;
-                        background: Theme.accent;
+                        background: transparent;
+                        clip: true;
 
                         TouchArea {
                             mouse-cursor: pointer;
@@ -468,10 +470,10 @@ export component AppWindow inherits Window {
                         }
 
                         Image {
-                            source: @image-url("assets/icons/logo.svg");
-                            width: 16px;
-                            height: 16px;
-                            colorize: Theme.accent-text;
+                            source: AppState.app-icon;
+                            width: 100%;
+                            height: 100%;
+                            image-fit: contain;
                         }
                     }
 

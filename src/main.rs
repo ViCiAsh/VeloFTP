@@ -129,6 +129,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
 
         let state = ui.global::<AppState>();
+        state.set_app_icon(tray_startup::load_embedded_slint_icon());
         state.set_app_fullscreen(false);
         state.set_tmdb_api_key(settings.tmdb_api_key.clone().into());
         state.set_opensubtitles_api_key(settings.opensubtitles_api_key.clone().into());

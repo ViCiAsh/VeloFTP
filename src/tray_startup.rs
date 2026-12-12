@@ -70,6 +70,20 @@ impl TrayController {
     }
 }
 
+pub fn load_embedded_slint_icon() -> slint::Image {
+    if let Ok(img) = image::load_from_memory_with_format(EMBEDDED_ICO, image::ImageFormat::Ico) {
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+            rgba.as_raw(),
+            w,
+            h,
+        );
+        return slint::Image::from_rgba8(buf);
+    }
+    slint::Image::default()
+}
+
 fn load_embedded_tray_icon() -> Result<Icon> {
     if let Ok(img) = image::load_from_memory_with_format(EMBEDDED_ICO, image::ImageFormat::Ico) {
         let rgba = img.to_rgba8();
