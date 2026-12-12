@@ -167,29 +167,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         download_mgr.set_speed_limit_mbps(settings.download_speed_limit_mbps.max(0) as u64);
         state.set_detected_player("Detecting...".into());
 
-        // Load previously downloaded offline videos from the Settings download folder
-        {
-            let dl_dir = PathBuf::from(&settings.download_dir);
-            let dl_mgr_init = download_mgr.clone();
-            let ui_w_dl = ui.as_weak();
-            let done_init = completed_dl_toasts.clone();
-            let epoch_init = toast_epoch.clone();
-            rt.spawn_blocking(move || {
-                dl_mgr_init.load_existing_folder(&dl_dir);
-                // Pre-mark existing offline files as already notified so they don't fire toasts on boot
-                for t in dl_mgr_init.list_tasks() {
-                    if t.status == DownloadStatus::Completed {
-                        done_init.lock().unwrap_or_else(|e| e.into_inner()).insert(t.id);
-                    }
-                }
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = ui_w_dl.upgrade() {
-                        refresh_downloads(&ui, &dl_mgr_init, &done_init, &epoch_init);
-                    }
-                });
-            });
-            refresh_offline_videos_async(ui.as_weak(), storage.clone(), rt.clone());
-        }
+        // Populate the dedicated Downloaded offline library from the Settings download folder
+        refresh_offline_videos_async(ui.as_weak(), storage.clone(), rt.clone());
 
         let ui_w_init = ui.as_weak();
         let configured_p = settings.player_path.clone();
