@@ -192,6 +192,14 @@ export component DetailModal inherits Rectangle {
                         }
 
                         AppButton {
+                            label: "Watch Trailer";
+                            icon: @image-url("../assets/icons/external.svg");
+                            has-icon: true;
+                            variant: "secondary";
+                            clicked => { Actions.watch-trailer(AppState.detail.item-key, AppState.detail.title); }
+                        }
+
+                        AppButton {
                             label: "Fix Match";
                             variant: "ghost";
                             clicked => {
@@ -233,6 +241,14 @@ export component DetailModal inherits Rectangle {
                             has-icon: true;
                             variant: "secondary";
                             clicked => { Actions.download-season(); }
+                        }
+
+                        AppButton {
+                            label: "Watch Trailer";
+                            icon: @image-url("../assets/icons/external.svg");
+                            has-icon: true;
+                            variant: "secondary";
+                            clicked => { Actions.watch-trailer(AppState.detail.item-key, AppState.detail.title); }
                         }
 
                         AppButton {

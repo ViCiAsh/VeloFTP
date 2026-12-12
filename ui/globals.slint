@@ -451,6 +451,9 @@ export global AppState {
     in-out property <int> download-speed-limit: 0;
     in-out property <bool> start-at-startup: false;
     in-out property <bool> close-to-tray: false;
+    in-out property <bool> discord-rpc: false;
+    in-out property <string> preferred-audio-lang: "Default";
+    in-out property <string> preferred-sub-lang: "Default";
     in-out property <bool> onboarding-open: false;
     in property <string> app-version: "1.0.0";
     in property <int> dl-active-count: 0;
@@ -538,6 +541,10 @@ export global Actions {
     callback check-for-updates();
     callback export-full-backup();
     callback import-full-backup();
+    callback surprise-me();
+    callback watch-trailer(string, string);
+    callback remove-history-item(string);
+    callback clear-watch-history();
 
     // Playlists, Fix Match, Command Palette, Diagnostics & Batch Downloads
     callback create-playlist(string);

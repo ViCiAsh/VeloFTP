@@ -200,6 +200,32 @@ impl Storage {
         Ok(items)
     }
 
+    pub fn remove_history(&self, media_id: &str) -> Result<()> {
+        let write_txn = self.db.begin_write()?;
+        {
+            let mut table = write_txn.open_table(HISTORY_TABLE)?;
+            table.remove(media_id)?;
+        }
+        write_txn.commit()?;
+        Ok(())
+    }
+
+    pub fn clear_history(&self) -> Result<()> {
+        let write_txn = self.db.begin_write()?;
+        {
+            let mut table = write_txn.open_table(HISTORY_TABLE)?;
+            let keys: Vec<String> = table
+                .iter()?
+                .filter_map(|r| r.ok().map(|(k, _)| k.value().to_string()))
+                .collect();
+            for k in keys {
+                table.remove(k.as_str())?;
+            }
+        }
+        write_txn.commit()?;
+        Ok(())
+    }
+
     pub fn get_settings(&self) -> Result<AppSettings> {
         Ok(self.get_json(SETTINGS_TABLE, SETTINGS_KEY)?.unwrap_or_default())
     }

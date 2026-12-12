@@ -180,6 +180,12 @@ pub struct AppSettings {
     pub start_at_startup: bool,
     pub close_to_tray: bool,
     pub onboarding_completed: bool,
+    #[serde(default)]
+    pub discord_rpc: bool,
+    #[serde(default = "default_lang_pref")]
+    pub preferred_audio_lang: String,
+    #[serde(default = "default_lang_pref")]
+    pub preferred_sub_lang: String,
 }
 
 impl Default for AppSettings {
@@ -219,6 +225,9 @@ impl Default for AppSettings {
             start_at_startup: false,
             close_to_tray: false,
             onboarding_completed: false,
+            discord_rpc: false,
+            preferred_audio_lang: "Default".to_string(),
+            preferred_sub_lang: "Default".to_string(),
         }
     }
 }
@@ -237,6 +246,10 @@ fn default_show_skip_intro() -> bool {
 
 fn default_skip_intro_seconds() -> i32 {
     85
+}
+
+fn default_lang_pref() -> String {
+    "Default".to_string()
 }
 
 pub fn format_bytes(bytes: u64) -> String {

@@ -2,6 +2,7 @@
 
 mod builtin_player;
 mod crawler;
+mod discord_rpc;
 mod downloads;
 mod models;
 mod parser;
@@ -159,6 +160,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_download_speed_limit(settings.download_speed_limit_mbps);
         state.set_start_at_startup(settings.start_at_startup);
         state.set_close_to_tray(settings.close_to_tray);
+        state.set_discord_rpc(settings.discord_rpc);
+        state.set_preferred_audio_lang(settings.preferred_audio_lang.clone().into());
+        state.set_preferred_sub_lang(settings.preferred_sub_lang.clone().into());
         let has_servers = storage
             .list_servers()
             .map(|s| !s.is_empty())
@@ -333,6 +337,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let actions = ui.global::<Actions>();
+    let discord_rpc = discord_rpc::DiscordRpc::new(ui.global::<AppState>().get_discord_rpc());
     let osd_epoch = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let pip_saved_rect: Arc<Mutex<Option<(slint::PhysicalPosition, slint::PhysicalSize, bool)>>> =
         Arc::new(Mutex::new(None));
@@ -1590,6 +1595,130 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
+        actions.on_surprise_me(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let items = storage_c.list_media().unwrap_or_default();
+            let watched = storage_c.list_watched().unwrap_or_default();
+            let mut candidates: Vec<MediaItem> = items
+                .iter()
+                .filter(|m| !watched.contains(&item_group_key(m)))
+                .cloned()
+                .collect();
+            if candidates.is_empty() {
+                candidates = items;
+            }
+            if candidates.is_empty() {
+                ui.global::<AppState>()
+                    .set_status_banner("Add & index a server first to use Surprise Me!".into());
+                return;
+            }
+            let seed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos() as usize)
+                .unwrap_or(0);
+            let chosen = &candidates[seed % candidates.len()];
+            let kind = if chosen.kind == MediaKind::Episode {
+                "show"
+            } else {
+                "movie"
+            };
+            ui.global::<Actions>()
+                .invoke_open_detail(item_group_key(chosen).into(), kind.into());
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_watch_trailer(move |item_key, title| {
+            let api_key = ui_weak
+                .upgrade()
+                .map(|ui| ui.global::<AppState>().get_tmdb_api_key().trim().to_string())
+                .unwrap_or_default();
+            let key_s = item_key.to_string();
+            let title_s = title.to_string();
+            let storage_bg = storage_c.clone();
+            let ui_w = ui_weak.clone();
+            rt_c.spawn(async move {
+                let mut trailer_url: Option<String> = None;
+                if !api_key.is_empty() {
+                    if let Ok(Some(meta)) = storage_bg.get_tmdb(&key_s) {
+                        if meta.tmdb_id > 0 {
+                            let media_type = if key_s.starts_with("tv:") { "tv" } else { "movie" };
+                            let url = format!(
+                                "https://api.themoviedb.org/3/{media_type}/{}/videos?api_key={api_key}",
+                                meta.tmdb_id
+                            );
+                            if let Ok(resp) = reqwest::Client::new().get(&url).send().await {
+                                if let Ok(v) = resp.json::<serde_json::Value>().await {
+                                    if let Some(arr) = v.get("results").and_then(|r| r.as_array()) {
+                                        let yt_key = arr
+                                            .iter()
+                                            .find(|x| {
+                                                x.get("site").and_then(|s| s.as_str())
+                                                    == Some("YouTube")
+                                                    && x.get("type").and_then(|s| s.as_str())
+                                                        == Some("Trailer")
+                                            })
+                                            .or_else(|| {
+                                                arr.iter().find(|x| {
+                                                    x.get("site").and_then(|s| s.as_str())
+                                                        == Some("YouTube")
+                                                })
+                                            })
+                                            .and_then(|x| x.get("key").and_then(|k| k.as_str()));
+                                        if let Some(k) = yt_key {
+                                            trailer_url =
+                                                Some(format!("https://www.youtube.com/watch?v={k}"));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let final_url = trailer_url.unwrap_or_else(|| {
+                    let q = percent_encoding::utf8_percent_encode(
+                        &format!("{title_s} official trailer"),
+                        percent_encoding::NON_ALPHANUMERIC,
+                    )
+                    .to_string();
+                    format!("https://www.youtube.com/results?search_query={q}")
+                });
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        ui.global::<Actions>()
+                            .invoke_open_external_url(final_url.into());
+                    }
+                });
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_remove_history_item(move |media_id| {
+            let _ = storage_c.remove_history(media_id.as_str());
+            if let Some(ui) = ui_weak.upgrade() {
+                refresh_history(&ui, &storage_c);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_clear_watch_history(move || {
+            let _ = storage_c.clear_history();
+            if let Some(ui) = ui_weak.upgrade() {
+                refresh_history(&ui, &storage_c);
+                ui.global::<AppState>()
+                    .set_status_banner("Watch history cleared".into());
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
         let rt_c = rt.clone();
         actions.on_export_full_backup(move || {
             let ui_w = ui_weak.clone();
@@ -2175,7 +2304,34 @@ fn main() -> Result<(), Box<dyn Error>> {
                     };
                     let ms = start.elapsed().as_millis();
                     let text = if ok {
-                        format!("Online · {ms} ms")
+                        let speed_suffix = if server.kind == ServerKind::HttpIndex {
+                            let probe_start = Instant::now();
+                            match reqwest::Client::builder()
+                                .timeout(Duration::from_secs(3))
+                                .build()
+                                .ok()
+                            {
+                                Some(c) => match c.get(&server.host_or_url).send().await {
+                                    Ok(r) => match r.bytes().await {
+                                        Ok(b) if b.len() >= 1024 => {
+                                            let secs = probe_start.elapsed().as_secs_f64().max(0.001);
+                                            let kbps = (b.len() as f64 / 1024.0) / secs;
+                                            if kbps >= 1024.0 {
+                                                format!(" · {:.1} MB/s", kbps / 1024.0)
+                                            } else {
+                                                format!(" · {:.0} KB/s", kbps)
+                                            }
+                                        }
+                                        _ => String::new(),
+                                    },
+                                    Err(_) => String::new(),
+                                },
+                                None => String::new(),
+                            }
+                        } else {
+                            String::new()
+                        };
+                        format!("Online · {ms} ms{speed_suffix}")
                     } else {
                         "Offline".to_string()
                     };
@@ -2435,6 +2591,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let bp_c = builtin_player.clone();
         let dl_c = download_mgr.clone();
         let rt_c = rt.clone();
+        let discord_rpc_save = discord_rpc.clone();
         actions.on_save_all_settings(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             let state = ui.global::<AppState>();
@@ -2468,6 +2625,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             let download_speed_limit_mbps = state.get_download_speed_limit();
             let start_at_startup = state.get_start_at_startup();
             let close_to_tray = state.get_close_to_tray();
+            let discord_rpc_enabled = state.get_discord_rpc();
+            let preferred_audio_lang = state.get_preferred_audio_lang().to_string();
+            let preferred_sub_lang = state.get_preferred_sub_lang().to_string();
+            discord_rpc_save.set_enabled(discord_rpc_enabled);
             bp_c.set_hw_accel(hw_accel);
             dl_c.set_speed_limit_mbps(download_speed_limit_mbps.max(0) as u64);
 
@@ -2516,6 +2677,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     start_at_startup,
                     close_to_tray,
                     onboarding_completed: existing.onboarding_completed,
+                    discord_rpc: discord_rpc_enabled,
+                    preferred_audio_lang,
+                    preferred_sub_lang,
                 };
 
                 let save_res = storage_bg.save_settings(&settings);
@@ -3030,6 +3194,50 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // System Tray Icon & Close-to-Tray Window Lifecycle
     let _tray_ctrl = tray_startup::TrayController::new().ok();
+    let media_keys_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let discord_mk = discord_rpc.clone();
+        let last_rpc_title = Arc::new(Mutex::new(String::new()));
+        media_keys_timer.start(TimerMode::Repeated, Duration::from_millis(120), move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let st = ui.global::<AppState>();
+            let p = st.get_player();
+
+            // Sync Discord Rich Presence cleanly with live playback state
+            let mut last_t = last_rpc_title.lock().unwrap_or_else(|e| e.into_inner());
+            if p.open && !p.paused {
+                let cur_title = p.title.to_string();
+                if *last_t != cur_title {
+                    *last_t = cur_title.clone();
+                    let state_line = if p.tech_badge.is_empty() {
+                        "Streaming on VeloFTP".to_string()
+                    } else {
+                        format!("{} · VeloFTP", p.tech_badge)
+                    };
+                    discord_mk.set_watching(&format!("Watching {cur_title}"), &state_line);
+                }
+            } else if !last_t.is_empty() {
+                last_t.clear();
+                discord_mk.clear_activity();
+            }
+            drop(last_t);
+
+            // Hardware Windows Media Keys (only when built-in player is open)
+            if p.open {
+                if let Some(key) = tray_startup::poll_windows_media_key() {
+                    let act = ui.global::<Actions>();
+                    match key {
+                        tray_startup::MediaKeyAction::PlayPause => act.invoke_player_toggle_pause(),
+                        tray_startup::MediaKeyAction::Next => act.invoke_player_next_episode(),
+                        tray_startup::MediaKeyAction::Prev => act.invoke_player_prev_episode(),
+                        tray_startup::MediaKeyAction::Stop => act.invoke_player_close(),
+                    }
+                }
+            }
+        });
+    }
+
     let tray_timer = Timer::default();
     if let Some(tray) = _tray_ctrl {
         let ui_weak = ui.as_weak();
@@ -3552,18 +3760,49 @@ fn make_playback_callbacks(
                             label: t.label.into(),
                         })
                         .collect();
-                    let default_sub = stracks
-                        .iter()
-                        .find(|t| {
-                            if t.id.as_str() == "off" {
-                                return false;
+                    let pref_sub = ui.global::<AppState>().get_preferred_sub_lang().to_string();
+                    let pref_audio = ui.global::<AppState>().get_preferred_audio_lang().to_string();
+
+                    let default_sub = if pref_sub == "Off" {
+                        "off".into()
+                    } else {
+                        let sub_match = if pref_sub != "Default" {
+                            let needle = lang_match_token(&pref_sub);
+                            stracks.iter().find(|t| {
+                                t.id.as_str() != "off"
+                                    && t.label.as_str().to_lowercase().contains(needle)
+                            })
+                        } else {
+                            None
+                        };
+                        sub_match
+                            .or_else(|| {
+                                stracks.iter().find(|t| {
+                                    if t.id.as_str() == "off" {
+                                        return false;
+                                    }
+                                    let low = t.label.as_str().to_lowercase();
+                                    !low.contains("sign")
+                                        && !low.contains("song")
+                                        && !low.contains("forced")
+                                })
+                            })
+                            .or_else(|| stracks.iter().find(|t| t.id.as_str() != "off"))
+                            .map(|t| t.id.clone())
+                            .unwrap_or_else(|| "off".into())
+                    };
+
+                    if pref_audio != "Default" {
+                        let needle = lang_match_token(&pref_audio);
+                        if let Some((aidx, _)) = atracks.iter().enumerate().find(|(_, t)| {
+                            t.label.as_str().to_lowercase().contains(needle)
+                        }) {
+                            if aidx != 0 && p.selected_audio_idx == 0 {
+                                p.selected_audio_idx = aidx as i32;
+                                ui.global::<Actions>().invoke_player_select_audio(aidx as i32);
                             }
-                            let low = t.label.as_str().to_lowercase();
-                            !low.contains("sign") && !low.contains("song") && !low.contains("forced")
-                        })
-                        .or_else(|| stracks.iter().find(|t| t.id.as_str() != "off"))
-                        .map(|t| t.id.clone())
-                        .unwrap_or_else(|| "off".into());
+                        }
+                    }
 
                     let dur = p.duration_secs.max(1.0) as f64;
                     let ratios: Vec<f32> = tech
@@ -5411,4 +5650,17 @@ fn spawn_update_check(
             }
         });
     });
+}
+
+fn lang_match_token(lang: &str) -> &'static str {
+    match lang {
+        "English" => "eng",
+        "Japanese" => "jpn",
+        "Hindi" => "hin",
+        "Spanish" => "spa",
+        "Korean" => "kor",
+        "Arabic" => "ara",
+        "French" => "fre",
+        _ => "",
+    }
 }

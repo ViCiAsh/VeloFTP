@@ -840,6 +840,15 @@ export component AppWindow inherits Window {
                                     btn-height: 38px;
                                     clicked => { Actions.open-detail(AppState.hero.id, AppState.hero.kind); }
                                 }
+
+                                AppButton {
+                                    label: "Surprise Me";
+                                    icon: @image-url("assets/icons/star.svg");
+                                    has-icon: true;
+                                    variant: "ghost";
+                                    btn-height: 38px;
+                                    clicked => { Actions.surprise-me(); }
+                                }
                             }
                         }
                     }
@@ -848,18 +857,29 @@ export component AppWindow inherits Window {
                     if AppState.history-list.length > 0 : VerticalLayout {
                         spacing: 12px;
 
-                        Text {
-                            text: "Continue Watching";
-                            color: Theme.text-primary;
-                            font-size: 17px;
-                            font-weight: 700;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text {
+                                text: "Continue Watching";
+                                color: Theme.text-primary;
+                                font-size: 17px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            AppButton {
+                                label: "Clear History";
+                                variant: "ghost";
+                                btn-height: 28px;
+                                clicked => { Actions.clear-watch-history(); }
+                            }
                         }
 
                         FlexboxLayout {
                             spacing: 12px;
 
                             for h in AppState.history-list : Rectangle {
-                                width: 224px;
+                                width: 236px;
                                 height: 64px;
                                 border-radius: Theme.radius-md;
                                 background: h-ta.has-hover ? Theme.surface-hover : Theme.surface;
@@ -872,6 +892,7 @@ export component AppWindow inherits Window {
 
                                 VerticalLayout {
                                     padding: 12px;
+                                    padding-right: 32px;
                                     spacing: 3px;
 
                                     Text {
@@ -902,6 +923,28 @@ export component AppWindow inherits Window {
                                             font-size: 11px;
                                             overflow: elide;
                                         }
+                                    }
+                                }
+
+                                // Subtle Remove from Continue Watching button
+                                Rectangle {
+                                    x: parent.width - 26px;
+                                    y: 8px;
+                                    width: 20px;
+                                    height: 20px;
+                                    border-radius: 10px;
+                                    background: h-rm.has-hover ? Theme.danger.with-alpha(0.25) : transparent;
+
+                                    h-rm := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { Actions.remove-history-item(h.media-id); }
+                                    }
+
+                                    Image {
+                                        source: @image-url("assets/icons/close.svg");
+                                        width: 11px;
+                                        height: 11px;
+                                        colorize: h-rm.has-hover ? Theme.danger : Theme.text-muted;
                                     }
                                 }
 
@@ -2438,6 +2481,54 @@ export component AppWindow inherits Window {
                         }
 
                         StyledToggle {
+                            label: "Discord Rich Presence (show watching status on Discord)";
+                            checked <=> AppState.discord-rpc;
+                            toggled => { Actions.save-all-settings(); }
+                        }
+
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "Preferred Default Audio Language";
+                                color: Theme.text-secondary;
+                                font-size: 12px;
+                                font-weight: 600;
+                            }
+                            FlexboxLayout {
+                                spacing: 6px;
+                                for lang in ["Default", "English", "Japanese", "Hindi", "Spanish", "Korean"] : ChoicePill {
+                                    label: lang;
+                                    active: AppState.preferred-audio-lang == lang;
+                                    clicked => {
+                                        AppState.preferred-audio-lang = lang;
+                                        Actions.save-all-settings();
+                                    }
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "Preferred Default Subtitle Language";
+                                color: Theme.text-secondary;
+                                font-size: 12px;
+                                font-weight: 600;
+                            }
+                            FlexboxLayout {
+                                spacing: 6px;
+                                for lang in ["Default", "English", "Off", "Spanish", "Arabic", "French"] : ChoicePill {
+                                    label: lang;
+                                    active: AppState.preferred-sub-lang == lang;
+                                    clicked => {
+                                        AppState.preferred-sub-lang = lang;
+                                        Actions.save-all-settings();
+                                    }
+                                }
+                            }
+                        }
+
+                        StyledToggle {
                             label: "Auto-open Windows default external player when supported";
                             checked <=> AppState.auto-launch-windows-default;
                         }
@@ -2612,6 +2703,12 @@ export component AppWindow inherits Window {
                                 variant: "secondary";
                                 btn-height: 32px;
                                 clicked => { Actions.import-full-backup(); }
+                            }
+                            AppButton {
+                                label: "Clear Watch History";
+                                variant: "danger";
+                                btn-height: 32px;
+                                clicked => { Actions.clear-watch-history(); }
                             }
                             AppButton {
                                 label: "Replay Welcome Guide";

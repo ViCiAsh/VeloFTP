@@ -1,0 +1,149 @@
+//! Lightweight, zero-dependency Discord Rich Presence client over Windows Named Pipes
+//! (`\\.\pipe\discord-ipc-0` .. `9`). Gracefully no-ops if Discord is not running.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+const DEFAULT_CLIENT_ID: &str = "1316000000000000000";
+
+#[derive(Clone)]
+pub struct DiscordRpc {
+    enabled: Arc<AtomicBool>,
+    #[cfg(target_os = "windows")]
+    pipe: Arc<Mutex<Option<std::fs::File>>>,
+}
+
+impl Default for DiscordRpc {
+    fn default() -> Self {
+        Self::new(false)
+    }
+}
+
+impl DiscordRpc {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled: Arc::new(AtomicBool::new(enabled)),
+            #[cfg(target_os = "windows")]
+            pipe: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        let prev = self.enabled.swap(enabled, Ordering::Relaxed);
+        if prev && !enabled {
+            self.clear_activity();
+        }
+    }
+
+    pub fn set_watching(&self, title: &str, state_line: &str) {
+        if !self.enabled.load(Ordering::Relaxed) {
+            return;
+        }
+        let title_owned = title.to_string();
+        let state_owned = state_line.to_string();
+        let this = self.clone();
+        std::thread::spawn(move || {
+            this.send_activity(Some((&title_owned, &state_owned)));
+        });
+    }
+
+    pub fn clear_activity(&self) {
+        let this = self.clone();
+        std::thread::spawn(move || {
+            this.send_activity(None);
+        });
+    }
+
+    #[cfg(target_os = "windows")]
+    fn send_activity(&self, activity: Option<(&str, &str)>) {
+        use std::io::{Read, Write};
+
+        let mut guard = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            if activity.is_none() {
+                return;
+            }
+            // Try connecting to discord-ipc-0..9
+            for idx in 0..10 {
+                let path = format!(r"\\.\pipe\discord-ipc-{idx}");
+                if let Ok(mut file) = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&path)
+                {
+                    let hs = serde_json::json!({
+                        "v": 1,
+                        "client_id": DEFAULT_CLIENT_ID
+                    })
+                    .to_string();
+                    if write_ipc_frame(&mut file, 0, hs.as_bytes()).is_ok() {
+                        // Drain handshake response header+payload (best-effort)
+                        let mut hdr = [0u8; 8];
+                        if file.read_exact(&mut hdr).is_ok() {
+                            let len = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
+                            if len <= 65536 {
+                                let mut sink = vec![0u8; len];
+                                let _ = file.read_exact(&mut sink);
+                            }
+                        }
+                        *guard = Some(file);
+                        break;
+                    }
+                }
+            }
+        }
+
+        let Some(file) = guard.as_mut() else {
+            return;
+        };
+
+        let pid = std::process::id();
+        let nonce = format!("veloftp-{}", std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0));
+
+        let payload = if let Some((details, state_line)) = activity {
+            serde_json::json!({
+                "cmd": "SET_ACTIVITY",
+                "args": {
+                    "pid": pid,
+                    "activity": {
+                        "details": details,
+                        "state": state_line,
+                        "type": 3
+                    }
+                },
+                "nonce": nonce
+            })
+        } else {
+            serde_json::json!({
+                "cmd": "SET_ACTIVITY",
+                "args": {
+                    "pid": pid
+                },
+                "nonce": nonce
+            })
+        };
+
+        if write_ipc_frame(file, 1, payload.to_string().as_bytes()).is_err() {
+            *guard = None;
+            return;
+        }
+        let _ = file.flush();
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn send_activity(&self, _activity: Option<(&str, &str)>) {}
+}
+
+#[cfg(target_os = "windows")]
+fn write_ipc_frame(file: &mut std::fs::File, opcode: u32, payload: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut header = [0u8; 8];
+    header[0..4].copy_from_slice(&opcode.to_le_bytes());
+    header[4..8].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+    file.write_all(&header)?;
+    file.write_all(payload)?;
+    Ok(())
+}

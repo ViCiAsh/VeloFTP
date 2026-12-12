@@ -190,3 +190,46 @@ pub fn set_windows_startup(enabled: bool) -> Result<()> {
 pub fn set_windows_startup(_enabled: bool) -> Result<()> {
     Ok(())
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaKeyAction {
+    PlayPause,
+    Next,
+    Prev,
+    Stop,
+}
+
+/// Polls Windows hardware media keys (Play/Pause, Next, Previous, Stop) with edge detection.
+#[cfg(target_os = "windows")]
+pub fn poll_windows_media_key() -> Option<MediaKeyAction> {
+    const VK_MEDIA_NEXT_TRACK: i32 = 0xB0;
+    const VK_MEDIA_PREV_TRACK: i32 = 0xB1;
+    const VK_MEDIA_STOP: i32 = 0xB2;
+    const VK_MEDIA_PLAY_PAUSE: i32 = 0xB3;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetAsyncKeyState(vkey: i32) -> i16;
+    }
+
+    unsafe {
+        if (GetAsyncKeyState(VK_MEDIA_PLAY_PAUSE) & 1) != 0 {
+            return Some(MediaKeyAction::PlayPause);
+        }
+        if (GetAsyncKeyState(VK_MEDIA_NEXT_TRACK) & 1) != 0 {
+            return Some(MediaKeyAction::Next);
+        }
+        if (GetAsyncKeyState(VK_MEDIA_PREV_TRACK) & 1) != 0 {
+            return Some(MediaKeyAction::Prev);
+        }
+        if (GetAsyncKeyState(VK_MEDIA_STOP) & 1) != 0 {
+            return Some(MediaKeyAction::Stop);
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn poll_windows_media_key() -> Option<MediaKeyAction> {
+    None
+}
