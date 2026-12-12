@@ -3198,30 +3198,57 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         let discord_mk = discord_rpc.clone();
-        let last_rpc_title = Arc::new(Mutex::new(String::new()));
+        // Track (title, duration, speed, synced_pos, synced_at) so seeks/resumes/duration probes re-sync Discord's live progress bar
+        let last_rpc_state: Arc<Mutex<Option<(String, f64, f64, f64, Instant)>>> =
+            Arc::new(Mutex::new(None));
         media_keys_timer.start(TimerMode::Repeated, Duration::from_millis(120), move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             let st = ui.global::<AppState>();
             let p = st.get_player();
 
-            // Sync Discord Rich Presence cleanly with live playback state
-            let mut last_t = last_rpc_title.lock().unwrap_or_else(|e| e.into_inner());
+            // Sync Discord Rich Presence cleanly with real video progression
+            let mut last_s = last_rpc_state.lock().unwrap_or_else(|e| e.into_inner());
             if p.open && !p.paused {
                 let cur_title = p.title.to_string();
-                if *last_t != cur_title {
-                    *last_t = cur_title.clone();
+                let cur_pos = p.position_secs as f64;
+                let cur_dur = p.duration_secs as f64;
+                let cur_spd = (p.speed as f64).clamp(0.25, 4.0);
+                let needs_sync = match last_s.as_ref() {
+                    None => true,
+                    Some((lt, ld, ls, lpos, lat)) => {
+                        let expected_pos = *lpos + lat.elapsed().as_secs_f64() * (*ls);
+                        *lt != cur_title
+                            || (*ld - cur_dur).abs() > 1.0
+                            || (*ls - cur_spd).abs() > 0.01
+                            || (cur_pos - expected_pos).abs() > 2.5
+                    }
+                };
+                if needs_sync {
+                    *last_s = Some((
+                        cur_title.clone(),
+                        cur_dur,
+                        cur_spd,
+                        cur_pos,
+                        Instant::now(),
+                    ));
                     let state_line = if p.tech_badge.is_empty() {
                         "Streaming on VeloFTP".to_string()
                     } else {
                         format!("{} · VeloFTP", p.tech_badge)
                     };
-                    discord_mk.set_watching(&format!("Watching {cur_title}"), &state_line);
+                    discord_mk.set_watching(
+                        &format!("Watching {cur_title}"),
+                        &state_line,
+                        cur_pos,
+                        cur_dur,
+                        cur_spd,
+                    );
                 }
-            } else if !last_t.is_empty() {
-                last_t.clear();
+            } else if last_s.is_some() {
+                *last_s = None;
                 discord_mk.clear_activity();
             }
-            drop(last_t);
+            drop(last_s);
 
             // Hardware Windows Media Keys (only when built-in player is open)
             if p.open {

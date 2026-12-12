@@ -35,7 +35,14 @@ impl DiscordRpc {
         }
     }
 
-    pub fn set_watching(&self, title: &str, state_line: &str) {
+    pub fn set_watching(
+        &self,
+        title: &str,
+        state_line: &str,
+        position_secs: f64,
+        duration_secs: f64,
+        speed: f64,
+    ) {
         if !self.enabled.load(Ordering::Relaxed) {
             return;
         }
@@ -43,7 +50,13 @@ impl DiscordRpc {
         let state_owned = state_line.to_string();
         let this = self.clone();
         std::thread::spawn(move || {
-            this.send_activity(Some((&title_owned, &state_owned)));
+            this.send_activity(Some((
+                &title_owned,
+                &state_owned,
+                position_secs,
+                duration_secs,
+                speed,
+            )));
         });
     }
 
@@ -55,7 +68,7 @@ impl DiscordRpc {
     }
 
     #[cfg(target_os = "windows")]
-    fn send_activity(&self, activity: Option<(&str, &str)>) {
+    fn send_activity(&self, activity: Option<(&str, &str, f64, f64, f64)>) {
         use std::io::{Read, Write};
 
         let mut guard = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
@@ -103,11 +116,26 @@ impl DiscordRpc {
             .map(|d| d.as_millis())
             .unwrap_or(0));
 
-        let payload = if let Some((details, state_line)) = activity {
-            let now_secs = std::time::SystemTime::now()
+        let payload = if let Some((details, state_line, pos_secs, dur_secs, speed)) = activity {
+            let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
+                .map(|d| d.as_millis() as i64)
                 .unwrap_or(0);
+            let eff_speed = speed.clamp(0.25, 4.0);
+            let elapsed_ms = ((pos_secs.max(0.0) / eff_speed) * 1000.0).round() as i64;
+            let start_ms = (now_ms - elapsed_ms).max(0);
+            let timestamps = if dur_secs > 1.0 {
+                let remaining_ms =
+                    (((dur_secs - pos_secs).max(0.0) / eff_speed) * 1000.0).round() as i64;
+                serde_json::json!({
+                    "start": start_ms,
+                    "end": now_ms + remaining_ms
+                })
+            } else {
+                serde_json::json!({
+                    "start": start_ms
+                })
+            };
             serde_json::json!({
                 "cmd": "SET_ACTIVITY",
                 "args": {
@@ -116,9 +144,7 @@ impl DiscordRpc {
                         "details": details,
                         "state": state_line,
                         "type": 3,
-                        "timestamps": {
-                            "start": now_secs
-                        },
+                        "timestamps": timestamps,
                         "assets": {
                             "large_image": "veloftp_logo",
                             "large_text": "VeloFTP"
@@ -162,7 +188,7 @@ impl DiscordRpc {
     }
 
     #[cfg(not(target_os = "windows"))]
-    fn send_activity(&self, _activity: Option<(&str, &str)>) {}
+    fn send_activity(&self, _activity: Option<(&str, &str, f64, f64, f64)>) {}
 }
 
 #[cfg(target_os = "windows")]
