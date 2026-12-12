@@ -11,6 +11,7 @@ export component StyledInput inherits Rectangle {
     callback accepted(string);
 
     height: root.input-height;
+    min-width: 0px;
     border-radius: Theme.radius-sm;
     background: ti.has-focus ? Theme.surface-hover : Theme.surface-elevated;
     border-width: 1px;
@@ -42,6 +43,7 @@ export component StyledInput inherits Rectangle {
 
         Rectangle {
             horizontal-stretch: 1;
+            min-width: 0px;
             clip: true;
 
             if root.text == "" : Text {

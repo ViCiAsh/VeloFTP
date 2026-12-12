@@ -412,7 +412,6 @@ export component AppWindow inherits Window {
     min-width: 560px;
     min-height: 480px;
     background: Theme.bg;
-    full-screen: AppState.player.open && AppState.player.fullscreen;
     always-on-top: AppState.player.open && AppState.player.always-on-top;
 
     private property <bool> compact-nav: root.width < 900px || AppState.sidebar-collapsed;
@@ -1288,7 +1287,9 @@ export component AppWindow inherits Window {
             // Tab 4: Servers (Clean 2-Row Form + Highlighted Library Stats + Uncrowded Rows)
             if AppState.active-tab == 4 : ScrollView {
                 vertical-stretch: 1;
+                content-width: self.visible-width;
                 VerticalLayout {
+                    width: parent.visible-width;
                     alignment: start;
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
@@ -1640,6 +1641,7 @@ export component AppWindow inherits Window {
                                 VerticalLayout {
                                     alignment: center;
                                     horizontal-stretch: 1;
+                                    min-width: 0px;
                                     spacing: 5px;
 
                                     HorizontalLayout {
@@ -1707,6 +1709,7 @@ export component AppWindow inherits Window {
                                         text: srv.host-or-url;
                                         color: Theme.text-muted;
                                         font-size: 12px;
+                                        min-width: 0px;
                                         overflow: elide;
                                     }
                                 }

@@ -1364,9 +1364,25 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         actions.on_player_toggle_fullscreen(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let mut pstate = ui.global::<AppState>().get_player();
-            pstate.fullscreen = !pstate.fullscreen;
-            ui.global::<AppState>().set_player(pstate);
+            let state = ui.global::<AppState>();
+            let mut pstate = state.get_player();
+            let next_fs = !pstate.fullscreen;
+            let win = ui.window();
+            if next_fs {
+                // On Windows frameless windows, unmaximize first so fullscreen covers the taskbar
+                if win.is_maximized() {
+                    state.set_win_maximized(true);
+                    win.set_maximized(false);
+                }
+                win.set_fullscreen(true);
+            } else {
+                win.set_fullscreen(false);
+                if state.get_win_maximized() {
+                    win.set_maximized(true);
+                }
+            }
+            pstate.fullscreen = next_fs;
+            state.set_player(pstate);
         });
     }
     {
@@ -2629,13 +2645,22 @@ fn category_badge_for(cat: MediaCategory) -> &'static str {
 }
 
 fn close_builtin_player_ui(ui: &AppWindow) {
-    let mut pstate = ui.global::<AppState>().get_player();
+    let state = ui.global::<AppState>();
+    let mut pstate = state.get_player();
+    let was_fs = pstate.fullscreen || ui.window().is_fullscreen();
     pstate.open = false;
     pstate.fullscreen = false;
     pstate.always_on_top = false;
     pstate.locked = false;
     pstate.active_drawer = 0;
-    ui.global::<AppState>().set_player(pstate);
+    state.set_player(pstate);
+    if was_fs {
+        let win = ui.window();
+        win.set_fullscreen(false);
+        if state.get_win_maximized() {
+            win.set_maximized(true);
+        }
+    }
 }
 
 fn open_external_picker_modal(ui: &AppWindow, storage: &Storage, item: &MediaItem) {
