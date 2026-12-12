@@ -36,6 +36,9 @@ slint-build = "1.19.0"
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 codegen-units = 1
 lto = true
