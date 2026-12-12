@@ -676,6 +676,8 @@ fn start_streams(
         &seek_arg,
         "-i",
         &url,
+        "-map",
+        "0:v:0",
         "-an",
         "-sws_flags",
         "lanczos+accurate_rnd+full_chroma_int",
@@ -883,6 +885,8 @@ struct FfprobeStream {
     channels: Option<u32>,
     #[serde(default)]
     tags: HashMap<String, String>,
+    #[serde(default)]
+    disposition: HashMap<String, i32>,
 }
 
 fn probe_media(url: &str, sidecar_url: Option<&str>) -> Result<ProbeInfo> {
@@ -908,9 +912,10 @@ fn probe_media(url: &str, sidecar_url: Option<&str>) -> Result<ProbeInfo> {
         .and_then(|d| d.parse::<f64>().ok())
         .unwrap_or(0.0);
 
-    let mut src_w = 1280u32;
-    let mut src_h = 720u32;
+    let mut src_w = 1920u32;
+    let mut src_h = 1080u32;
     let mut vcodec = String::from("VIDEO");
+    let mut found_primary_video = false;
     let mut audio_tracks = Vec::new();
     let mut subtitle_tracks = vec![TrackChoice {
         id: "off".to_string(),
@@ -948,11 +953,25 @@ fn probe_media(url: &str, sidecar_url: Option<&str>) -> Result<ProbeInfo> {
 
         match s.codec_type.as_deref() {
             Some("video") => {
+                let is_attached_pic =
+                    s.disposition.get("attached_pic").copied().unwrap_or(0) != 0;
+                let is_cover_image = matches!(
+                    codec.as_str(),
+                    "MJPEG" | "PNG" | "WEBP" | "BMP" | "GIF" | "TIFF"
+                );
                 if let (Some(w), Some(h)) = (s.width, s.height) {
-                    if w > 0 && h > 0 {
-                        src_w = w;
-                        src_h = h;
-                        vcodec = codec;
+                    if w > 0 && h > 0 && !is_attached_pic {
+                        // Never let an embedded cover thumbnail overwrite the real movie stream
+                        if !found_primary_video && !is_cover_image {
+                            src_w = w;
+                            src_h = h;
+                            vcodec = codec;
+                            found_primary_video = true;
+                        } else if !found_primary_video && (w > src_w || src_w == 1920) {
+                            src_w = w;
+                            src_h = h;
+                            vcodec = codec;
+                        }
                     }
                 }
             }

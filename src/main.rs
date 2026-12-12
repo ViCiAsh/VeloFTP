@@ -63,7 +63,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     let toast_epoch = Arc::new(AtomicI64::new(0));
 
     let ui = AppWindow::new()?;
-    ui.window().set_maximized(true);
+    // Maximize once the OS window handle is mapped (works reliably across 1080p, 2K, 4K)
+    {
+        let ui_max = ui.as_weak();
+        Timer::single_shot(Duration::from_millis(25), move || {
+            if let Some(ui) = ui_max.upgrade() {
+                ui.window().set_maximized(true);
+            }
+        });
+    }
 
     // Initial settings, theme & player state
     {
