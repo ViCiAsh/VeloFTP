@@ -129,6 +129,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
 
         let state = ui.global::<AppState>();
+        state.set_app_version(env!("CARGO_PKG_VERSION").into());
         state.set_app_icon(tray_startup::load_embedded_slint_icon());
         state.set_app_fullscreen(false);
         state.set_tmdb_api_key(settings.tmdb_api_key.clone().into());
@@ -464,6 +465,31 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
             });
+        });
+    }
+    {
+        actions.on_open_external_url(move |url| {
+            let trimmed = url.trim();
+            if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+                return;
+            }
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                let _ = std::process::Command::new("cmd")
+                    .args(["/C", "start", "", trimmed])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn();
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let _ = std::process::Command::new("open").arg(trimmed).spawn();
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                let _ = std::process::Command::new("xdg-open").arg(trimmed).spawn();
+            }
         });
     }
     {

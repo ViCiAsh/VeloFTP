@@ -428,7 +428,8 @@ export component AppWindow inherits Window {
         : AppState.active-tab == 3 ? 252px
         : (AppState.active-tab == 4 || AppState.active-tab == 10) ? 315px
         : AppState.active-tab == 6 ? 357px
-        : 399px;
+        : AppState.active-tab == 5 ? 399px
+        : 441px;
 
     // Server Add/Edit form state
     private property <string> editing-srv-id: "";
@@ -535,7 +536,7 @@ export component AppWindow inherits Window {
 
                 // Navigation Stack with Shared Traveling Sliding Pill & Accent Bar
                 Rectangle {
-                    height: 437px;
+                    height: 479px;
                     background: transparent;
 
                     // Traveling Active Tab Surface Pill + Left Accent Bar
@@ -588,6 +589,7 @@ export component AppWindow inherits Window {
                         NavButton { label: "Servers"; badge: "\{AppState.servers-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/server.svg"); active: AppState.active-tab == 4 || AppState.active-tab == 10; clicked => { Actions.switch-tab(4); } }
                         NavButton { label: "Downloads"; badge: "\{AppState.downloads-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/download.svg"); active: AppState.active-tab == 6; clicked => { Actions.switch-tab(6); } }
                         NavButton { label: "Settings"; compact: root.compact-nav; icon: @image-url("assets/icons/settings.svg"); active: AppState.active-tab == 5; clicked => { Actions.switch-tab(5); } }
+                        NavButton { label: "About"; compact: root.compact-nav; icon: @image-url("assets/icons/info.svg"); active: AppState.active-tab == 11; clicked => { Actions.switch-tab(11); } }
                     }
                 }
 
@@ -2253,6 +2255,312 @@ export component AppWindow inherits Window {
                             ShortcutChip { keys: "P"; action-label: "Take PNG Snapshot"; }
                             ShortcutChip { keys: "O"; action-label: "Toggle HUD Overlay"; }
                             ShortcutChip { keys: "Esc"; action-label: "Close Drawer / Exit Player"; }
+                        }
+                    }
+                }
+            }
+
+            // =====================================================
+            // Tab 11: About VeloFTP
+            // =====================================================
+            if AppState.active-tab == 11 : ScrollView {
+                vertical-stretch: 1;
+
+                VerticalLayout {
+                    alignment: start;
+                    padding-left: root.width < 720px ? 14px : 28px;
+                    padding-right: root.width < 720px ? 14px : 28px;
+                    padding-top: 8px;
+                    padding-bottom: 40px;
+                    spacing: 22px;
+
+                    // App Hero Identity Card
+                    Rectangle {
+                        border-radius: Theme.radius-lg;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        HorizontalLayout {
+                            padding: 24px;
+                            spacing: 20px;
+                            alignment: start;
+
+                            Rectangle {
+                                width: 68px;
+                                height: 68px;
+                                border-radius: 16px;
+                                background: Theme.surface-elevated;
+                                border-width: 1px;
+                                border-color: Theme.border-strong;
+                                clip: true;
+
+                                Image {
+                                    source: AppState.app-icon;
+                                    width: 52px;
+                                    height: 52px;
+                                    image-fit: contain;
+                                }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 6px;
+                                alignment: center;
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+
+                                    Text {
+                                        text: "VeloFTP";
+                                        color: Theme.text-primary;
+                                        font-size: 24px;
+                                        font-weight: 800;
+                                        letter-spacing: -0.5px;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Rectangle {
+                                        height: 24px;
+                                        border-radius: 12px;
+                                        background: Theme.accent-soft;
+                                        border-width: 1px;
+                                        border-color: Theme.accent.with-alpha(0.35);
+
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 10px;
+                                            Text {
+                                                text: "v\{AppState.app-version}";
+                                                color: Theme.accent;
+                                                font-size: 11.5px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        height: 24px;
+                                        border-radius: 12px;
+                                        background: Theme.surface-elevated;
+                                        border-width: 1px;
+                                        border-color: Theme.border-strong;
+
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 10px;
+                                            Text {
+                                                text: "GNU GPLv3";
+                                                color: Theme.text-secondary;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    text: "Fast, modern desktop cinema browser and streamer for FTP & HTTP directory index media servers.";
+                                    color: Theme.text-secondary;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    // Developer & Publisher Details
+                    Rectangle {
+                        border-radius: Theme.radius-md;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
+
+                            Text {
+                                text: "Developer & Publisher";
+                                color: Theme.text-primary;
+                                font-size: 15px;
+                                font-weight: 700;
+                            }
+
+                            FlexboxLayout {
+                                spacing: 12px;
+
+                                Rectangle {
+                                    min-width: 190px;
+                                    height: 64px;
+                                    border-radius: Theme.radius-sm;
+                                    background: Theme.surface-elevated;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+
+                                    VerticalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: "Developer & Publisher"; color: Theme.text-muted; font-size: 11px; font-weight: 600; }
+                                        Text { text: "ViCiAsh"; color: Theme.text-primary; font-size: 15px; font-weight: 800; }
+                                    }
+                                }
+
+                                Rectangle {
+                                    min-width: 190px;
+                                    height: 64px;
+                                    border-radius: Theme.radius-sm;
+                                    background: Theme.surface-elevated;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+
+                                    VerticalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: "Tech Stack"; color: Theme.text-muted; font-size: 11px; font-weight: 600; }
+                                        Text { text: "Rust · Slint · redb · FFmpeg"; color: Theme.text-primary; font-size: 13.5px; font-weight: 700; }
+                                    }
+                                }
+
+                                Rectangle {
+                                    min-width: 190px;
+                                    height: 64px;
+                                    border-radius: Theme.radius-sm;
+                                    background: Theme.surface-elevated;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+
+                                    VerticalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: "License & Copyright"; color: Theme.text-muted; font-size: 11px; font-weight: 600; }
+                                        Text { text: "GPLv3 · © 2026 ViCiAsh"; color: Theme.text-primary; font-size: 13.5px; font-weight: 700; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // GitHub Repository & Community Links
+                    Rectangle {
+                        border-radius: Theme.radius-md;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
+
+                            VerticalLayout {
+                                spacing: 3px;
+                                Text {
+                                    text: "Open Source & Links";
+                                    color: Theme.text-primary;
+                                    font-size: 15px;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: "https://github.com/ViCiAsh/VeloFTP";
+                                    color: Theme.text-muted;
+                                    font-size: 12px;
+                                }
+                            }
+
+                            FlexboxLayout {
+                                spacing: 10px;
+
+                                AppButton {
+                                    label: "Star on GitHub";
+                                    icon: @image-url("assets/icons/star.svg");
+                                    has-icon: true;
+                                    variant: "primary";
+                                    btn-height: 36px;
+                                    clicked => { Actions.open-external-url("https://github.com/ViCiAsh/VeloFTP"); }
+                                }
+
+                                AppButton {
+                                    label: "Open Repository";
+                                    icon: @image-url("assets/icons/external.svg");
+                                    has-icon: true;
+                                    variant: "secondary";
+                                    btn-height: 36px;
+                                    clicked => { Actions.open-external-url("https://github.com/ViCiAsh/VeloFTP"); }
+                                }
+
+                                AppButton {
+                                    label: "Releases & Updates";
+                                    variant: "secondary";
+                                    btn-height: 36px;
+                                    clicked => { Actions.open-external-url("https://github.com/ViCiAsh/VeloFTP/releases"); }
+                                }
+
+                                AppButton {
+                                    label: "Report an Issue";
+                                    variant: "ghost";
+                                    btn-height: 36px;
+                                    clicked => { Actions.open-external-url("https://github.com/ViCiAsh/VeloFTP/issues"); }
+                                }
+                            }
+                        }
+                    }
+
+                    // Support & Future Donations Card
+                    Rectangle {
+                        border-radius: Theme.radius-md;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 8px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Text {
+                                    text: "Support Development";
+                                    color: Theme.text-primary;
+                                    font-size: 15px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle {
+                                    height: 20px;
+                                    border-radius: 10px;
+                                    background: Theme.surface-elevated;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        Text {
+                                            text: "Coming Soon";
+                                            color: Theme.text-muted;
+                                            font-size: 10.5px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "VeloFTP is free and open-source under GPLv3. Donation & sponsorship options will be added in a future update — for now, starring the repo on GitHub helps a lot!";
+                                color: Theme.text-secondary;
+                                font-size: 12.5px;
+                                wrap: word-wrap;
+                            }
                         }
                     }
                 }

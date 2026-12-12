@@ -422,6 +422,7 @@ export global AppState {
     in-out property <bool> start-at-startup: false;
     in-out property <bool> close-to-tray: false;
     in-out property <bool> onboarding-open: false;
+    in property <string> app-version: "1.0.0";
 }
 
 export global Actions {
@@ -434,6 +435,7 @@ export global Actions {
     callback win-resize(float, float);
     callback quit-app();
     callback complete-onboarding();
+    callback open-external-url(string);
     callback dismiss-download-toast();
     callback search-changed(string);
     callback filter-changed(string, string);
