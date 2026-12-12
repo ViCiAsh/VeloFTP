@@ -408,6 +408,14 @@ export component PlayerView inherits Rectangle {
                         Actions.player-mouse-moved();
                     }
                 }
+                moved => {
+                    if self.pressed && AppState.player.pip-mode {
+                        Actions.win-drag(
+                            (self.mouse-x - self.pressed-x) / 1px,
+                            (self.mouse-y - self.pressed-y) / 1px
+                        );
+                    }
+                }
             }
 
             HorizontalLayout {
@@ -560,6 +568,14 @@ export component PlayerView inherits Rectangle {
                 pointer-event(event) => {
                     if event.kind == PointerEventKind.move {
                         Actions.player-mouse-moved();
+                    }
+                }
+                moved => {
+                    if self.pressed && AppState.player.pip-mode {
+                        Actions.win-drag(
+                            (self.mouse-x - self.pressed-x) / 1px,
+                            (self.mouse-y - self.pressed-y) / 1px
+                        );
                     }
                 }
             }

@@ -251,9 +251,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return;
             }
 
-            // 2. Up-Next Auto-Play Countdown (final 15s of TV/Anime episodes)
+            // 2. Up-Next Auto-Play Countdown (final 15s of TV/Anime episodes only)
             let remaining = (p.duration_secs - p.position_secs).max(0.0);
             if p.has_next_episode
+                && !p.media_id.is_empty()
                 && state.get_autoplay_next()
                 && !end_ep_c.load(Ordering::Relaxed)
                 && !cancel_un_c.load(Ordering::Relaxed)
@@ -264,11 +265,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                 if !p.up_next_visible {
                     if let Some(next_ep) = find_next_episode(&storage_c, p.media_id.as_str()) {
                         p.up_next_title = format_item_title(&next_ep).into();
+                        p.up_next_visible = true;
+                        p.up_next_countdown = remaining.ceil() as i32;
+                        state.set_player(p.clone());
                     }
-                    p.up_next_visible = true;
+                } else {
+                    p.up_next_countdown = remaining.ceil() as i32;
+                    state.set_player(p.clone());
                 }
-                p.up_next_countdown = remaining.ceil() as i32;
-                state.set_player(p.clone());
             } else if p.up_next_visible && (remaining > 16.0 || cancel_un_c.load(Ordering::Relaxed)) {
                 p.up_next_visible = false;
                 state.set_player(p.clone());
@@ -1641,7 +1645,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 else {
                     return;
                 };
-                let res: anyhow::Result<String> = (|| {
+                let res: anyhow::Result<(String, AppSettings)> = (|| {
                     let raw = std::fs::read_to_string(&path)?;
                     let backup: FullBackup = serde_json::from_str(&raw)?;
                     let mut srv_count = 0usize;
@@ -1651,8 +1655,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
                     }
                     let _ = storage_bg.save_settings(&backup.settings);
+                    let existing_wl = storage_bg.list_watchlist().unwrap_or_default();
                     for w in backup.watchlist {
-                        let _ = storage_bg.toggle_watchlist(&w);
+                        if !existing_wl.contains(&w) {
+                            let _ = storage_bg.toggle_watchlist(&w);
+                        }
                     }
                     for pl in backup.playlists {
                         let _ = storage_bg.upsert_playlist(&pl);
@@ -1660,16 +1667,37 @@ fn main() -> Result<(), Box<dyn Error>> {
                     for h in backup.history {
                         let _ = storage_bg.record_watch(&h);
                     }
-                    Ok(format!(
-                        "Backup restored ({srv_count} servers + settings & playlists)"
+                    Ok((
+                        format!("Backup restored ({srv_count} servers + settings & playlists)"),
+                        backup.settings,
                     ))
                 })();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_w.upgrade() {
                         match res {
-                            Ok(msg) => {
-                                ui.global::<AppState>().set_status_banner(msg.into());
+                            Ok((msg, restored)) => {
+                                let st = ui.global::<AppState>();
+                                let th = ui.global::<Theme>();
+                                th.set_preset(restored.theme_preset.into());
+                                th.set_accent_override(restored.accent_override.into());
+                                th.set_card_density(restored.card_density.into());
+                                th.set_corner_style(restored.corner_style.into());
+                                st.set_tmdb_api_key(restored.tmdb_api_key.into());
+                                st.set_opensubtitles_api_key(restored.opensubtitles_api_key.into());
+                                st.set_download_dir(restored.download_dir.into());
+                                st.set_show_skip_intro(restored.show_skip_intro);
+                                st.set_skip_intro_seconds(restored.skip_intro_seconds.clamp(5, 600));
+                                st.set_skip_intro_secs_text(
+                                    restored.skip_intro_seconds.clamp(5, 600).to_string().into(),
+                                );
+                                st.set_sub_size_pct(restored.sub_size_pct.clamp(50, 250));
+                                st.set_sub_size_pct_text(
+                                    restored.sub_size_pct.clamp(50, 250).to_string().into(),
+                                );
+                                st.set_sub_bottom_offset(restored.sub_bottom_offset.clamp(12, 240));
+                                st.set_status_banner(msg.into());
                                 refresh_ui_models(&ui, &storage_bg, &health_bg);
+                                ui.global::<Actions>().invoke_refresh_offline_videos();
                             }
                             Err(e) => {
                                 ui.global::<AppState>()
@@ -2503,7 +2531,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                         let st = ui.global::<AppState>();
                         st.set_detected_player(detected.into());
                         match save_res {
-                            Ok(()) => st.set_status_banner("Settings saved".into()),
+                            Ok(()) => {
+                                st.set_status_banner("Settings saved".into());
+                                ui.global::<Actions>().invoke_refresh_offline_videos();
+                            }
                             Err(e) => st.set_status_banner(format!("Save failed: {e}").into()),
                         }
                     }
@@ -4656,6 +4687,7 @@ fn refresh_downloads(
 
     if let Some(done_title) = newly_completed {
         show_download_toast(ui, epoch_counter, "Download Complete", &done_title, true);
+        ui.global::<Actions>().invoke_refresh_offline_videos();
     }
 
     // Live-sync morphing download buttons inside DetailModal if open
