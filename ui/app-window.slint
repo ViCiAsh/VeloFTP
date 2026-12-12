@@ -427,8 +427,9 @@ export component AppWindow inherits Window {
         : AppState.active-tab == 3 ? 252px
         : (AppState.active-tab == 4 || AppState.active-tab == 10) ? 315px
         : AppState.active-tab == 6 ? 357px
-        : AppState.active-tab == 5 ? 399px
-        : 441px;
+        : AppState.active-tab == 12 ? 399px
+        : AppState.active-tab == 5 ? 441px
+        : 483px;
 
     // Server Add/Edit form state
     private property <string> editing-srv-id: "";
@@ -535,7 +536,7 @@ export component AppWindow inherits Window {
 
                 // Navigation Stack with Shared Traveling Sliding Pill & Accent Bar
                 Rectangle {
-                    height: 479px;
+                    height: 521px;
                     background: transparent;
 
                     // Traveling Active Tab Surface Pill + Left Accent Bar
@@ -587,6 +588,7 @@ export component AppWindow inherits Window {
 
                         NavButton { label: "Servers"; badge: "\{AppState.servers-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/server.svg"); active: AppState.active-tab == 4 || AppState.active-tab == 10; clicked => { Actions.switch-tab(4); } }
                         NavButton { label: "Downloads"; badge: "\{AppState.downloads-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/download.svg"); active: AppState.active-tab == 6; clicked => { Actions.switch-tab(6); } }
+                        NavButton { label: "Downloaded"; badge: "\{AppState.offline-total-count}"; compact: root.compact-nav; icon: @image-url("assets/icons/offline.svg"); active: AppState.active-tab == 12; clicked => { Actions.switch-tab(12); } }
                         NavButton { label: "Settings"; compact: root.compact-nav; icon: @image-url("assets/icons/settings.svg"); active: AppState.active-tab == 5; clicked => { Actions.switch-tab(5); } }
                         NavButton { label: "About"; compact: root.compact-nav; icon: @image-url("assets/icons/info.svg"); active: AppState.active-tab == 11; clicked => { Actions.switch-tab(11); } }
                     }
@@ -1976,6 +1978,274 @@ export component AppWindow inherits Window {
                                 variant: "ghost";
                                 btn-height: 32px;
                                 clicked => { Actions.remove-download(dl.id); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Tab 12: Downloaded (Offline Video Library from Settings Download Folder)
+            if AppState.active-tab == 12 : ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+
+                VerticalLayout {
+                    width: parent.visible-width;
+                    alignment: start;
+                    padding-left: root.width < 720px ? 14px : 28px;
+                    padding-right: root.width < 720px ? 14px : 28px;
+                    padding-bottom: 32px;
+                    spacing: 16px;
+
+                    // Header + Actions
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            spacing: 2px;
+
+                            Text {
+                                text: "Downloaded";
+                                color: Theme.text-primary;
+                                font-size: 22px;
+                                font-weight: 800;
+                            }
+
+                            Text {
+                                text: "\{AppState.offline-total-count} offline videos · \{AppState.offline-total-size-text} · \{AppState.download-dir}";
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                                min-width: 0px;
+                                overflow: elide;
+                            }
+                        }
+
+                        AppButton {
+                            label: "Refresh";
+                            icon: @image-url("assets/icons/sync.svg");
+                            has-icon: true;
+                            variant: "secondary";
+                            btn-height: 34px;
+                            clicked => { Actions.refresh-offline-videos(); }
+                        }
+
+                        AppButton {
+                            label: "Open Folder";
+                            icon: @image-url("assets/icons/folder.svg");
+                            has-icon: true;
+                            variant: "secondary";
+                            btn-height: 34px;
+                            clicked => { Actions.open-download-folder(""); }
+                        }
+                    }
+
+                    // Search + Sort Toolbar
+                    HorizontalLayout {
+                        spacing: 12px;
+
+                        StyledInput {
+                            horizontal-stretch: 1;
+                            max-width: 420px;
+                            input-height: 36px;
+                            icon: @image-url("assets/icons/search.svg");
+                            has-icon: true;
+                            placeholder: "Search offline videos...";
+                            text <=> AppState.offline-search-query;
+                            edited(q) => { Actions.filter-offline-videos(q, AppState.offline-sort); }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: end;
+                            for s in ["Newest", "Name A–Z", "Largest"] : ChoicePill {
+                                label: s;
+                                active: AppState.offline-sort == s;
+                                clicked => {
+                                    AppState.offline-sort = s;
+                                    Actions.filter-offline-videos(AppState.offline-search-query, s);
+                                }
+                            }
+                        }
+                    }
+
+                    // Empty State
+                    if AppState.offline-videos.length == 0 : Rectangle {
+                        height: 200px;
+                        border-radius: Theme.radius-md;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 10px;
+                            padding: 24px;
+
+                            Text {
+                                text: AppState.offline-total-count == 0
+                                    ? "No offline videos found in your download folder"
+                                    : "No offline videos match your search";
+                                color: Theme.text-primary;
+                                font-size: 15px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                            }
+
+                            Text {
+                                text: AppState.offline-total-count == 0
+                                    ? "Downloaded movies, episodes, and any video files placed inside your Settings download folder will appear here for offline playback."
+                                    : "Try a different search term or clear the search box.";
+                                color: Theme.text-muted;
+                                font-size: 12.5px;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // Offline Video List
+                    for vid in AppState.offline-videos : Rectangle {
+                        height: 82px;
+                        border-radius: Theme.radius-md;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        HorizontalLayout {
+                            padding: 10px;
+                            padding-left: 12px;
+                            padding-right: 14px;
+                            spacing: 14px;
+
+                            // Poster Thumbnail or Format Badge
+                            Rectangle {
+                                width: 46px;
+                                height: 62px;
+                                border-radius: 6px;
+                                background: Theme.surface-elevated;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                clip: true;
+
+                                if vid.has-poster : Image {
+                                    source: vid.poster;
+                                    width: 100%;
+                                    height: 100%;
+                                    image-fit: cover;
+                                }
+
+                                if !vid.has-poster : VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Image {
+                                        source: @image-url("assets/icons/film.svg");
+                                        width: 18px;
+                                        height: 18px;
+                                        colorize: Theme.accent;
+                                    }
+                                    Text {
+                                        text: vid.extension;
+                                        color: Theme.text-muted;
+                                        font-size: 9.5px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                            }
+
+                            // Title + Metadata
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                alignment: center;
+                                spacing: 4px;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+
+                                    Text {
+                                        text: vid.title;
+                                        color: Theme.text-primary;
+                                        font-size: 14px;
+                                        font-weight: 700;
+                                        min-width: 0px;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+
+                                    if vid.quality != "" : Rectangle {
+                                        height: 20px;
+                                        width: q-txt.preferred-width + 12px;
+                                        border-radius: 5px;
+                                        background: Theme.accent-soft;
+
+                                        q-txt := Text {
+                                            text: vid.quality;
+                                            color: Theme.accent;
+                                            font-size: 10.5px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    text: vid.subtitle;
+                                    color: Theme.text-secondary;
+                                    font-size: 12px;
+                                    min-width: 0px;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: vid.file-name;
+                                    color: Theme.text-muted;
+                                    font-size: 11px;
+                                    min-width: 0px;
+                                    overflow: elide;
+                                }
+                            }
+
+                            // Action Buttons
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 6px;
+
+                                AppButton {
+                                    label: "Play";
+                                    icon: @image-url("assets/icons/play.svg");
+                                    has-icon: true;
+                                    variant: "primary";
+                                    btn-height: 34px;
+                                    clicked => { Actions.play-local-file(vid.path); }
+                                }
+
+                                AppButton {
+                                    label: "External";
+                                    icon: @image-url("assets/icons/external.svg");
+                                    has-icon: true;
+                                    variant: "secondary";
+                                    btn-height: 34px;
+                                    clicked => { Actions.play-local-external(vid.path); }
+                                }
+
+                                AppButton {
+                                    icon: @image-url("assets/icons/folder.svg");
+                                    has-icon: true;
+                                    variant: "ghost";
+                                    btn-height: 34px;
+                                    clicked => { Actions.open-download-folder(vid.path); }
+                                }
+
+                                AppButton {
+                                    label: "Delete";
+                                    variant: "danger";
+                                    btn-height: 34px;
+                                    clicked => { Actions.delete-offline-file(vid.path); }
+                                }
                             }
                         }
                     }

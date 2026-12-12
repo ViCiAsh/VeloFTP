@@ -181,6 +181,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 });
             });
+            refresh_offline_videos_async(ui.as_weak(), storage.clone(), rt.clone());
         }
 
         let ui_w_init = ui.as_weak();
@@ -343,6 +344,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Animated Tab Switching + Fullscreen & Window Controls + Toast Dismiss
     {
         let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
         actions.on_switch_tab(move |target_tab| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let cur = ui.global::<AppState>().get_active_tab();
@@ -351,6 +354,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             ui.global::<AppState>().set_active_tab(target_tab);
             trigger_motion_entrance(&ui, true, true);
+            if target_tab == 12 {
+                refresh_offline_videos_async(ui_weak.clone(), storage_c.clone(), rt_c.clone());
+            }
         });
     }
     {
@@ -834,6 +840,70 @@ fn main() -> Result<(), Box<dyn Error>> {
             } else {
                 launch_external_for_item(&ui, &storage_c, path_str.as_str(), &title);
             }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_play_local_external(move |path_str| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let p = PathBuf::from(path_str.as_str());
+            let title = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Local Video")
+                .to_string();
+            launch_external_for_item(&ui, &storage_c, path_str.as_str(), &title);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_refresh_offline_videos(move || {
+            refresh_offline_videos_async(ui_weak.clone(), storage_c.clone(), rt_c.clone());
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_filter_offline_videos(move |_q, _sort| {
+            refresh_offline_videos_async(ui_weak.clone(), storage_c.clone(), rt_c.clone());
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let dl_mgr = download_mgr.clone();
+        let done_set = completed_dl_toasts.clone();
+        let epoch_c = toast_epoch.clone();
+        let rt_c = rt.clone();
+        actions.on_delete_offline_file(move |path_str| {
+            let p = PathBuf::from(path_str.as_str());
+            let del_res = if p.exists() {
+                std::fs::remove_file(&p)
+            } else {
+                Ok(())
+            };
+            // Also remove any matching entry from DownloadManager list
+            for t in dl_mgr.list_tasks() {
+                if t.dest_path == p {
+                    dl_mgr.remove_entry(&t.id);
+                }
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                match del_res {
+                    Ok(()) => ui
+                        .global::<AppState>()
+                        .set_status_banner("Deleted offline video".into()),
+                    Err(e) => ui
+                        .global::<AppState>()
+                        .set_status_banner(format!("Delete failed: {e}").into()),
+                }
+                refresh_downloads(&ui, &dl_mgr, &done_set, &epoch_c);
+            }
+            refresh_offline_videos_async(ui_weak.clone(), storage_c.clone(), rt_c.clone());
         });
     }
 
@@ -1542,6 +1612,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let dl_mgr = download_mgr.clone();
         let done_set = completed_dl_toasts.clone();
         let epoch_c = toast_epoch.clone();
+        let storage_c_del = storage.clone();
+        let rt_c_del = rt.clone();
         actions.on_delete_download_file(move |id| {
             let res = dl_mgr.delete_file_and_remove(id.as_str());
             if let Some(ui) = ui_weak.upgrade() {
@@ -1555,6 +1627,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 refresh_downloads(&ui, &dl_mgr, &done_set, &epoch_c);
             }
+            refresh_offline_videos_async(ui_weak.clone(), storage_c_del.clone(), rt_c_del.clone());
         });
     }
     {
@@ -4517,4 +4590,184 @@ fn find_collection_and_similar(
         format!("More in this Collection ({})", coll_cards.len())
     };
     (coll_title, coll_cards, sim_cards)
+}
+
+struct ScannedOfflineEntry {
+    path: PathBuf,
+    title: String,
+    subtitle: String,
+    file_name: String,
+    size_bytes: u64,
+    modified_secs: u64,
+    extension: String,
+    quality: String,
+    poster_path: Option<String>,
+}
+
+fn collect_offline_videos_recursive(
+    dir: &Path,
+    depth: usize,
+    parent_folders: &[String],
+    tmdb_map: &HashMap<String, TmdbMetadata>,
+    out: &mut Vec<ScannedOfflineEntry>,
+) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let folder_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_string();
+            let mut next_parents = parent_folders.to_vec();
+            next_parents.push(folder_name);
+            collect_offline_videos_recursive(&path, depth + 1, &next_parents, tmdb_map, out);
+            continue;
+        }
+        if !path.is_file() {
+            continue;
+        }
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+        if !parser::is_video_file(&file_name) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let size_bytes = meta.len();
+        if size_bytes == 0 {
+            continue;
+        }
+        let modified_secs = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        let parsed = parser::parse_media_filename(&file_name, parent_folders);
+        let ext = parser::extension_of(&file_name)
+            .unwrap_or_else(|| "VID".to_string())
+            .to_uppercase();
+
+        let mut parts: Vec<String> = Vec::new();
+        if let (Some(s), Some(e)) = (parsed.season, parsed.episode) {
+            parts.push(format!("S{s:02}E{e:02}"));
+        } else if let Some(y) = parsed.year {
+            parts.push(y.to_string());
+        }
+        parts.push(ext.clone());
+        parts.push(format_bytes(size_bytes));
+        let subtitle = parts.join(" · ");
+
+        let poster_path = tmdb_map
+            .get(&parsed.tmdb_key)
+            .and_then(|m| m.poster_local_path.clone())
+            .filter(|p| Path::new(p).is_file());
+
+        out.push(ScannedOfflineEntry {
+            path,
+            title: parsed.title,
+            subtitle,
+            file_name,
+            size_bytes,
+            modified_secs,
+            extension: ext,
+            quality: parsed.quality.unwrap_or_default(),
+            poster_path,
+        });
+    }
+}
+
+fn refresh_offline_videos_async(
+    ui_weak: Weak<AppWindow>,
+    storage: Storage,
+    rt: Arc<tokio::runtime::Runtime>,
+) {
+    let (dl_dir, query, sort_mode) = match ui_weak.upgrade() {
+        Some(ui) => {
+            let st = ui.global::<AppState>();
+            (
+                PathBuf::from(st.get_download_dir().trim()),
+                st.get_offline_search_query().trim().to_lowercase(),
+                st.get_offline_sort().to_string(),
+            )
+        }
+        None => return,
+    };
+
+    rt.spawn_blocking(move || {
+        let tmdb_map: HashMap<String, TmdbMetadata> = storage
+            .list_tmdb()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| (m.key.clone(), m))
+            .collect();
+        let mut entries = Vec::new();
+        if !dl_dir.as_os_str().is_empty() {
+            collect_offline_videos_recursive(&dl_dir, 0, &[], &tmdb_map, &mut entries);
+        }
+
+        let total_count = entries.len() as i32;
+        let total_bytes: u64 = entries.iter().map(|e| e.size_bytes).sum();
+        let total_size_text = if total_bytes > 0 {
+            format_bytes(total_bytes)
+        } else {
+            "0 B".to_string()
+        };
+
+        if !query.is_empty() {
+            entries.retain(|e| {
+                e.title.to_lowercase().contains(&query)
+                    || e.file_name.to_lowercase().contains(&query)
+                    || e.subtitle.to_lowercase().contains(&query)
+            });
+        }
+
+        match sort_mode.as_str() {
+            "Name A–Z" => entries.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase())),
+            "Largest" => entries.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes)),
+            _ => entries.sort_by(|a, b| b.modified_secs.cmp(&a.modified_secs)),
+        }
+
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let items: Vec<OfflineVideoItem> = entries
+                .into_iter()
+                .map(|e| {
+                    let poster = e
+                        .poster_path
+                        .as_deref()
+                        .and_then(|p| slint::Image::load_from_path(Path::new(p)).ok());
+                    let has_poster = poster.is_some();
+                    OfflineVideoItem {
+                        path: e.path.to_string_lossy().to_string().into(),
+                        title: e.title.into(),
+                        subtitle: e.subtitle.into(),
+                        file_name: e.file_name.into(),
+                        size_text: format_bytes(e.size_bytes).into(),
+                        extension: e.extension.into(),
+                        quality: e.quality.into(),
+                        has_poster,
+                        poster: poster.unwrap_or_default(),
+                    }
+                })
+                .collect();
+
+            let st = ui.global::<AppState>();
+            st.set_offline_total_count(total_count);
+            st.set_offline_total_size_text(total_size_text.into());
+            st.set_offline_videos(ModelRc::new(VecModel::from(items)));
+        });
+    });
 }

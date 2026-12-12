@@ -175,6 +175,18 @@ export struct DownloadItemData {
     dest-path: string,
 }
 
+export struct OfflineVideoItem {
+    path: string,
+    title: string,
+    subtitle: string,
+    file-name: string,
+    size-text: string,
+    extension: string,
+    quality: string,
+    has-poster: bool,
+    poster: image,
+}
+
 export struct VideoAppItem {
     name: string,
     path: string,
@@ -432,6 +444,11 @@ export global AppState {
     in property <int> dl-completed-count: 0;
     in property <string> dl-total-size-text: "0 B";
     in-out property <string> dl-filter: "All";
+    in property <[OfflineVideoItem]> offline-videos: [];
+    in property <int> offline-total-count: 0;
+    in property <string> offline-total-size-text: "0 B";
+    in-out property <string> offline-search-query: "";
+    in-out property <string> offline-sort: "Newest";
 }
 
 export global Actions {
@@ -522,6 +539,10 @@ export global Actions {
     callback set-download-filter(string);
     callback open-download-folder(string);
     callback play-local-file(string);
+    callback play-local-external(string);
+    callback delete-offline-file(string);
+    callback refresh-offline-videos();
+    callback filter-offline-videos(string, string);
     callback save-server(string, string, string, string, string, string, string, string, string);
     callback test-server(string);
     callback ping-all-servers();
