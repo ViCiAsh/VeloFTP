@@ -26,7 +26,7 @@ pub struct Storage {
 impl Storage {
     pub fn open_default() -> Result<Self> {
         let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-        let velo_dir = base.join("VeloFTP");
+        let velo_dir = base.join("AnimeP");
         let legacy_dir = base.join("FTPConnect");
 
         std::fs::create_dir_all(&velo_dir)?;
@@ -35,7 +35,7 @@ impl Storage {
         let new_db = velo_dir.join("veloftp.redb");
         let old_db = legacy_dir.join("ftpconnect.redb");
 
-        // One-time migration from legacy FTPConnect folder into VeloFTP folder
+        // One-time migration from legacy FTPConnect folder into AnimeP folder
         if !new_db.exists() && old_db.exists() {
             let _ = std::fs::copy(&old_db, &new_db);
             let old_posters = legacy_dir.join("posters");
