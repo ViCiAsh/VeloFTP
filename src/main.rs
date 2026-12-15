@@ -13,6 +13,7 @@ mod storage;
 mod stremio;
 mod subtitles;
 mod tmdb;
+mod torrent_engine;
 mod tray_startup;
 
 use crate::builtin_player::{BuiltinPlayer, MediaTechInfo, PlaybackCallbacks};

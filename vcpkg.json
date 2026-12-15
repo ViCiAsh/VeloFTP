@@ -1,0 +1,11 @@
+{
+  "name": "veloftp-torrent",
+  "version": "1.1.5",
+  "dependencies": [
+    {
+      "name": "libtorrent",
+      "version>=": "2.1.1"
+    }
+  ],
+  "builtin-baseline": "f585ab6eda9b1411034548c131bb0dc30c6f5f9e"
+}
