@@ -10,6 +10,7 @@ mod player;
 mod proxy;
 mod sources;
 mod storage;
+mod stremio;
 mod subtitles;
 mod tmdb;
 mod tray_startup;
