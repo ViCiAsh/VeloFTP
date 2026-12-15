@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use url::Url;
 
 const STREMIO_PROTOCOL: &str = "stremio://";
@@ -188,6 +189,217 @@ pub fn build_resource_url(manifest_url: &Url, resource: &str, media_type: &str, 
     Ok(url)
 }
 
+// T02: Stream response parsing
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StreamResponse {
+    pub streams: Vec<Stream>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Stream {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub url: Option<String>,
+    #[serde(default, rename = "infoHash")]
+    pub info_hash: Option<String>,
+    #[serde(default, rename = "fileIdx")]
+    pub file_idx: Option<u32>,
+    #[serde(default)]
+    pub sources: Vec<String>,
+    #[serde(default, rename = "behaviorHints")]
+    pub behavior_hints: Option<StreamBehaviorHints>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StreamBehaviorHints {
+    #[serde(default, rename = "notWebReady")]
+    pub not_web_ready: bool,
+    #[serde(default, rename = "bingeGroup")]
+    pub binge_group: Option<String>,
+    #[serde(default, rename = "proxyHeaders")]
+    pub proxy_headers: Option<ProxyHeaders>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProxyHeaders {
+    #[serde(default)]
+    pub request: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum StreamSource {
+    DirectHttp { url: Url },
+    #[allow(dead_code)]
+    Magnet { info_hash: String, file_idx: Option<u32>, trackers: Vec<String> },
+    TorrentV1 { info_hash: String, file_idx: Option<u32>, trackers: Vec<String> },
+    TorrentV2 { info_hash: String, file_idx: Option<u32>, trackers: Vec<String> },
+    Unsupported { reason: String },
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedStream {
+    pub name: String,
+    #[allow(dead_code)]
+    pub description: Option<String>,
+    pub source: StreamSource,
+    pub behavior_hints: Option<StreamBehaviorHints>,
+}
+
+impl ParsedStream {
+    pub fn dedup_key(&self) -> String {
+        match &self.source {
+            StreamSource::DirectHttp { url } => format!("http:{}", url.as_str()),
+            StreamSource::Magnet { info_hash, file_idx, .. } => {
+                format!("magnet:{}:{}", info_hash, file_idx.unwrap_or(u32::MAX))
+            }
+            StreamSource::TorrentV1 { info_hash, file_idx, .. } => {
+                format!("v1:{}:{}", info_hash, file_idx.unwrap_or(u32::MAX))
+            }
+            StreamSource::TorrentV2 { info_hash, file_idx, .. } => {
+                format!("v2:{}:{}", info_hash, file_idx.unwrap_or(u32::MAX))
+            }
+            StreamSource::Unsupported { reason } => format!("unsupported:{}", reason),
+        }
+    }
+
+    pub fn is_supported(&self) -> bool {
+        !matches!(self.source, StreamSource::Unsupported { .. })
+    }
+}
+
+pub fn parse_stream_response(json: &str) -> Result<Vec<ParsedStream>> {
+    let response: StreamResponse = serde_json::from_str(json)
+        .context("Failed to parse stream response JSON")?;
+
+    Ok(response.streams.into_iter().map(parse_single_stream).collect())
+}
+
+fn parse_single_stream(stream: Stream) -> ParsedStream {
+    let name = stream.name.clone().unwrap_or_else(|| "Unnamed Stream".to_string());
+    let description = stream.description.clone();
+    let behavior_hints = stream.behavior_hints.clone();
+
+    let source = if let Some(url_str) = stream.url {
+        if url_str.starts_with("magnet:") {
+            parse_magnet_url(&url_str)
+        } else {
+            match Url::parse(&url_str) {
+                Ok(url) if url.scheme() == "http" || url.scheme() == "https" => {
+                    StreamSource::DirectHttp { url }
+                }
+                Ok(_) => StreamSource::Unsupported {
+                    reason: format!("Unsupported URL scheme in: {}", url_str),
+                },
+                Err(e) => StreamSource::Unsupported {
+                    reason: format!("Invalid URL: {}", e),
+                },
+            }
+        }
+    } else if let Some(info_hash) = stream.info_hash {
+        let file_idx = stream.file_idx;
+        let trackers = stream.sources;
+
+        if is_v1_hash(&info_hash) {
+            StreamSource::TorrentV1 { info_hash, file_idx, trackers }
+        } else if is_v2_hash(&info_hash) {
+            StreamSource::TorrentV2 { info_hash, file_idx, trackers }
+        } else {
+            StreamSource::Unsupported {
+                reason: format!("Invalid info hash format: {}", info_hash),
+            }
+        }
+    } else {
+        StreamSource::Unsupported {
+            reason: "No URL or infoHash provided".to_string(),
+        }
+    };
+
+    ParsedStream {
+        name,
+        description,
+        source,
+        behavior_hints,
+    }
+}
+
+fn parse_magnet_url(magnet_str: &str) -> StreamSource {
+    let Ok(url) = Url::parse(magnet_str) else {
+        return StreamSource::Unsupported {
+            reason: format!("Invalid magnet URL: {}", magnet_str),
+        };
+    };
+
+    let mut info_hash = None;
+    let mut trackers = Vec::new();
+
+    for (key, value) in url.query_pairs() {
+        match key.as_ref() {
+            "xt" => {
+                if let Some(hash) = value.strip_prefix("urn:btih:") {
+                    info_hash = Some(hash.to_string());
+                } else if let Some(hash) = value.strip_prefix("urn:btmh:") {
+                    info_hash = Some(hash.to_string());
+                }
+            }
+            "tr" => trackers.push(value.to_string()),
+            _ => {}
+        }
+    }
+
+    match info_hash {
+        Some(hash) if is_v1_hash(&hash) => StreamSource::TorrentV1 {
+            info_hash: hash,
+            file_idx: None,
+            trackers,
+        },
+        Some(hash) if is_v2_hash(&hash) => StreamSource::TorrentV2 {
+            info_hash: hash,
+            file_idx: None,
+            trackers,
+        },
+        Some(hash) => StreamSource::Unsupported {
+            reason: format!("Invalid hash in magnet URL: {}", hash),
+        },
+        None => StreamSource::Unsupported {
+            reason: "No xt parameter in magnet URL".to_string(),
+        },
+    }
+}
+
+fn is_v1_hash(hash: &str) -> bool {
+    // BTIH: 40 hex chars or 32 base32 chars
+    (hash.len() == 40 && hash.chars().all(|c| c.is_ascii_hexdigit()))
+        || (hash.len() == 32 && hash.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+fn is_v2_hash(hash: &str) -> bool {
+    // BTMH: 64 hex chars (raw SHA-256) or multihash starting with 1220
+    (hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()))
+        || (hash.starts_with("1220") && hash.len() == 68 && hash.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+pub fn format_media_id(_media_type: &str, imdb_id: &str, season: Option<u32>, episode: Option<u32>) -> String {
+    match (season, episode) {
+        (Some(s), Some(e)) => format!("{}:{}:{}", imdb_id, s, e),
+        _ => imdb_id.to_string(),
+    }
+}
+
+pub fn parse_media_id(id: &str) -> Option<(String, Option<u32>, Option<u32>)> {
+    let parts: Vec<&str> = id.split(':').collect();
+
+    match parts.len() {
+        1 if parts[0].starts_with("tt") => Some((parts[0].to_string(), None, None)),
+        3 if parts[0].starts_with("tt") => {
+            let season = parts[1].parse().ok()?;
+            let episode = parts[2].parse().ok()?;
+            Some((parts[0].to_string(), Some(season), Some(episode)))
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,5 +575,271 @@ mod tests {
         assert_eq!(resource.name, "stream");
         assert_eq!(resource.types, vec!["movie"]);
         assert_eq!(resource.id_prefixes, Some(vec!["tt".to_string()]));
+    }
+
+    // T02 tests
+
+    #[test]
+    fn test_parse_direct_http_stream() {
+        let json = r#"{
+            "streams": [
+                {
+                    "name": "Direct HD",
+                    "url": "https://example.com/video.mp4"
+                }
+            ]
+        }"#;
+
+        let streams = parse_stream_response(json).unwrap();
+        assert_eq!(streams.len(), 1);
+        assert_eq!(streams[0].name, "Direct HD");
+        assert!(matches!(streams[0].source, StreamSource::DirectHttp { .. }));
+    }
+
+    #[test]
+    fn test_parse_magnet_v1_stream() {
+        let json = r#"{
+            "streams": [
+                {
+                    "name": "Torrent V1",
+                    "url": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&tr=http://tracker.com/announce"
+                }
+            ]
+        }"#;
+
+        let streams = parse_stream_response(json).unwrap();
+        assert_eq!(streams.len(), 1);
+        match &streams[0].source {
+            StreamSource::TorrentV1 { info_hash, trackers, .. } => {
+                assert_eq!(info_hash, "0123456789abcdef0123456789abcdef01234567");
+                assert_eq!(trackers.len(), 1);
+                assert!(trackers[0].contains("tracker.com"));
+            }
+            _ => panic!("Expected TorrentV1"),
+        }
+    }
+
+    #[test]
+    fn test_parse_magnet_v2_stream() {
+        let json = r#"{
+            "streams": [
+                {
+                    "name": "Torrent V2",
+                    "url": "magnet:?xt=urn:btmh:12200123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                }
+            ]
+        }"#;
+
+        let streams = parse_stream_response(json).unwrap();
+        assert_eq!(streams.len(), 1);
+        match &streams[0].source {
+            StreamSource::TorrentV2 { info_hash, .. } => {
+                assert!(info_hash.starts_with("1220"));
+            }
+            _ => panic!("Expected TorrentV2"),
+        }
+    }
+
+    #[test]
+    fn test_parse_info_hash_v1_stream() {
+        let json = r#"{
+            "streams": [
+                {
+                    "name": "InfoHash V1",
+                    "infoHash": "0123456789abcdef0123456789abcdef01234567",
+                    "fileIdx": 0,
+                    "sources": ["tracker:http://tracker.com/announce"]
+                }
+            ]
+        }"#;
+
+        let streams = parse_stream_response(json).unwrap();
+        assert_eq!(streams.len(), 1);
+        match &streams[0].source {
+            StreamSource::TorrentV1 { info_hash, file_idx, trackers } => {
+                assert_eq!(info_hash, "0123456789abcdef0123456789abcdef01234567");
+                assert_eq!(*file_idx, Some(0));
+                assert_eq!(trackers.len(), 1);
+            }
+            _ => panic!("Expected TorrentV1"),
+        }
+    }
+
+    #[test]
+    fn test_parse_info_hash_v2_stream() {
+        let json = r#"{
+            "streams": [
+                {
+                    "name": "InfoHash V2",
+                    "infoHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                    "fileIdx": 1
+                }
+            ]
+        }"#;
+
+        let streams = parse_stream_response(json).unwrap();
+        assert_eq!(streams.len(), 1);
+        match &streams[0].source {
+            StreamSource::TorrentV2 { info_hash, file_idx, .. } => {
+                assert_eq!(info_hash.len(), 64);
+                assert_eq!(*file_idx, Some(1));
+            }
+            _ => panic!("Expected TorrentV2"),
+        }
+    }
+
+    #[test]
+    fn test_parse_unsupported_stream() {
+        let json = r#"{
+            "streams": [
+                {
+                    "name": "Unsupported",
+                    "url": "ftp://example.com/file.mp4"
+                }
+            ]
+        }"#;
+
+        let streams = parse_stream_response(json).unwrap();
+        assert_eq!(streams.len(), 1);
+        assert!(matches!(streams[0].source, StreamSource::Unsupported { .. }));
+        assert!(!streams[0].is_supported());
+    }
+
+    #[test]
+    fn test_parse_stream_no_url_or_hash() {
+        let json = r#"{
+            "streams": [
+                {
+                    "name": "Empty"
+                }
+            ]
+        }"#;
+
+        let streams = parse_stream_response(json).unwrap();
+        assert_eq!(streams.len(), 1);
+        match &streams[0].source {
+            StreamSource::Unsupported { reason } => {
+                assert!(reason.contains("No URL or infoHash"));
+            }
+            _ => panic!("Expected Unsupported"),
+        }
+    }
+
+    #[test]
+    fn test_dedup_key_direct() {
+        let json = r#"{
+            "streams": [
+                {
+                    "name": "Direct",
+                    "url": "https://example.com/video.mp4"
+                }
+            ]
+        }"#;
+
+        let streams = parse_stream_response(json).unwrap();
+        let key = streams[0].dedup_key();
+        assert!(key.starts_with("http:"));
+        assert!(key.contains("example.com"));
+    }
+
+    #[test]
+    fn test_dedup_key_torrent() {
+        let json = r#"{
+            "streams": [
+                {
+                    "name": "Torrent",
+                    "infoHash": "0123456789abcdef0123456789abcdef01234567",
+                    "fileIdx": 2
+                }
+            ]
+        }"#;
+
+        let streams = parse_stream_response(json).unwrap();
+        let key = streams[0].dedup_key();
+        assert!(key.starts_with("v1:"));
+        assert!(key.contains(":2"));
+    }
+
+    #[test]
+    fn test_format_media_id_movie() {
+        let id = format_media_id("movie", "tt123456", None, None);
+        assert_eq!(id, "tt123456");
+    }
+
+    #[test]
+    fn test_format_media_id_episode() {
+        let id = format_media_id("series", "tt123456", Some(1), Some(5));
+        assert_eq!(id, "tt123456:1:5");
+    }
+
+    #[test]
+    fn test_parse_media_id_movie() {
+        let (imdb, season, episode) = parse_media_id("tt123456").unwrap();
+        assert_eq!(imdb, "tt123456");
+        assert_eq!(season, None);
+        assert_eq!(episode, None);
+    }
+
+    #[test]
+    fn test_parse_media_id_episode() {
+        let (imdb, season, episode) = parse_media_id("tt123456:2:10").unwrap();
+        assert_eq!(imdb, "tt123456");
+        assert_eq!(season, Some(2));
+        assert_eq!(episode, Some(10));
+    }
+
+    #[test]
+    fn test_parse_media_id_invalid() {
+        assert!(parse_media_id("invalid").is_none());
+        assert!(parse_media_id("tt123:abc:def").is_none());
+    }
+
+    #[test]
+    fn test_stream_behavior_hints() {
+        let json = r#"{
+            "streams": [
+                {
+                    "name": "With Hints",
+                    "url": "https://example.com/video.mp4",
+                    "behaviorHints": {
+                        "notWebReady": true,
+                        "bingeGroup": "group1"
+                    }
+                }
+            ]
+        }"#;
+
+        let streams = parse_stream_response(json).unwrap();
+        assert_eq!(streams.len(), 1);
+        let hints = streams[0].behavior_hints.as_ref().unwrap();
+        assert!(hints.not_web_ready);
+        assert_eq!(hints.binge_group, Some("group1".to_string()));
+    }
+
+    #[test]
+    fn test_proxy_headers() {
+        let json = r#"{
+            "streams": [
+                {
+                    "name": "With Headers",
+                    "url": "https://example.com/video.mp4",
+                    "behaviorHints": {
+                        "proxyHeaders": {
+                            "request": {
+                                "User-Agent": "Custom UA",
+                                "Referer": "https://example.com"
+                            }
+                        }
+                    }
+                }
+            ]
+        }"#;
+
+        let streams = parse_stream_response(json).unwrap();
+        assert_eq!(streams.len(), 1);
+        let hints = streams[0].behavior_hints.as_ref().unwrap();
+        let headers = hints.proxy_headers.as_ref().unwrap();
+        assert_eq!(headers.request.get("User-Agent"), Some(&"Custom UA".to_string()));
+        assert_eq!(headers.request.get("Referer"), Some(&"https://example.com".to_string()));
     }
 }
