@@ -1,5 +1,6 @@
 use crate::models::{
-    AppSettings, CustomPlaylist, MediaItem, ServerConfig, TmdbMetadata, WatchHistoryEntry,
+    AppSettings, CustomPlaylist, MediaItem, ServerConfig, TmdbMetadata, TorrentAddon,
+    TorrentSettings, WatchHistoryEntry,
 };
 use anyhow::{Context, Result};
 use redb::{Database, ReadableTable, TableDefinition};
@@ -15,7 +16,10 @@ const SETTINGS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("setti
 const WATCHLIST_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("watchlist");
 const WATCHED_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("watched");
 const PLAYLISTS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("playlists");
+const TORRENT_ADDONS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("torrent_addons");
+const TORRENT_SETTINGS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("torrent_settings");
 const SETTINGS_KEY: &str = "app_settings";
+const TORRENT_SETTINGS_KEY: &str = "torrent_settings";
 
 #[derive(Clone)]
 pub struct Storage {
@@ -54,6 +58,8 @@ impl Storage {
             let _ = write_txn.open_table(WATCHLIST_TABLE)?;
             let _ = write_txn.open_table(WATCHED_TABLE)?;
             let _ = write_txn.open_table(PLAYLISTS_TABLE)?;
+            let _ = write_txn.open_table(TORRENT_ADDONS_TABLE)?;
+            let _ = write_txn.open_table(TORRENT_SETTINGS_TABLE)?;
         }
         write_txn.commit()?;
 
@@ -425,5 +431,153 @@ impl Storage {
             }
         }
         Ok(out)
+    }
+
+    pub fn list_torrent_addons(&self) -> Result<Vec<TorrentAddon>> {
+        self.read_all(TORRENT_ADDONS_TABLE)
+    }
+
+    pub fn get_torrent_addon(&self, id: &str) -> Result<Option<TorrentAddon>> {
+        self.get_json(TORRENT_ADDONS_TABLE, id)
+    }
+
+    pub fn upsert_torrent_addon(&self, addon: &TorrentAddon) -> Result<()> {
+        self.put_json(TORRENT_ADDONS_TABLE, &addon.id, addon)
+    }
+
+    pub fn delete_torrent_addon(&self, id: &str) -> Result<()> {
+        let write_txn = self.db.begin_write()?;
+        {
+            let mut table = write_txn.open_table(TORRENT_ADDONS_TABLE)?;
+            table.remove(id)?;
+        }
+        write_txn.commit()?;
+        Ok(())
+    }
+
+    pub fn get_torrent_settings(&self) -> Result<TorrentSettings> {
+        self.get_json(TORRENT_SETTINGS_TABLE, TORRENT_SETTINGS_KEY)
+            .map(|opt| opt.unwrap_or(TorrentSettings {
+                p2p_warning_acknowledged: false,
+            }))
+    }
+
+    pub fn save_torrent_settings(&self, settings: &TorrentSettings) -> Result<()> {
+        self.put_json(TORRENT_SETTINGS_TABLE, TORRENT_SETTINGS_KEY, settings)
+    }
+}
+
+#[cfg(test)]
+mod torrent_storage_tests {
+    use super::*;
+
+    #[test]
+    fn test_torrent_addon_crud() {
+        let temp_dir = std::env::temp_dir().join("test_torrent_storage");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let storage = Storage::open_in(&temp_dir).unwrap();
+
+        let addon = TorrentAddon {
+            id: "test-addon-1".to_string(),
+            manifest_url: "https://example.com/manifest.json".to_string(),
+            manifest_json: r#"{"id":"test","version":"1.0.0","name":"Test"}"#.to_string(),
+            enabled: true,
+            installed_ts: 1000,
+            updated_ts: 1000,
+        };
+
+        // Test insert
+        storage.upsert_torrent_addon(&addon).unwrap();
+
+        // Test get
+        let retrieved = storage.get_torrent_addon("test-addon-1").unwrap();
+        assert!(retrieved.is_some());
+        let retrieved = retrieved.unwrap();
+        assert_eq!(retrieved.id, "test-addon-1");
+        assert_eq!(retrieved.manifest_url, "https://example.com/manifest.json");
+        assert!(retrieved.enabled);
+
+        // Test list
+        let addons = storage.list_torrent_addons().unwrap();
+        assert_eq!(addons.len(), 1);
+
+        // Test update
+        let mut updated = retrieved.clone();
+        updated.enabled = false;
+        updated.updated_ts = 2000;
+        storage.upsert_torrent_addon(&updated).unwrap();
+
+        let retrieved2 = storage.get_torrent_addon("test-addon-1").unwrap().unwrap();
+        assert!(!retrieved2.enabled);
+        assert_eq!(retrieved2.updated_ts, 2000);
+
+        // Test delete
+        storage.delete_torrent_addon("test-addon-1").unwrap();
+        let retrieved3 = storage.get_torrent_addon("test-addon-1").unwrap();
+        assert!(retrieved3.is_none());
+
+        // Cleanup
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_torrent_settings() {
+        let temp_dir = std::env::temp_dir().join("test_torrent_settings");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let storage = Storage::open_in(&temp_dir).unwrap();
+
+        // Test default settings
+        let settings = storage.get_torrent_settings().unwrap();
+        assert!(!settings.p2p_warning_acknowledged);
+
+        // Test save
+        let new_settings = TorrentSettings {
+            p2p_warning_acknowledged: true,
+        };
+        storage.save_torrent_settings(&new_settings).unwrap();
+
+        // Test get saved
+        let retrieved = storage.get_torrent_settings().unwrap();
+        assert!(retrieved.p2p_warning_acknowledged);
+
+        // Cleanup
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_old_database_compatibility() {
+        let temp_dir = std::env::temp_dir().join("test_old_db_compat");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        // Create database with old schema (without torrent tables)
+        {
+            let db_path = temp_dir.join("veloftp.redb");
+            let db = Database::create(&db_path).unwrap();
+            let write_txn = db.begin_write().unwrap();
+            {
+                let _ = write_txn.open_table(SERVERS_TABLE).unwrap();
+                let _ = write_txn.open_table(MEDIA_TABLE).unwrap();
+                let _ = write_txn.open_table(SETTINGS_TABLE).unwrap();
+            }
+            write_txn.commit().unwrap();
+        }
+
+        // Open with new schema - should add torrent tables without error
+        let storage = Storage::open_in(&temp_dir).unwrap();
+
+        // Torrent tables should work
+        let addons = storage.list_torrent_addons().unwrap();
+        assert_eq!(addons.len(), 0);
+
+        let settings = storage.get_torrent_settings().unwrap();
+        assert!(!settings.p2p_warning_acknowledged);
+
+        // Cleanup
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

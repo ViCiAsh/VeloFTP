@@ -259,6 +259,21 @@ fn default_lang_pref() -> String {
     "Default".to_string()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentAddon {
+    pub id: String,
+    pub manifest_url: String,
+    pub manifest_json: String,
+    pub enabled: bool,
+    pub installed_ts: i64,
+    pub updated_ts: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentSettings {
+    pub p2p_warning_acknowledged: bool,
+}
+
 pub fn format_bytes(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     const MB: f64 = KB * 1024.0;
