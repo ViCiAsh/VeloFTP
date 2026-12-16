@@ -1321,35 +1321,48 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
-        let bp = builtin_player.clone();
         let proxy_port = proxy_port;
+        let proxy_sessions = std::sync::Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new()));
         actions.on_select_stream(move |key, imdb_id, addon_id| {
             let Some(ui) = ui_weak.upgrade() else { return };
             ui.global::<AppState>().set_stream_picker_open(false);
 
-            // Create playback token for the selected stream
-            // Note: We need to get the actual stream data first
-            // For now, we'll use a placeholder - the real implementation will look up the stream by addon_id
-            let token = uuid::Uuid::new_v4().to_string();
+            // Get the selected stream from stream picker
+            let streams = ui.global::<AppState>().get_stream_picker_streams();
+            let stream_opt = streams.iter().find(|s| s.addon_id == addon_id);
 
-            // Open built-in player with opaque token
+            if stream_opt.is_none() {
+                return;
+            }
+
+            let stream = stream_opt.unwrap();
+
+            // Determine stream source from addon_id
+            let stream_source = if addon_id.starts_with("movie:") || addon_id.starts_with("tv:") {
+                // For torrent sources, we need to look up the actual stream from the addon
+                // This is a placeholder - in reality we'd store the ParsedStream data
+                crate::stremio::StreamSource::Unsupported { reason: "Stream lookup not yet implemented".to_string() }
+            } else {
+                crate::stremio::StreamSource::Unsupported { reason: "Unknown source".to_string() }
+            };
+
+            // Create playback token
+            let token = crate::proxy::create_playback_token(&proxy_sessions, stream_source, None);
+
+            // Open built-in player with opaque token URL
             let title = ui.global::<AppState>().get_torrent_detail().title.to_string();
             let subtitle = key.clone();
+            let media_url = format!("http://127.0.0.1:{}/torrent-playback/{}", proxy_port, token);
 
             let pstate = ui.global::<AppState>().get_player();
             let mut new_pstate = pstate.clone();
             new_pstate.open = true;
             new_pstate.title = title.into();
             new_pstate.subtitle = subtitle.into();
-            new_pstate.media_id = token.clone().into();
+            new_pstate.media_id = media_url.into();
             new_pstate.paused = false;
             new_pstate.status_text = "Loading...".into();
             ui.global::<AppState>().set_player(new_pstate);
-
-            // Start playback via proxy
-            // Note: The actual proxy route will handle the stream source lookup
-            // For now, this is a placeholder that will be completed in T22
-            // The player will request: http://127.0.0.1:{port}/torrent-playback/{token}
         });
     }
 

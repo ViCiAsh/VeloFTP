@@ -31,11 +31,11 @@ struct ProxyState {
 }
 
 #[derive(Clone)]
-struct TorrentProxySession {
-    token: String,
-    source: StreamSource,
-    behavior_hints: Option<StreamBehaviorHints>,
-    created_at: std::time::Instant,
+pub struct TorrentProxySession {
+    pub token: String,
+    pub source: StreamSource,
+    pub behavior_hints: Option<StreamBehaviorHints>,
+    pub created_at: std::time::Instant,
 }
 
 pub async fn start_proxy(storage: Storage) -> Result<u16> {
@@ -534,8 +534,10 @@ async fn torrent_playback(
     }
 }
 
+pub type TorrentSessions = Arc<tokio::sync::RwLock<HashMap<String, TorrentProxySession>>>;
+
 pub fn create_playback_token(
-    sessions: &Arc<tokio::sync::RwLock<HashMap<String, TorrentProxySession>>>,
+    sessions: &TorrentSessions,
     source: StreamSource,
     behavior_hints: Option<StreamBehaviorHints>,
 ) -> String {
