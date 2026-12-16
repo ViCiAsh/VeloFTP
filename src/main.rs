@@ -12308,45 +12308,182 @@ fn start_torrent_builtin_playback(
     let mut cur_ep_idx: i32 = 0;
 
     let parts: Vec<&str> = progress_key.split(':').collect();
-    if parts.len() == 4 && parts[0] == "tv" && tdetail.is_series && !tdetail.imdb_id.is_empty() {
+    let mut need_async_season_fetch: Option<(u64, String, i32, i32)> = None;
+    if parts.len() == 4 && parts[0] == "tv" {
+        let tid_u64 = parts[1].parse::<u64>().unwrap_or(0);
         let cur_s = parts[2].parse::<i32>().unwrap_or(-1);
         let cur_e = parts[3].parse::<i32>().unwrap_or(-1);
-        current_ep_media_id = format!(
-            "torrent-ep:{}:{}:{}:{}",
-            tdetail.tmdb_id, tdetail.imdb_id, cur_s, cur_e
-        );
-        let mut cur_idx: Option<usize> = None;
-        for i in 0..tdetail.episodes.row_count() {
-            if let Some(ep) = tdetail.episodes.row_data(i) {
-                let mid = format!(
-                    "torrent-ep:{}:{}:{}:{}",
-                    tdetail.tmdb_id, tdetail.imdb_id, ep.season, ep.episode
-                );
-                if ep.season == cur_s && ep.episode == cur_e {
-                    cur_idx = Some(season_eps.len());
+        let sp_imdb_raw = ui.global::<AppState>().get_stream_picker_imdb_id().to_string();
+        let sp_imdb_base = sp_imdb_raw.split(':').next().unwrap_or("").to_string();
+        let resolved_imdb = if !tdetail.imdb_id.is_empty() && tdetail.tmdb_id == tid_u64 as i32 {
+            tdetail.imdb_id.to_string()
+        } else if !sp_imdb_base.is_empty() {
+            sp_imdb_base
+        } else {
+            storage
+                .get_torrent_library_entry(&format!("tv:{tid_u64}"))
+                .ok()
+                .flatten()
+                .and_then(|e| e.imdb_id)
+                .unwrap_or_default()
+        };
+
+        current_ep_media_id = format!("torrent-ep:{tid_u64}:{resolved_imdb}:{cur_s}:{cur_e}");
+
+        // 1. Fast path: TorrentDetailModal already has this show's season loaded
+        if tdetail.is_series && tdetail.tmdb_id == tid_u64 as i32 && tdetail.episodes.row_count() > 0
+        {
+            let mut cur_idx: Option<usize> = None;
+            for i in 0..tdetail.episodes.row_count() {
+                if let Some(ep) = tdetail.episodes.row_data(i) {
+                    let mid = format!(
+                        "torrent-ep:{tid_u64}:{resolved_imdb}:{}:{}",
+                        ep.season, ep.episode
+                    );
+                    if ep.season == cur_s && ep.episode == cur_e {
+                        cur_idx = Some(season_eps.len());
+                    }
+                    let ep_label = if ep.name.trim().is_empty() {
+                        format!("S{:02}E{:02}", ep.season, ep.episode)
+                    } else {
+                        format!("S{:02}E{:02} · {}", ep.season, ep.episode, ep.name)
+                    };
+                    season_eps.push(EpisodeItemData {
+                        media_id: mid.into(),
+                        season: ep.season,
+                        episode: ep.episode,
+                        label: ep_label.into(),
+                        file_name: ep.air_date,
+                        server_name: "Torrent".into(),
+                        download_state: 0,
+                        download_progress: 0.0,
+                        watched: ep.watched,
+                    });
                 }
-                let ep_label = if ep.name.trim().is_empty() {
-                    format!("S{:02}E{:02}", ep.season, ep.episode)
-                } else {
-                    format!("S{:02}E{:02} · {}", ep.season, ep.episode, ep.name)
-                };
-                season_eps.push(EpisodeItemData {
-                    media_id: mid.into(),
-                    season: ep.season,
-                    episode: ep.episode,
-                    label: ep_label.into(),
-                    file_name: ep.air_date,
-                    server_name: "Torrent".into(),
-                    download_state: 0,
-                    download_progress: 0.0,
-                    watched: ep.watched,
-                });
+            }
+            if let Some(idx) = cur_idx {
+                cur_ep_idx = idx as i32;
+                has_prev_ep = idx > 0;
+                has_next_ep = idx + 1 < season_eps.len();
+            }
+        } else if tid_u64 > 0 && cur_s >= 0 {
+            // 2. Fallback: load season episodes from saved Library snapshot (e.g. launched from Continue Watching)
+            if let Ok(Some(entry)) = storage.get_torrent_library_entry(&format!("tv:{tid_u64}")) {
+                if let Some(season_snap) = entry
+                    .seasons
+                    .iter()
+                    .find(|s| s.season_number as i32 == cur_s)
+                {
+                    let mut cur_idx: Option<usize> = None;
+                    for ep in &season_snap.episodes {
+                        let mid = format!(
+                            "torrent-ep:{tid_u64}:{resolved_imdb}:{}:{}",
+                            ep.season_number, ep.episode_number
+                        );
+                        if ep.season_number as i32 == cur_s && ep.episode_number as i32 == cur_e {
+                            cur_idx = Some(season_eps.len());
+                        }
+                        let ep_label = if ep.name.trim().is_empty() {
+                            format!("S{:02}E{:02}", ep.season_number, ep.episode_number)
+                        } else {
+                            format!("S{:02}E{:02} · {}", ep.season_number, ep.episode_number, ep.name)
+                        };
+                        let pkey = format!("tv:{tid_u64}:{}:{}", ep.season_number, ep.episode_number);
+                        let ep_watched = storage
+                            .get_torrent_progress(&pkey)
+                            .ok()
+                            .flatten()
+                            .map(|p| p.watched)
+                            .unwrap_or(false);
+                        season_eps.push(EpisodeItemData {
+                            media_id: mid.into(),
+                            season: ep.season_number as i32,
+                            episode: ep.episode_number as i32,
+                            label: ep_label.into(),
+                            file_name: ep.air_date.clone().unwrap_or_default().into(),
+                            server_name: "Torrent".into(),
+                            download_state: 0,
+                            download_progress: 0.0,
+                            watched: ep_watched,
+                        });
+                    }
+                    if let Some(idx) = cur_idx {
+                        cur_ep_idx = idx as i32;
+                        has_prev_ep = idx > 0;
+                        has_next_ep = idx + 1 < season_eps.len();
+                    }
+                }
+            }
+            // 3. Final fallback: fetch season episodes from TMDB in the background so Episodes drawer populates live
+            if season_eps.is_empty() {
+                need_async_season_fetch = Some((tid_u64, resolved_imdb, cur_s, cur_e));
             }
         }
-        if let Some(idx) = cur_idx {
-            cur_ep_idx = idx as i32;
-            has_prev_ep = idx > 0;
-            has_next_ep = idx + 1 < season_eps.len();
+    }
+
+    if let Some((tid_u64, resolved_imdb, cur_s, cur_e)) = need_async_season_fetch {
+        let tmdb_key = storage
+            .get_settings()
+            .map(|s| s.tmdb_api_key)
+            .unwrap_or_default();
+        if !tmdb_key.trim().is_empty() {
+            let ui_w_ep = ui_weak.clone();
+            let st_ep = storage.clone();
+            rt.spawn(async move {
+                let Ok(client) = reqwest::Client::builder()
+                    .timeout(Duration::from_secs(12))
+                    .build()
+                else {
+                    return;
+                };
+                let eps = fetch_season_episodes_from_tmdb(&client, &tmdb_key, &st_ep, tid_u64, cur_s)
+                    .await;
+                if eps.is_empty() {
+                    return;
+                }
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w_ep.upgrade() {
+                        let mut p = ui.global::<AppState>().get_player();
+                        if !p.open {
+                            return;
+                        }
+                        let mut cur_idx: Option<usize> = None;
+                        let mut built: Vec<EpisodeItemData> = Vec::with_capacity(eps.len());
+                        for ep in eps {
+                            let mid = format!(
+                                "torrent-ep:{tid_u64}:{resolved_imdb}:{}:{}",
+                                ep.season, ep.episode
+                            );
+                            if ep.season == cur_s && ep.episode == cur_e {
+                                cur_idx = Some(built.len());
+                            }
+                            let ep_label = if ep.name.trim().is_empty() {
+                                format!("S{:02}E{:02}", ep.season, ep.episode)
+                            } else {
+                                format!("S{:02}E{:02} · {}", ep.season, ep.episode, ep.name)
+                            };
+                            built.push(EpisodeItemData {
+                                media_id: mid.into(),
+                                season: ep.season,
+                                episode: ep.episode,
+                                label: ep_label.into(),
+                                file_name: ep.air_date.into(),
+                                server_name: "Torrent".into(),
+                                download_state: 0,
+                                download_progress: 0.0,
+                                watched: ep.watched,
+                            });
+                        }
+                        if let Some(idx) = cur_idx {
+                            p.current_episode_index = idx as i32;
+                            p.has_prev_episode = idx > 0;
+                            p.has_next_episode = idx + 1 < built.len();
+                        }
+                        p.season_episodes = ModelRc::new(VecModel::from(built));
+                        ui.global::<AppState>().set_player(p);
+                    }
+                });
+            });
         }
     }
 
