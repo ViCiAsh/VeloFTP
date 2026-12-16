@@ -675,6 +675,26 @@ export component PlayerView inherits Rectangle {
                             }
                         }
 
+                        // AniSkip OP (Intro) highlight on seek bar
+                        if AppState.aniskip-enabled && AppState.player.aniskip-op-end-ratio > AppState.player.aniskip-op-start-ratio : Rectangle {
+                            x: parent.width * Math.clamp(AppState.player.aniskip-op-start-ratio, 0.0, 1.0);
+                            y: 9px;
+                            width: Math.max(4px, parent.width * (Math.clamp(AppState.player.aniskip-op-end-ratio, 0.0, 1.0) - Math.clamp(AppState.player.aniskip-op-start-ratio, 0.0, 1.0)));
+                            height: 6px;
+                            border-radius: 3px;
+                            background: Theme.accent.with-alpha(0.75);
+                        }
+
+                        // AniSkip ED (Outro) highlight on seek bar
+                        if AppState.aniskip-enabled && AppState.player.aniskip-ed-end-ratio > AppState.player.aniskip-ed-start-ratio : Rectangle {
+                            x: parent.width * Math.clamp(AppState.player.aniskip-ed-start-ratio, 0.0, 1.0);
+                            y: 9px;
+                            width: Math.max(4px, parent.width * (Math.clamp(AppState.player.aniskip-ed-end-ratio, 0.0, 1.0) - Math.clamp(AppState.player.aniskip-ed-start-ratio, 0.0, 1.0)));
+                            height: 6px;
+                            border-radius: 3px;
+                            background: #F59E0BCC;
+                        }
+
                         for ratio in AppState.player.chapter-ratios : Rectangle {
                             visible: AppState.show-chapter-markers;
                             x: parent.width * Math.clamp(ratio, 0.0, 1.0) - 1px;
@@ -1416,6 +1436,49 @@ export component PlayerView inherits Rectangle {
                             label: "Show Skip Intro Button";
                             checked <=> AppState.show-skip-intro;
                             toggled => { Actions.save-all-settings(); }
+                        }
+
+                        StyledToggle {
+                            label: "AniSkip Intro / Outro Detection";
+                            checked <=> AppState.aniskip-enabled;
+                            toggled => { Actions.save-all-settings(); }
+                        }
+
+                        if AppState.aniskip-enabled : VerticalLayout {
+                            spacing: 6px;
+
+                            StyledToggle {
+                                label: "Auto-Skip Detected Intro / Outro";
+                                checked <=> AppState.aniskip-auto-skip;
+                                toggled => { Actions.save-all-settings(); }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: start;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 7px;
+                                        height: 7px;
+                                        border-radius: 3.5px;
+                                        background: (AppState.player.aniskip-op-end-ratio > 0 || AppState.player.aniskip-ed-end-ratio > 0)
+                                            ? Theme.accent
+                                            : #71717A;
+                                    }
+                                }
+
+                                Text {
+                                    text: "AniSkip: \{AppState.player.aniskip-status-text != "" ? AppState.player.aniskip-status-text : "Idle"}";
+                                    color: (AppState.player.aniskip-op-end-ratio > 0 || AppState.player.aniskip-ed-end-ratio > 0)
+                                        ? Theme.accent
+                                        : #A1A1AA;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
                         }
 
                         StyledToggle {

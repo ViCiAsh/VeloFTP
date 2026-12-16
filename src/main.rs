@@ -397,30 +397,80 @@ fn main() -> Result<(), Box<dyn Error>> {
                 state.set_player(p.clone());
             }
 
-            // 2b. AniSkip Intro / Outro Detection (fetches OP/ED intervals once per episode)
-            if state.get_show_skip_intro() && p.duration_secs > 60.0 {
+            // 2b. AniSkip Intro / Outro Detection, Seek-Bar Markers & Optional Auto-Skip
+            let aniskip_on = state.get_aniskip_enabled();
+            if aniskip_on && p.duration_secs > 60.0 {
                 let seg_key = format!("{}|{}", p.title, p.subtitle);
                 aniskip::ensure_fetched_async(&seg_key, &p.title, &p.subtitle, &rt_hud);
+
+                let status_str = aniskip::status_text(&seg_key, true);
+                let (op_s, op_e, ed_s, ed_e) =
+                    aniskip::seek_bar_ratios(&seg_key, p.duration_secs as f64);
+                let mut changed = false;
+                if p.aniskip_status_text.as_str() != status_str {
+                    p.aniskip_status_text = status_str.into();
+                    changed = true;
+                }
+                if (p.aniskip_op_start_ratio - op_s).abs() > 0.001
+                    || (p.aniskip_op_end_ratio - op_e).abs() > 0.001
+                    || (p.aniskip_ed_start_ratio - ed_s).abs() > 0.001
+                    || (p.aniskip_ed_end_ratio - ed_e).abs() > 0.001
+                {
+                    p.aniskip_op_start_ratio = op_s;
+                    p.aniskip_op_end_ratio = op_e;
+                    p.aniskip_ed_start_ratio = ed_s;
+                    p.aniskip_ed_end_ratio = ed_e;
+                    changed = true;
+                }
+
                 match aniskip::active_segment(&seg_key, p.position_secs as f64) {
                     Some(seg) => {
                         let lbl = seg.kind.button_label();
-                        if !p.skip_segment_visible || p.skip_segment_label.as_str() != lbl {
+                        if state.get_aniskip_auto_skip()
+                            && !p.paused
+                            && aniskip::claim_auto_skip(&seg_key, seg.kind)
+                        {
                             p.skip_segment_visible = true;
                             p.skip_segment_label = lbl.into();
                             p.skip_segment_end_secs = seg.end_secs as f32;
                             state.set_player(p.clone());
+                            ui.global::<Actions>().invoke_player_skip_intro();
+                            p = state.get_player();
+                            p.skip_segment_visible = false;
+                            state.set_player(p.clone());
+                            changed = false;
+                        } else if !p.skip_segment_visible || p.skip_segment_label.as_str() != lbl {
+                            p.skip_segment_visible = true;
+                            p.skip_segment_label = lbl.into();
+                            p.skip_segment_end_secs = seg.end_secs as f32;
+                            changed = true;
                         }
                     }
                     None => {
                         if p.skip_segment_visible {
                             p.skip_segment_visible = false;
-                            state.set_player(p.clone());
+                            changed = true;
                         }
                     }
                 }
-            } else if p.skip_segment_visible {
-                p.skip_segment_visible = false;
-                state.set_player(p.clone());
+                if changed {
+                    state.set_player(p.clone());
+                }
+            } else {
+                let status_str = if aniskip_on { "Idle" } else { "Off" };
+                if p.skip_segment_visible
+                    || p.aniskip_op_end_ratio > 0.0
+                    || p.aniskip_ed_end_ratio > 0.0
+                    || p.aniskip_status_text.as_str() != status_str
+                {
+                    p.skip_segment_visible = false;
+                    p.aniskip_op_start_ratio = 0.0;
+                    p.aniskip_op_end_ratio = 0.0;
+                    p.aniskip_ed_start_ratio = 0.0;
+                    p.aniskip_ed_end_ratio = 0.0;
+                    p.aniskip_status_text = status_str.into();
+                    state.set_player(p.clone());
+                }
             }
 
             // 3. Auto-hide HUD while playing (including Unlock pill in Locked Mode)
@@ -8551,6 +8601,11 @@ fn close_builtin_player_ui(
     pstate.active_drawer = 0;
     pstate.up_next_visible = false;
     pstate.skip_segment_visible = false;
+    pstate.aniskip_op_start_ratio = 0.0;
+    pstate.aniskip_op_end_ratio = 0.0;
+    pstate.aniskip_ed_start_ratio = 0.0;
+    pstate.aniskip_ed_end_ratio = 0.0;
+    pstate.aniskip_status_text = "".into();
     aniskip::clear_active();
     pstate.sleep_timer_label = "Off".into();
     state.set_player(pstate);
@@ -11588,105 +11643,6 @@ fn build_filtered_stream_picker_items(
         })
     });
 
-    indexed
-        .into_iter()
-        .map(|(orig_idx, s)| {
-            let supported = s.is_supported();
-            let seeders_count = s.seeders();
-            let unsupported_reason = if supported {
-                String::new()
-            } else {
-                match &s.source {
-                    crate::stremio::StreamSource::Unsupported { reason } => reason.clone(),
-                    _ => "Unsupported source".to_string(),
-                }
-            };
-
-            StreamPickerData {
-                stream_index: orig_idx as i32,
-                addon_id: s.addon_id.clone().unwrap_or_default().into(),
-                addon_name: s
-                    .addon_name
-                    .clone()
-                    .unwrap_or_else(|| "Addon".to_string())
-                    .into(),
-                title: s.display_title().into(),
-                quality: s.quality_badge().into(),
-                size: s.size_text().into(),
-                seeders: if seeders_count > 0 {
-                    format!("{seeders_count}")
-                } else {
-                    String::new()
-                }
-                .into(),
-                source_badge: s.source_badge().into(),
-                is_p2p: s.is_p2p(),
-                supported,
-                unsupported_reason: unsupported_reason.into(),
-            }
-        })
-        .collect()
-}
-
-fn cached_tmdb_local_path(
-    posters_dir: &Path,
-    size: &str,
-    tmdb_path: Option<&str>,
-) -> Option<String> {
-    let raw = tmdb_path?.trim();
-    if raw.is_empty() {
-        return None;
-    }
-    let clean_name: String = raw
-        .trim_start_matches('/')
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if clean_name.is_empty() {
-        return None;
-    }
-    let dest = posters_dir.join(format!("tmdb_{size}_{clean_name}"));
-    if dest.exists() {
-        Some(dest.to_string_lossy().to_string())
-    } else {
-        None
-    }
-}
-
-fn record_last_used_source(ui: &AppWindow, storage: &Storage, label: &str, tab: i32) {
-    ui.global::<AppState>().set_last_used_source(label.into());
-    if let Ok(mut settings) = storage.get_settings() {
-        if settings.last_used_source_label != label || settings.last_used_source_tab != tab {
-            settings.last_used_source_label = label.to_string();
-            settings.last_used_source_tab = tab;
-            let _ = storage.save_settings(&settings);
-        }
-    }
-}
-
-fn find_matching_ftp_streams(
-    storage: &Storage,
-    dl_mgr: &DownloadManager,
-    tmdb_id: u64,
-    item_key: Option<&str>,
-    title_fallback: &str,
-    season: i32,
-    episode: i32,
-) -> Vec<FtpStreamOption> {
-    let all_items = storage.list_media().unwrap_or_default();
-    let tmdb_map = build_tmdb_map(storage);
-    let norm_target = title_fallback.trim().to_lowercase();
-    let want_ep = season > 0 && episode > 0;
-
-    let mut matches: Vec<FtpStreamOption> = Vec::new();
-    for m in all_items {
-        if want_ep {
             if m.kind != MediaKind::Episode
                 || m.season != Some(season as u16)
                 || m.episode != Some(episode as u16)

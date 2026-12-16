@@ -16,20 +16,6 @@ impl SkipKind {
         }
     }
 
-    pub fn skipped_osd(self) -> &'static str {
-        match self {
-            SkipKind::Op => "Skipped Intro",
-            SkipKind::Ed => "Skipped Outro",
-        }
-    }
-
-    pub fn auto_skipped_osd(self) -> &'static str {
-        match self {
-            SkipKind::Op => "Auto-Skipped Intro",
-            SkipKind::Ed => "Auto-Skipped Outro",
-        }
-    }
-
     pub fn tag(self) -> &'static str {
         match self {
             SkipKind::Op => "op",
