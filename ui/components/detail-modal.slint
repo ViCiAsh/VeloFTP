@@ -28,8 +28,8 @@ export component DetailModal inherits Rectangle {
     Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2 + (Theme.reduced-motion || root.open ? 0px : 18px);
-        width: Math.min(parent.width - 28px, 860px);
-        height: Math.min(parent.height - 28px, 640px);
+        width: Math.min(parent.width - 32px, 1120px);
+        height: Math.min(parent.height - 32px, 820px);
         border-radius: Theme.radius-lg;
         background: Theme.surface;
         border-width: 1px;
@@ -73,8 +73,8 @@ export component DetailModal inherits Rectangle {
                 spacing: 22px;
 
                 if root.width >= 580px : Rectangle {
-                    width: 146px;
-                    height: 218px;
+                    width: 168px;
+                    height: 252px;
                     border-radius: Theme.radius-md;
                     background: Theme.bg;
                     clip: true;
@@ -157,6 +157,21 @@ export component DetailModal inherits Rectangle {
                             variant: "primary";
                             clicked => {
                                 Actions.play-media(AppState.detail.primary-media-id);
+                            }
+                        }
+
+                        AppButton {
+                            label: "Streams";
+                            icon: @image-url("../assets/icons/torrent.svg");
+                            has-icon: true;
+                            variant: "secondary";
+                            clicked => {
+                                Actions.open-unified-ftp-streams(
+                                    AppState.detail.item-key,
+                                    AppState.detail.title,
+                                    0,
+                                    0
+                                );
                             }
                         }
 
@@ -661,41 +676,50 @@ export component DetailModal inherits Rectangle {
                     content-width: self.visible-width;
 
                     VerticalLayout {
-                        spacing: 4px;
+                        spacing: 10px;
+                        padding-right: 6px;
 
                         for ep in AppState.detail.episodes : Rectangle {
-                            height: 54px;
-                            border-radius: Theme.radius-sm;
+                            min-height: 76px;
+                            border-radius: Theme.radius-md;
                             background: ep-ta.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+                            border-width: 1px;
+                            border-color: ep-ta.has-hover ? Theme.accent : Theme.border;
 
                             ep-ta := TouchArea {
                                 mouse-cursor: pointer;
-                                clicked => { Actions.play-media(ep.media-id); }
+                                clicked => {
+                                    Actions.open-unified-ftp-streams(
+                                        AppState.detail.item-key,
+                                        "\{AppState.detail.title} · S\{ep.season}E\{ep.episode}",
+                                        ep.season,
+                                        ep.episode
+                                    );
+                                }
                             }
 
                             HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 10px;
-                                spacing: 8px;
+                                padding: 14px;
+                                spacing: 14px;
 
                                 VerticalLayout {
                                     alignment: center;
                                     horizontal-stretch: 1;
                                     min-width: 0px;
-                                    spacing: 2px;
+                                    spacing: 4px;
 
                                     Text {
                                         text: ep.label;
                                         color: Theme.text-primary;
-                                        font-size: 13px;
-                                        font-weight: 600;
-                                        overflow: elide;
+                                        font-size: 14.5px;
+                                        font-weight: 700;
+                                        wrap: word-wrap;
                                     }
 
                                     Text {
                                         text: ep.file-name;
                                         color: Theme.text-muted;
-                                        font-size: 11px;
+                                        font-size: 12px;
                                         overflow: elide;
                                     }
                                 }
@@ -707,8 +731,8 @@ export component DetailModal inherits Rectangle {
 
                                         // Per-episode Watched Eye toggle
                                         Rectangle {
-                                            width: 32px;
-                                            height: 32px;
+                                            width: 34px;
+                                            height: 34px;
                                             border-radius: Theme.radius-sm;
                                             background: ep.watched ? #22C55E22 : (eye-ta.has-hover ? Theme.surface-hover : transparent);
                                             border-width: 1px;
@@ -721,8 +745,8 @@ export component DetailModal inherits Rectangle {
 
                                             Image {
                                                 source: ep.watched ? @image-url("../assets/icons/eye.svg") : @image-url("../assets/icons/eye-off.svg");
-                                                width: 16px;
-                                                height: 16px;
+                                                width: 17px;
+                                                height: 17px;
                                                 x: (parent.width - self.width) / 2;
                                                 y: (parent.height - self.height) / 2;
                                                 colorize: ep.watched ? #4ADE80 : Theme.text-muted;
@@ -731,7 +755,7 @@ export component DetailModal inherits Rectangle {
 
                                         MorphDownloadButton {
                                             compact: true;
-                                            btn-height: 32px;
+                                            btn-height: 34px;
                                             state: ep.download-state;
                                             progress: ep.download-progress;
                                             start-download => { Actions.download-media(ep.media-id); }
@@ -739,11 +763,17 @@ export component DetailModal inherits Rectangle {
                                         }
 
                                         AppButton {
-                                            icon: @image-url("../assets/icons/external.svg");
-                                            has-icon: true;
-                                            variant: "ghost";
-                                            btn-height: 32px;
-                                            clicked => { Actions.request-external-play(ep.media-id); }
+                                            label: "Streams";
+                                            variant: "secondary";
+                                            btn-height: 34px;
+                                            clicked => {
+                                                Actions.open-unified-ftp-streams(
+                                                    AppState.detail.item-key,
+                                                    "\{AppState.detail.title} · S\{ep.season}E\{ep.episode}",
+                                                    ep.season,
+                                                    ep.episode
+                                                );
+                                            }
                                         }
 
                                         AppButton {
@@ -751,7 +781,7 @@ export component DetailModal inherits Rectangle {
                                             icon: @image-url("../assets/icons/play.svg");
                                             has-icon: true;
                                             variant: "primary";
-                                            btn-height: 32px;
+                                            btn-height: 34px;
                                             clicked => { Actions.play-media(ep.media-id); }
                                         }
                                     }

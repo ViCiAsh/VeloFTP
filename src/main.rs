@@ -2053,10 +2053,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
-    // Open Stream Picker (concurrent addon stream resolution)
+    // Open Stream Picker (Unified FTP + concurrent addon stream resolution)
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
+        let dl_c = download_mgr.clone();
         let rt_c = rt.clone();
         let resolved_c = resolved_streams.clone();
         actions.on_open_stream_picker(move |key, imdb_id, title, media_type| {
@@ -2066,30 +2067,66 @@ fn main() -> Result<(), Box<dyn Error>> {
             let title_str = title.to_string();
             let media_type_str = media_type.to_string();
 
-            if imdb_id_str.is_empty() || !imdb_id_str.starts_with("tt") {
+            // Parse tmdb_id from "movie:123" or "tv:456" and optional :season:episode from imdb_id
+            let tmdb_id = key_str
+                .split(':')
+                .nth(1)
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+            let mut ep_season = 0i32;
+            let mut ep_number = 0i32;
+            let imdb_parts: Vec<&str> = imdb_id_str.split(':').collect();
+            if imdb_parts.len() >= 3 {
+                ep_season = imdb_parts[1].parse::<i32>().unwrap_or(0);
+                ep_number = imdb_parts[2].parse::<i32>().unwrap_or(0);
+            }
+            let clean_title = title_str
+                .split(" · S")
+                .next()
+                .unwrap_or(&title_str)
+                .trim();
+
+            let ftp_streams = find_matching_ftp_streams(
+                &storage_c,
+                &dl_c,
+                tmdb_id,
+                None,
+                clean_title,
+                ep_season,
+                ep_number,
+            );
+            let has_imdb = imdb_id_str.starts_with("tt");
+            if !has_imdb && ftp_streams.is_empty() {
                 ui.global::<AppState>().set_status_banner(
-                    "No IMDb ID available for this title — addons require an IMDb ID".into(),
+                    "No FTP files or IMDb ID available for this title".into(),
                 );
                 return;
             }
 
+            let default_tab = if !ftp_streams.is_empty() { 0 } else { 1 };
             resolved_c.lock().unwrap_or_else(|e| e.into_inner()).clear();
-            ui.global::<AppState>().set_stream_picker_open(true);
-            ui.global::<AppState>().set_stream_picker_loading(true);
-            ui.global::<AppState>().set_stream_picker_filter("All".into());
-            ui.global::<AppState>().set_stream_picker_plugin("All Plugins".into());
-            ui.global::<AppState>().set_stream_picker_plugins(ModelRc::new(VecModel::from(vec![
+            let st = ui.global::<AppState>();
+            st.set_stream_picker_open(true);
+            st.set_stream_picker_source_tab(default_tab);
+            st.set_stream_picker_ftp_streams(ModelRc::new(VecModel::from(ftp_streams)));
+            st.set_stream_picker_loading(has_imdb);
+            st.set_stream_picker_filter("All".into());
+            st.set_stream_picker_plugin("All Plugins".into());
+            st.set_stream_picker_plugins(ModelRc::new(VecModel::from(vec![
                 SharedString::from("All Plugins"),
             ])));
-            ui.global::<AppState>().set_stream_picker_sort("Quality".into());
-            ui.global::<AppState>().set_stream_picker_title(title_str.into());
-            ui.global::<AppState>().set_stream_picker_key(key_str.into());
-            ui.global::<AppState>()
-                .set_stream_picker_imdb_id(imdb_id_str.clone().into());
-            ui.global::<AppState>()
-                .set_stream_picker_media_type(media_type_str.clone().into());
-            ui.global::<AppState>()
-                .set_stream_picker_streams(ModelRc::new(VecModel::from(Vec::<StreamPickerData>::new())));
+            st.set_stream_picker_sort("Quality".into());
+            st.set_stream_picker_title(title_str.into());
+            st.set_stream_picker_key(key_str.into());
+            st.set_stream_picker_imdb_id(imdb_id_str.clone().into());
+            st.set_stream_picker_media_type(media_type_str.clone().into());
+            st.set_stream_picker_streams(ModelRc::new(VecModel::from(
+                Vec::<StreamPickerData>::new(),
+            )));
+
+            if !has_imdb {
+                return;
+            }
 
             let ui_weak_bg = ui_weak.clone();
             let storage_bg = storage_c.clone();
@@ -2208,6 +2245,170 @@ fn main() -> Result<(), Box<dyn Error>> {
             );
             ui.global::<AppState>()
                 .set_stream_picker_streams(ModelRc::new(VecModel::from(items)));
+        });
+    }
+
+    // Open Unified FTP + Torrent Stream Picker from FTP DetailModal
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let dl_c = download_mgr.clone();
+        let rt_c = rt.clone();
+        let resolved_c = resolved_streams.clone();
+        actions.on_open_unified_ftp_streams(move |item_key, title, season, episode| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let key_str = item_key.to_string();
+            let title_str = title.to_string();
+            let clean_title = title_str
+                .split(" · S")
+                .next()
+                .unwrap_or(&title_str)
+                .trim()
+                .to_string();
+            let is_ep = season > 0 && episode > 0;
+
+            let tmdb_id = storage_c
+                .get_tmdb(&key_str)
+                .ok()
+                .flatten()
+                .map(|m| m.tmdb_id)
+                .unwrap_or_else(|| {
+                    let d = ui.global::<AppState>().get_detail();
+                    if d.tmdb_id > 0 {
+                        d.tmdb_id as u64
+                    } else {
+                        0
+                    }
+                });
+
+            let ftp_streams = find_matching_ftp_streams(
+                &storage_c,
+                &dl_c,
+                tmdb_id,
+                Some(&key_str),
+                &clean_title,
+                season,
+                episode,
+            );
+
+            resolved_c.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            let st = ui.global::<AppState>();
+            st.set_stream_picker_open(true);
+            st.set_stream_picker_source_tab(0);
+            st.set_stream_picker_ftp_streams(ModelRc::new(VecModel::from(ftp_streams)));
+            st.set_stream_picker_filter("All".into());
+            st.set_stream_picker_plugin("All Plugins".into());
+            st.set_stream_picker_plugins(ModelRc::new(VecModel::from(vec![
+                SharedString::from("All Plugins"),
+            ])));
+            st.set_stream_picker_sort("Quality".into());
+            st.set_stream_picker_title(title_str.into());
+            st.set_stream_picker_key(
+                if tmdb_id > 0 {
+                    format!("{}:{tmdb_id}", if is_ep { "tv" } else { "movie" })
+                } else {
+                    key_str.clone()
+                }
+                .into(),
+            );
+            st.set_stream_picker_media_type(if is_ep { "series" } else { "movie" }.into());
+            st.set_stream_picker_streams(ModelRc::new(VecModel::from(
+                Vec::<StreamPickerData>::new(),
+            )));
+
+            let api_key = storage_c
+                .get_settings()
+                .ok()
+                .map(|s| s.tmdb_api_key)
+                .unwrap_or_default();
+            if tmdb_id == 0 || api_key.trim().is_empty() {
+                st.set_stream_picker_loading(false);
+                st.set_stream_picker_imdb_id("".into());
+                return;
+            }
+
+            st.set_stream_picker_loading(true);
+            let ui_weak_bg = ui_weak.clone();
+            let storage_bg = storage_c.clone();
+            let resolved_bg = resolved_c.clone();
+
+            rt_c.spawn(async move {
+                let imdb_opt = if is_ep {
+                    tmdb::get_series_external_ids(&api_key, tmdb_id)
+                        .await
+                        .ok()
+                        .and_then(|(imdb, _)| imdb)
+                        .map(|id| format!("{id}:{season}:{episode}"))
+                } else {
+                    tmdb::get_movie_imdb_id(&api_key, tmdb_id)
+                        .await
+                        .ok()
+                        .flatten()
+                };
+                let Some(imdb_id_str) = imdb_opt.filter(|s| s.starts_with("tt")) else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_weak_bg.upgrade() {
+                            ui.global::<AppState>().set_stream_picker_loading(false);
+                        }
+                    });
+                    return;
+                };
+
+                let addons = storage_bg
+                    .list_torrent_addons()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|a| a.enabled)
+                    .collect::<Vec<_>>();
+                if addons.is_empty() {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_weak_bg.upgrade() {
+                            ui.global::<AppState>().set_stream_picker_loading(false);
+                        }
+                    });
+                    return;
+                }
+
+                let media_type_str = if is_ep { "series" } else { "movie" };
+                let parsed_list = crate::stremio::resolve_streams(
+                    std::sync::Arc::new(storage_bg.clone()),
+                    addons,
+                    media_type_str,
+                    &imdb_id_str,
+                )
+                .await
+                .unwrap_or_default();
+
+                let mut plugin_names: Vec<SharedString> = vec![SharedString::from("All Plugins")];
+                let mut seen_plugins: HashSet<String> = HashSet::new();
+                for s in &parsed_list {
+                    let pname = s
+                        .addon_name
+                        .as_deref()
+                        .or(s.addon_id.as_deref())
+                        .unwrap_or("")
+                        .to_string();
+                    if !pname.is_empty() && seen_plugins.insert(pname.clone()) {
+                        plugin_names.push(pname.into());
+                    }
+                }
+                let items = build_filtered_stream_picker_items(
+                    &parsed_list,
+                    "All",
+                    "All Plugins",
+                    "Quality",
+                );
+                *resolved_bg.lock().unwrap_or_else(|e| e.into_inner()) = parsed_list;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_weak_bg.upgrade() {
+                        let st = ui.global::<AppState>();
+                        st.set_stream_picker_loading(false);
+                        st.set_stream_picker_imdb_id(imdb_id_str.into());
+                        st.set_stream_picker_plugins(ModelRc::new(VecModel::from(plugin_names)));
+                        st.set_stream_picker_streams(ModelRc::new(VecModel::from(items)));
+                    }
+                });
+            });
         });
     }
 
@@ -9505,6 +9706,84 @@ fn cached_tmdb_local_path(
     }
 }
 
+fn find_matching_ftp_streams(
+    storage: &Storage,
+    dl_mgr: &DownloadManager,
+    tmdb_id: u64,
+    item_key: Option<&str>,
+    title_fallback: &str,
+    season: i32,
+    episode: i32,
+) -> Vec<FtpStreamOption> {
+    let all_items = storage.list_media().unwrap_or_default();
+    let tmdb_map = build_tmdb_map(storage);
+    let norm_target = title_fallback.trim().to_lowercase();
+    let want_ep = season > 0 && episode > 0;
+
+    let mut matches: Vec<FtpStreamOption> = Vec::new();
+    for m in all_items {
+        if want_ep {
+            if m.kind != MediaKind::Episode
+                || m.season != Some(season as u16)
+                || m.episode != Some(episode as u16)
+            {
+                continue;
+            }
+        } else if m.kind == MediaKind::Episode {
+            continue;
+        }
+
+        let gkey = item_group_key(&m);
+        let key_match = item_key.map(|k| k == gkey).unwrap_or(false);
+        let tmdb_match = tmdb_id > 0
+            && m.tmdb_key
+                .as_deref()
+                .and_then(|k| tmdb_map.get(k))
+                .map(|t| t.tmdb_id == tmdb_id)
+                .unwrap_or(false);
+        let title_match = !norm_target.is_empty()
+            && (m.title.trim().to_lowercase() == norm_target
+                || m.tmdb_key
+                    .as_deref()
+                    .and_then(|k| tmdb_map.get(k))
+                    .map(|t| t.title.trim().to_lowercase() == norm_target)
+                    .unwrap_or(false));
+
+        if !(key_match || tmdb_match || title_match) {
+            continue;
+        }
+
+        let quality = m
+            .quality
+            .clone()
+            .unwrap_or_else(|| m.extension.to_uppercase());
+        let size_text = if m.size_bytes > 0 {
+            format_bytes(m.size_bytes)
+        } else {
+            String::new()
+        };
+        let (dl_state, dl_prog) = media_download_state(dl_mgr, &m.id);
+        let mut parts = vec![m.server_name.clone()];
+        if !quality.is_empty() {
+            parts.push(quality.clone());
+        }
+        if !size_text.is_empty() {
+            parts.push(size_text.clone());
+        }
+        matches.push(FtpStreamOption {
+            media_id: m.id.into(),
+            server_name: m.server_name.into(),
+            quality: quality.into(),
+            size_text: size_text.into(),
+            file_name: m.file_name.into(),
+            label: parts.join(" · ").into(),
+            download_state: dl_state,
+            download_progress: dl_prog,
+        });
+    }
+    matches
+}
+
 fn recompute_torrent_show_watched(
     storage: &Storage,
     tmdb_id: u64,
@@ -11124,6 +11403,7 @@ struct PreparedVersionRow {
 struct PreparedDetail {
     is_show: bool,
     item_key: String,
+    tmdb_id: i32,
     in_watchlist: bool,
     in_currently_watching: bool,
     is_watched: bool,
@@ -11251,6 +11531,7 @@ fn compute_detail_bg(
         Some(PreparedDetail {
             is_show: true,
             item_key: id.to_string(),
+            tmdb_id: meta.map(|m| m.tmdb_id as i32).unwrap_or(0),
             in_watchlist: watchlist.contains(id),
             in_currently_watching: watched.contains(&format!("cw:{id}")),
             is_watched: watched.contains(id),
@@ -11339,6 +11620,7 @@ fn compute_detail_bg(
         Some(PreparedDetail {
             is_show: false,
             item_key: key.clone(),
+            tmdb_id: meta.map(|m| m.tmdb_id as i32).unwrap_or(0),
             in_watchlist: watchlist.contains(&key),
             in_currently_watching: watched.contains(&format!("cw:{key}")),
             is_watched: watched.contains(&key),
@@ -11434,6 +11716,7 @@ fn open_detail_modal_async(
                     open: true,
                     is_show: prep.is_show,
                     item_key: item_key.clone().into(),
+                    tmdb_id: prep.tmdb_id,
                     in_watchlist: prep.in_watchlist,
                     in_currently_watching: prep.in_currently_watching,
                     is_watched: prep.is_watched,

@@ -23,8 +23,8 @@ export component TorrentDetailModal inherits Rectangle {
     Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2 + (Theme.reduced-motion || root.open ? 0px : 18px);
-        width: Math.min(parent.width - 28px, 900px);
-        height: Math.min(parent.height - 28px, 680px);
+        width: Math.min(parent.width - 32px, 1120px);
+        height: Math.min(parent.height - 32px, 820px);
         border-radius: Theme.radius-lg;
         background: Theme.surface;
         border-width: 1px;
@@ -78,8 +78,8 @@ export component TorrentDetailModal inherits Rectangle {
                     alignment: start;
 
                     if AppState.torrent-detail.has-poster : Rectangle {
-                        width: 126px;
-                        height: 186px;
+                        width: 160px;
+                        height: 240px;
                         border-radius: Theme.radius-md;
                         border-width: 1px;
                         border-color: Theme.border;
@@ -160,17 +160,15 @@ export component TorrentDetailModal inherits Rectangle {
                         }
 
                         // Action Buttons Row
-                        HorizontalLayout {
+                        FlexboxLayout {
                             spacing: 10px;
-                            alignment: start;
 
                             if !AppState.torrent-detail.is-series : AppButton {
-                                label: AppState.torrent-detail.imdb-id != "" ? "Find Streams" : "Loading IMDb ID...";
+                                label: "Streams";
                                 icon: @image-url("../assets/icons/play.svg");
                                 has-icon: true;
                                 variant: "primary";
                                 btn-height: 38px;
-                                enabled: AppState.torrent-detail.imdb-id != "";
                                 clicked => {
                                     Actions.open-stream-picker(
                                         "movie:" + AppState.torrent-detail.tmdb-id,
@@ -415,6 +413,7 @@ export component TorrentDetailModal inherits Rectangle {
 
                     for ep in AppState.torrent-detail.episodes : Rectangle {
                         width: 100%;
+                        min-height: 92px;
                         border-radius: Theme.radius-md;
                         background: ep-ta.has-hover ? Theme.surface-elevated : Theme.surface-hover;
                         border-width: 1px;
@@ -425,31 +424,28 @@ export component TorrentDetailModal inherits Rectangle {
                         animate border-color { duration: Theme.dur-fast; easing: ease-out; }
 
                         ep-ta := TouchArea {
-                            enabled: AppState.torrent-detail.imdb-id != "";
-                            mouse-cursor: AppState.torrent-detail.imdb-id != "" ? pointer : default;
+                            mouse-cursor: pointer;
                             clicked => {
-                                if AppState.torrent-detail.imdb-id != "" {
-                                    Actions.open-stream-picker(
-                                        "tv:" + AppState.torrent-detail.tmdb-id,
-                                        AppState.torrent-detail.imdb-id + ":" + ep.season + ":" + ep.episode,
-                                        AppState.torrent-detail.title + " · S" + ep.season + "E" + ep.episode,
-                                        "series"
-                                    );
-                                }
+                                Actions.open-stream-picker(
+                                    "tv:" + AppState.torrent-detail.tmdb-id,
+                                    AppState.torrent-detail.imdb-id != "" ? (AppState.torrent-detail.imdb-id + ":" + ep.season + ":" + ep.episode) : (":" + ep.season + ":" + ep.episode),
+                                    AppState.torrent-detail.title + " · S" + ep.season + "E" + ep.episode,
+                                    "series"
+                                );
                             }
                         }
 
                         VerticalLayout {
-                            padding: 14px;
-                            spacing: 6px;
+                            padding: 16px;
+                            spacing: 8px;
 
                             HorizontalLayout {
-                                spacing: 12px;
+                                spacing: 14px;
 
                                 // Episode number pill
                                 Rectangle {
-                                    min-width: 58px;
-                                    height: 26px;
+                                    min-width: 68px;
+                                    height: 30px;
                                     border-radius: 6px;
                                     background: ep.watched ? #22C55E22 : Theme.accent-soft;
                                     border-width: 1px;
@@ -458,7 +454,7 @@ export component TorrentDetailModal inherits Rectangle {
                                     Text {
                                         text: "S\{ep.season}E\{ep.episode}";
                                         color: ep.watched ? #4ADE80 : Theme.accent;
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         font-weight: 800;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
@@ -467,27 +463,28 @@ export component TorrentDetailModal inherits Rectangle {
 
                                 VerticalLayout {
                                     horizontal-stretch: 1;
-                                    spacing: 2px;
+                                    spacing: 3px;
+                                    min-width: 0px;
 
                                     Text {
                                         text: ep.name != "" ? ep.name : "Episode \{ep.episode}";
                                         color: Theme.text-primary;
-                                        font-size: 14px;
-                                        font-weight: 600;
-                                        overflow: elide;
+                                        font-size: 15px;
+                                        font-weight: 700;
+                                        wrap: word-wrap;
                                     }
 
                                     if ep.air-date != "" : Text {
                                         text: ep.watched ? "\{ep.air-date}  ·  Watched" : ep.air-date;
                                         color: ep.watched ? #4ADE80 : Theme.text-muted;
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                     }
                                 }
 
                                 // Per-episode Watched Eye toggle
                                 Rectangle {
-                                    width: 30px;
-                                    height: 30px;
+                                    width: 34px;
+                                    height: 34px;
                                     border-radius: Theme.radius-sm;
                                     background: ep.watched ? #22C55E22 : (teye-ta.has-hover ? Theme.surface-hover : transparent);
                                     border-width: 1px;
@@ -506,8 +503,8 @@ export component TorrentDetailModal inherits Rectangle {
 
                                     Image {
                                         source: ep.watched ? @image-url("../assets/icons/eye.svg") : @image-url("../assets/icons/eye-off.svg");
-                                        width: 15px;
-                                        height: 15px;
+                                        width: 17px;
+                                        height: 17px;
                                         x: (parent.width - self.width) / 2;
                                         y: (parent.height - self.height) / 2;
                                         colorize: ep.watched ? #4ADE80 : Theme.text-muted;
@@ -519,12 +516,11 @@ export component TorrentDetailModal inherits Rectangle {
                                     icon: @image-url("../assets/icons/play.svg");
                                     has-icon: true;
                                     variant: "primary";
-                                    btn-height: 30px;
-                                    enabled: AppState.torrent-detail.imdb-id != "";
+                                    btn-height: 34px;
                                     clicked => {
                                         Actions.open-stream-picker(
                                             "tv:" + AppState.torrent-detail.tmdb-id,
-                                            AppState.torrent-detail.imdb-id + ":" + ep.season + ":" + ep.episode,
+                                            AppState.torrent-detail.imdb-id != "" ? (AppState.torrent-detail.imdb-id + ":" + ep.season + ":" + ep.episode) : (":" + ep.season + ":" + ep.episode),
                                             AppState.torrent-detail.title + " · S" + ep.season + "E" + ep.episode,
                                             "series"
                                         );
@@ -535,9 +531,9 @@ export component TorrentDetailModal inherits Rectangle {
                             if ep.overview != "" : Text {
                                 text: ep.overview;
                                 color: Theme.text-secondary;
-                                font-size: 12px;
+                                font-size: 12.5px;
                                 wrap: word-wrap;
-                                max-height: 48px;
+                                max-height: 54px;
                             }
 
                             // Subtle progress bar if partially watched

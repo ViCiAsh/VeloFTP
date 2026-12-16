@@ -88,6 +88,7 @@ export struct DetailData {
     open: bool,
     is-show: bool,
     item-key: string,
+    tmdb-id: int,
     in-watchlist: bool,
     in-currently-watching: bool,
     is-watched: bool,
@@ -113,6 +114,17 @@ export struct DetailData {
     fix-match-open: bool,
     fix-match-results: [TmdbMatchOption],
     fix-match-status: string,
+}
+
+export struct FtpStreamOption {
+    media-id: string,
+    server-name: string,
+    quality: string,
+    size-text: string,
+    file-name: string,
+    label: string,
+    download-state: int,
+    download-progress: float,
 }
 
 export struct StreamPickerData {
@@ -457,6 +469,8 @@ export global AppState {
     in-out property <string> torrent-remove-title: "";
     in-out property <bool> stream-picker-open: false;
     in-out property <bool> stream-picker-loading: false;
+    in-out property <int> stream-picker-source-tab: 0; // 0 = FTP, 1 = Torrents
+    in property <[FtpStreamOption]> stream-picker-ftp-streams: [];
     in-out property <string> stream-picker-title: "";
     in-out property <string> stream-picker-filter: "All";
     in-out property <string> stream-picker-plugin: "All Plugins";
@@ -481,6 +495,7 @@ export global AppState {
     in-out property <string> addon-remove-id: "";
     in-out property <string> addon-remove-name: "";
     in-out property <bool> addon-remove-confirm-open: false;
+    in-out property <string> source-filter: "All"; // "All", "FTP", "Torrent"
     in property <[string]> server-filter-options: ["All Servers"];
     in property <[string]> genre-filter-options: ["All Genres"];
     in property <HeroData> hero;
@@ -595,6 +610,8 @@ export global Actions {
     callback search-changed(string);
     callback torrent-search-changed(string);
     callback filter-changed(string, string);
+    callback source-filter-changed(string);
+    callback open-unified-ftp-streams(string, string, int, int); // item_key, title, season, episode (0,0 for movie)
     callback open-detail(string, string);
     callback toggle-watchlist(string);
     callback toggle-currently-watching(string);
