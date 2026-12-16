@@ -13671,6 +13671,7 @@ struct PreparedDetail {
     versions: Vec<PreparedVersionRow>,
     collection_title: String,
     collection_items: Vec<CardBlueprint>,
+    #[allow(dead_code)]
     similar_items: Vec<CardBlueprint>,
 }
 
@@ -13905,6 +13906,7 @@ fn open_detail_modal_async(
     rt: Arc<tokio::runtime::Runtime>,
 ) {
     let my_epoch = DETAIL_OPEN_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
+    let rt_for_rec = rt.clone();
     rt.spawn_blocking(move || {
         if DETAIL_OPEN_EPOCH.load(Ordering::SeqCst) != my_epoch {
             return;
@@ -13917,6 +13919,12 @@ fn open_detail_modal_async(
         }
         let pls = storage.list_playlists().unwrap_or_default();
         let saved_settings = storage.get_settings().unwrap_or_default();
+        let tmdb_key_rec = saved_settings.tmdb_api_key.clone();
+        let posters_dir_rec = storage.posters_dir();
+        let rec_tmdb_id = prep.tmdb_id;
+        let rec_is_show = prep.is_show;
+        let ui_weak_rec = ui_weak.clone();
+        let rt_rec = rt_for_rec;
         let _ = slint::invoke_from_event_loop(move || {
             if DETAIL_OPEN_EPOCH.load(Ordering::SeqCst) != my_epoch {
                 return;
@@ -13955,11 +13963,8 @@ fn open_detail_modal_async(
                     .into_iter()
                     .map(CardBlueprint::into_media_card)
                     .collect();
-                let sim_cards: Vec<MediaCardData> = prep
-                    .similar_items
-                    .into_iter()
-                    .map(CardBlueprint::into_media_card)
-                    .collect();
+                // Populate "More Like This" asynchronously from TMDB (with posters) instead of local FTP list
+                let sim_cards: Vec<MediaCardData> = Vec::new();
                 let item_key = prep.item_key;
                 let lib_status = saved_settings
                     .library_statuses
@@ -14024,6 +14029,85 @@ fn open_detail_modal_async(
                     .set_playlists(ModelRc::new(VecModel::from(pl_models)));
             }
         });
+
+        // Fetch "More Like This" recommendations directly from TMDB with posters
+        if rec_tmdb_id > 0 && !tmdb_key_rec.trim().is_empty() {
+            rt_rec.spawn(async move {
+                let recs = if rec_is_show {
+                    match tmdb::get_series_details(&tmdb_key_rec, rec_tmdb_id as u64).await {
+                        Ok(d) => d.recommendations,
+                        Err(_) => return,
+                    }
+                } else {
+                    match tmdb::get_movie_details(&tmdb_key_rec, rec_tmdb_id as u64).await {
+                        Ok(d) => d.recommendations,
+                        Err(_) => return,
+                    }
+                };
+                if DETAIL_OPEN_EPOCH.load(Ordering::SeqCst) != my_epoch || recs.is_empty() {
+                    return;
+                }
+                let client = reqwest::Client::builder()
+                    .timeout(Duration::from_secs(10))
+                    .build()
+                    .unwrap_or_default();
+                let mut rec_with_posters: Vec<(tmdb::TmdbRecommendation, Option<String>)> =
+                    Vec::with_capacity(recs.len());
+                for rec in recs {
+                    let local = match rec.poster_path.as_deref() {
+                        Some(p) => tmdb::cache_tmdb_image(&client, &posters_dir_rec, "w342", p).await,
+                        None => None,
+                    };
+                    rec_with_posters.push((rec, local));
+                }
+                if DETAIL_OPEN_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                    return;
+                }
+                let _ = slint::invoke_from_event_loop(move || {
+                    if DETAIL_OPEN_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                        return;
+                    }
+                    if let Some(ui) = ui_weak_rec.upgrade() {
+                        let mut detail = ui.global::<AppState>().get_detail();
+                        if detail.tmdb_id != rec_tmdb_id {
+                            return;
+                        }
+                        let rec_cards: Vec<MediaCardData> = rec_with_posters
+                            .into_iter()
+                            .map(|(r, local)| {
+                                let (poster, has_poster) = load_image(local.as_deref());
+                                MediaCardData {
+                                    id: format!("torrent:{}:{}", r.media_type, r.tmdb_id).into(),
+                                    kind: if r.media_type == "tv" {
+                                        "torrent_series"
+                                    } else {
+                                        "torrent_movie"
+                                    }
+                                    .into(),
+                                    category_badge: if r.media_type == "tv" {
+                                        "SERIES"
+                                    } else {
+                                        "MOVIE"
+                                    }
+                                    .into(),
+                                    title: r.title.into(),
+                                    subtitle: r.year.into(),
+                                    quality: "TMDB".into(),
+                                    rating: r.rating.into(),
+                                    server_name: "TMDB".into(),
+                                    has_poster,
+                                    poster,
+                                    is_watched: false,
+                                    version_count: 1,
+                                }
+                            })
+                            .collect();
+                        detail.similar_items = ModelRc::new(VecModel::from(rec_cards));
+                        ui.global::<AppState>().set_detail(detail);
+                    }
+                });
+            });
+        }
     });
 }
 
