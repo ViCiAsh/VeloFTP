@@ -652,11 +652,15 @@ export component DetailModal inherits Rectangle {
                         HorizontalLayout {
                             spacing: 8px;
 
-                            Image {
-                                source: @image-url("../assets/icons/eye.svg");
-                                width: 15px;
-                                height: 15px;
-                                colorize: Theme.accent;
+                            VerticalLayout {
+                                alignment: center;
+
+                                Image {
+                                    source: @image-url("../assets/icons/eye.svg");
+                                    width: 15px;
+                                    height: 15px;
+                                    colorize: Theme.accent;
+                                }
                             }
 
                             Text {
