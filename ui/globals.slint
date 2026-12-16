@@ -470,6 +470,11 @@ export global Theme {
     out property <duration> dur-modal: reduced-motion ? 0ms : 270ms;
 }
 
+export struct PrefToggleChip {
+    label: string,
+    selected: bool,
+}
+
 export global AppState {
     in property <image> app-icon;
     in-out property <int> active-tab: 0;
@@ -618,6 +623,8 @@ export global AppState {
     in-out property <string> preferred-stream-quality: "1080p";
     in-out property <string> pref-content-language: "All";
     in-out property <string> pref-favorite-genres: "";
+    in property <[PrefToggleChip]> pref-language-chips: [];
+    in property <[PrefToggleChip]> pref-genre-chips: [];
     in-out property <string> pref-discovery-sort: "Trending";
     in-out property <string> catalog-sort-mode: "Trending";
     in-out property <int> cache-size-limit-mb: 500;
@@ -827,4 +834,6 @@ export global Actions {
     callback command-palette-execute(string, string);
     callback clear-non-library-cache();
     callback refresh-tmdb-catalogs();
+    callback toggle-pref-language(string);
+    callback toggle-pref-genre(string);
 }

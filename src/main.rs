@@ -47,6 +47,7 @@ thread_local! {
         RefCell::new(HashMap::new());
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Copy)]
 enum PosterModelSlot {
     Recent,
@@ -197,6 +198,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_preferred_stream_quality(settings.preferred_stream_quality.clone().into());
         state.set_pref_content_language(settings.pref_content_language.clone().into());
         state.set_pref_favorite_genres(settings.pref_favorite_genres.clone().into());
+        state.set_pref_language_chips(build_pref_language_chips(&settings.pref_content_language));
+        state.set_pref_genre_chips(build_pref_genre_chips(&settings.pref_favorite_genres));
         state.set_pref_discovery_sort(settings.pref_discovery_sort.clone().into());
         state.set_catalog_sort_mode(settings.pref_discovery_sort.clone().into());
         state.set_cache_size_limit_mb(settings.cache_size_limit_mb);
@@ -234,7 +237,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             state.set_addon_list(ModelRc::new(VecModel::from(addon_items)));
         }
         // Fetch fresh TMDB-first catalogs on every startup using user's Content Preferences
-        refresh_tmdb_catalogs_async(ui.as_weak(), storage.clone(), rt.clone());
+        TMDB_CATALOG_PAGE.store(1, Ordering::Relaxed);
+        refresh_tmdb_catalogs_async(ui.as_weak(), storage.clone(), rt.clone(), 1, true);
         // Quietly check GitHub Releases for a newer version in the background
         spawn_update_check(ui.as_weak(), rt.clone(), false);
         // Check Currently Watching shows for newly aired episodes (Windows + in-app notification)
@@ -5395,8 +5399,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 st.set_max_concurrent_downloads(restored.max_concurrent_downloads.clamp(1, 6));
                                 st.set_smart_autoplay_best_stream(restored.smart_autoplay_best_stream);
                                 st.set_preferred_stream_quality(restored.preferred_stream_quality.into());
-                                st.set_pref_content_language(restored.pref_content_language.into());
-                                st.set_pref_favorite_genres(restored.pref_favorite_genres.into());
+                                st.set_pref_content_language(restored.pref_content_language.clone().into());
+                                st.set_pref_favorite_genres(restored.pref_favorite_genres.clone().into());
+                                st.set_pref_language_chips(build_pref_language_chips(&restored.pref_content_language));
+                                st.set_pref_genre_chips(build_pref_genre_chips(&restored.pref_favorite_genres));
                                 st.set_pref_discovery_sort(restored.pref_discovery_sort.clone().into());
                                 st.set_catalog_sort_mode(restored.pref_discovery_sort.into());
                                 st.set_cache_size_limit_mb(restored.cache_size_limit_mb);
@@ -5762,12 +5768,72 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     // Refresh TMDB-First Discovery Catalogs (Movies, TV Shows, Anime, Docs & Home)
+    // Clicking Refresh on a TMDB tab (Movies/TV/Anime/Docs) advances to the next page for fresh content.
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let rt_c = rt.clone();
         actions.on_refresh_tmdb_catalogs(move || {
-            refresh_tmdb_catalogs_async(ui_weak.clone(), storage_c.clone(), rt_c.clone());
+            let active_tab = ui_weak
+                .upgrade()
+                .map(|u| u.global::<AppState>().get_active_tab())
+                .unwrap_or(0);
+            let is_category_tab = matches!(active_tab, 1 | 2 | 7 | 8);
+            let (page, update_home) = if is_category_tab {
+                let prev = TMDB_CATALOG_PAGE.load(Ordering::Relaxed);
+                let next = (prev % 10) + 1;
+                TMDB_CATALOG_PAGE.store(next, Ordering::Relaxed);
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.global::<AppState>().set_status_banner(
+                        format!("Loading fresh TMDB titles (page {next})...").into(),
+                    );
+                }
+                (next, false)
+            } else {
+                TMDB_CATALOG_PAGE.store(1, Ordering::Relaxed);
+                (1, true)
+            };
+            refresh_tmdb_catalogs_async(ui_weak.clone(), storage_c.clone(), rt_c.clone(), page, update_home);
+        });
+    }
+
+    // Multi-Select TMDB Content Language Toggle
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_toggle_pref_language(move |lang| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let st = ui.global::<AppState>();
+            let updated = toggle_pref_csv(st.get_pref_content_language().as_str(), lang.as_str(), true);
+            st.set_pref_content_language(updated.clone().into());
+            st.set_pref_language_chips(build_pref_language_chips(&updated));
+            if let Ok(mut s) = storage_c.get_settings() {
+                s.pref_content_language = updated;
+                let _ = storage_c.save_settings(&s);
+            }
+            TMDB_CATALOG_PAGE.store(1, Ordering::Relaxed);
+            refresh_tmdb_catalogs_async(ui_weak.clone(), storage_c.clone(), rt_c.clone(), 1, true);
+        });
+    }
+
+    // Multi-Select TMDB Favorite Genre Toggle
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_toggle_pref_genre(move |genre| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let st = ui.global::<AppState>();
+            let updated = toggle_pref_csv(st.get_pref_favorite_genres().as_str(), genre.as_str(), false);
+            st.set_pref_favorite_genres(updated.clone().into());
+            st.set_pref_genre_chips(build_pref_genre_chips(&updated));
+            if let Ok(mut s) = storage_c.get_settings() {
+                s.pref_favorite_genres = updated;
+                let _ = storage_c.save_settings(&s);
+            }
+            TMDB_CATALOG_PAGE.store(1, Ordering::Relaxed);
+            refresh_tmdb_catalogs_async(ui_weak.clone(), storage_c.clone(), rt_c.clone(), 1, true);
         });
     }
 
@@ -10403,6 +10469,7 @@ struct UiFilterParams {
     current_detail_key: String,
 }
 
+#[allow(dead_code)]
 struct ComputedUiSnapshot {
     reset_server_filter: bool,
     filter_opts: Vec<String>,
@@ -10789,18 +10856,6 @@ fn apply_computed_ui_snapshot(
         snap.genre_opts.into_iter().map(SharedString::from).collect::<Vec<_>>(),
     )));
 
-    let hero = match snap.hero_item {
-        Some((item, meta_opt)) => {
-            let mut single_map = HashMap::new();
-            if let Some(m) = meta_opt {
-                single_map.insert(item_group_key(&item), m);
-            }
-            build_hero_data(&[item], &single_map)
-        }
-        None => HeroData::default(),
-    };
-    state.set_hero(hero);
-
     let mut pending_order: Vec<String> = Vec::new();
     let mut pending_seen: HashSet<String> = HashSet::new();
     let mut slot_map: HashMap<String, Vec<(PosterModelSlot, usize)>> = HashMap::new();
@@ -10822,14 +10877,10 @@ fn apply_computed_ui_snapshot(
 
     state.set_total_videos_count(snap.total_videos_count);
     state.set_tmdb_enriched_count(snap.tmdb_enriched_count);
-    state.set_recent_items(to_model(PosterModelSlot::Recent, snap.recent));
-    state.set_top_rated_items(to_model(PosterModelSlot::TopRated, snap.top_rated));
-    state.set_anime_spotlight_items(to_model(
-        PosterModelSlot::AnimeSpotlight,
-        snap.anime_spotlight,
-    ));
     state.set_watchlist_items(to_model(PosterModelSlot::Watchlist, snap.watchlist_cards));
-    let source_filter = state.get_source_filter().to_string();
+
+    // All discovery tabs (Home, Movies, TV Shows, Anime, Docs & Others) are strictly TMDB-only —
+    // indexed FTP files are used solely for instant Stream Picker matching and never shown in tabs.
     let unwatched_only = state.get_unwatched_only();
     let active_tab = state.get_active_tab();
     let tab_query = state.get_search_query().trim().to_lowercase();
@@ -10838,40 +10889,28 @@ fn apply_computed_ui_snapshot(
         .map(|m| m.lock().unwrap_or_else(|e| e.into_inner()).clone())
         .unwrap_or_default();
 
-    let movies_model = to_model(PosterModelSlot::Movies, snap.movies);
-    let shows_model = to_model(PosterModelSlot::Shows, snap.shows);
-    let anime_model = to_model(PosterModelSlot::Anime, snap.anime);
-    let others_model = to_model(PosterModelSlot::Others, snap.others);
+    let watched_keys: HashSet<String> = storage
+        .list_torrent_progress()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.watched)
+        .map(|p| p.key)
+        .collect();
+    let posters_dir = storage.posters_dir();
 
-    let merged_movies = apply_unified_catalog_merge(
-        movies_model,
-        &discover_snap.movies,
-        storage,
-        &source_filter,
-        unwatched_only,
-        false,
-    );
-    let merged_shows = apply_unified_catalog_merge(
-        shows_model,
-        &discover_snap.shows,
-        storage,
-        &source_filter,
-        unwatched_only,
-        false,
-    );
-    let merged_anime = apply_unified_catalog_merge(
-        anime_model,
-        &discover_snap.anime,
-        storage,
-        &source_filter,
-        unwatched_only,
-        true,
-    );
-    let merged_others = if source_filter == "Torrent" {
-        ModelRc::new(VecModel::from(Vec::<MediaCardData>::new()))
-    } else {
-        others_model
+    let tmdb_only_model = |list: &[tmdb::TmdbSearchResult], is_anime: bool| -> ModelRc<MediaCardData> {
+        let cards: Vec<MediaCardData> = list
+            .iter()
+            .map(|r| tmdb_search_result_to_card(r, &posters_dir, &watched_keys, is_anime))
+            .filter(|c| !unwatched_only || !c.is_watched)
+            .collect();
+        ModelRc::new(VecModel::from(cards))
     };
+
+    let merged_movies = tmdb_only_model(&discover_snap.movies, false);
+    let merged_shows = tmdb_only_model(&discover_snap.shows, false);
+    let merged_anime = tmdb_only_model(&discover_snap.anime, true);
+    let merged_others = tmdb_only_model(&discover_snap.docs, false);
 
     state.set_movies_list(if active_tab == 1 && !tab_query.is_empty() {
         filter_card_model_by_query(merged_movies, &tab_query)
@@ -10985,10 +11024,93 @@ struct DiscoverCatalogCache {
     movies: Vec<tmdb::TmdbSearchResult>,
     shows: Vec<tmdb::TmdbSearchResult>,
     anime: Vec<tmdb::TmdbSearchResult>,
+    docs: Vec<tmdb::TmdbSearchResult>,
 }
 
 static DISCOVER_CACHE: std::sync::OnceLock<Mutex<DiscoverCatalogCache>> =
     std::sync::OnceLock::new();
+
+static TMDB_CATALOG_PAGE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+const PREF_LANGUAGES: &[&str] = &[
+    "All", "English", "Japanese", "Korean", "Hindi", "Bengali", "Spanish", "French", "Chinese",
+];
+const PREF_GENRES: &[&str] = &[
+    "All",
+    "Action",
+    "Adventure",
+    "Animation",
+    "Comedy",
+    "Crime",
+    "Drama",
+    "Fantasy",
+    "Horror",
+    "Mystery",
+    "Romance",
+    "Sci-Fi",
+    "Thriller",
+];
+
+fn build_pref_chips(options: &[&str], current_csv: &str) -> ModelRc<PrefToggleChip> {
+    let selected_set: HashSet<String> = current_csv
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+        .collect();
+    let chips: Vec<PrefToggleChip> = options
+        .iter()
+        .map(|opt| {
+            let is_selected = if *opt == "All" {
+                selected_set.is_empty()
+            } else {
+                selected_set.contains(*opt)
+            };
+            PrefToggleChip {
+                label: (*opt).into(),
+                selected: is_selected,
+            }
+        })
+        .collect();
+    ModelRc::new(VecModel::from(chips))
+}
+
+fn build_pref_language_chips(current_csv: &str) -> ModelRc<PrefToggleChip> {
+    build_pref_chips(PREF_LANGUAGES, current_csv)
+}
+
+fn build_pref_genre_chips(current_csv: &str) -> ModelRc<PrefToggleChip> {
+    build_pref_chips(PREF_GENRES, current_csv)
+}
+
+fn toggle_pref_csv(current_csv: &str, clicked: &str, all_as_word: bool) -> String {
+    let clicked = clicked.trim();
+    if clicked.eq_ignore_ascii_case("all") {
+        return if all_as_word {
+            "All".to_string()
+        } else {
+            String::new()
+        };
+    }
+    let mut items: Vec<String> = current_csv
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+        .collect();
+    if let Some(pos) = items.iter().position(|x| x.eq_ignore_ascii_case(clicked)) {
+        items.remove(pos);
+    } else {
+        items.push(clicked.to_string());
+    }
+    if items.is_empty() {
+        if all_as_word {
+            "All".to_string()
+        } else {
+            String::new()
+        }
+    } else {
+        items.join(",")
+    }
+}
 
 fn tmdb_search_result_to_card(
     r: &tmdb::TmdbSearchResult,
@@ -11050,6 +11172,7 @@ fn tmdb_search_result_to_card(
     }
 }
 
+#[allow(dead_code)]
 fn apply_unified_catalog_merge(
     ftp_model: ModelRc<MediaCardData>,
     tmdb_results: &[tmdb::TmdbSearchResult],
@@ -13363,6 +13486,7 @@ fn urlencoding_simple(s: &str) -> String {
     out
 }
 
+#[allow(dead_code)]
 fn build_hero_data(
     sorted_items: &[MediaItem],
     tmdb_map: &HashMap<String, TmdbMetadata>,
@@ -14920,7 +15044,10 @@ fn refresh_tmdb_catalogs_async(
     ui_weak: Weak<AppWindow>,
     storage: Storage,
     rt: Arc<tokio::runtime::Runtime>,
+    page: u32,
+    update_home: bool,
 ) {
+    let page = page.max(1);
     let (sort_mode, genre_override, lang_pref, fav_genre, tmdb_key, cache_limit_mb) =
         if let Some(ui) = ui_weak.upgrade() {
             let st = ui.global::<AppState>();
@@ -14963,10 +15090,10 @@ fn refresh_tmdb_catalogs_async(
 
     rt.spawn(async move {
         let (movies_res, shows_res, anime_res, docs_res) = tokio::join!(
-            tmdb::discover_catalog_with_prefs(&tmdb_key, "movie", &sort_mode, &effective_genre, &lang_pref, 1),
-            tmdb::discover_catalog_with_prefs(&tmdb_key, "tv", &sort_mode, &effective_genre, &lang_pref, 1),
-            tmdb::discover_catalog_with_prefs(&tmdb_key, "anime", &sort_mode, &effective_genre, "Japanese", 1),
-            tmdb::discover_catalog_with_prefs(&tmdb_key, "documentary", &sort_mode, "", &lang_pref, 1),
+            tmdb::discover_catalog_with_prefs(&tmdb_key, "movie", &sort_mode, &effective_genre, &lang_pref, page),
+            tmdb::discover_catalog_with_prefs(&tmdb_key, "tv", &sort_mode, &effective_genre, &lang_pref, page),
+            tmdb::discover_catalog_with_prefs(&tmdb_key, "anime", &sort_mode, &effective_genre, "Japanese", page),
+            tmdb::discover_catalog_with_prefs(&tmdb_key, "documentary", &sort_mode, "", &lang_pref, page),
         );
 
         let movies = movies_res.unwrap_or_default();
@@ -14986,6 +15113,9 @@ fn refresh_tmdb_catalogs_async(
             }
             if !anime.is_empty() {
                 g.anime = anime.clone();
+            }
+            if !docs.is_empty() {
+                g.docs = docs.clone();
             }
         }
 
@@ -15089,72 +15219,74 @@ fn refresh_tmdb_catalogs_async(
                     st.set_others_list(ModelRc::new(VecModel::from(doc_cards)));
                 }
 
-                // Populate Home Dashboard fresh from TMDB
-                let mut trending_mix: Vec<MediaCardData> = Vec::new();
-                for i in 0..10 {
-                    if let Some(m) = movie_cards.get(i) {
-                        trending_mix.push(m.clone());
+                // Populate Home Dashboard fresh from TMDB (only on startup or preference changes)
+                if update_home {
+                    let mut trending_mix: Vec<MediaCardData> = Vec::new();
+                    for i in 0..10 {
+                        if let Some(m) = movie_cards.get(i) {
+                            trending_mix.push(m.clone());
+                        }
+                        if let Some(s) = show_cards.get(i) {
+                            trending_mix.push(s.clone());
+                        }
                     }
-                    if let Some(s) = show_cards.get(i) {
-                        trending_mix.push(s.clone());
+                    if !trending_mix.is_empty() {
+                        st.set_recent_items(ModelRc::new(VecModel::from(trending_mix)));
                     }
-                }
-                if !trending_mix.is_empty() {
-                    st.set_recent_items(ModelRc::new(VecModel::from(trending_mix)));
-                }
-                let mut top_rated: Vec<MediaCardData> = movie_cards
-                    .iter()
-                    .chain(show_cards.iter())
-                    .cloned()
-                    .collect();
-                top_rated.sort_by(|a, b| {
-                    let ra = a.rating.parse::<f32>().unwrap_or(0.0);
-                    let rb = b.rating.parse::<f32>().unwrap_or(0.0);
-                    rb.partial_cmp(&ra).unwrap_or(std::cmp::Ordering::Equal)
-                });
-                top_rated.truncate(16);
-                if !top_rated.is_empty() {
-                    st.set_top_rated_items(ModelRc::new(VecModel::from(top_rated)));
-                }
-                if !anime_cards.is_empty() {
-                    st.set_anime_spotlight_items(ModelRc::new(VecModel::from(
-                        anime_cards.into_iter().take(16).collect::<Vec<_>>(),
-                    )));
-                }
-
-                // Populate Home Hero spotlight from top TMDB item
-                if let Some(h) = hero_item {
-                    let is_tv = h.media_type == "tv";
-                    let year = h
-                        .release_date
-                        .as_deref()
-                        .or(h.first_air_date.as_deref())
-                        .and_then(|d| d.get(..4))
-                        .unwrap_or("");
-                    let rating = h
-                        .vote_average
-                        .filter(|r| *r > 0.0)
-                        .map(|r| format!("★ {r:.1}"))
-                        .unwrap_or_default();
-                    let meta = format!(
-                        "{}  ·  {}  ·  {}",
-                        if is_tv { "SERIES" } else { "MOVIE" },
-                        year,
-                        rating
-                    );
-                    let (backdrop, has_backdrop) = load_image(hero_backdrop_local.as_deref());
-                    st.set_hero(HeroData {
-                        visible: true,
-                        id: format!("torrent:{}:{}", if is_tv { "tv" } else { "movie" }, h.tmdb_id).into(),
-                        kind: if is_tv { "torrent_series" } else { "torrent_movie" }.into(),
-                        primary_media_id: SharedString::default(),
-                        title: h.title.into(),
-                        meta_line: meta.into(),
-                        overview: h.overview.into(),
-                        category_badge: format!("TMDB · {}", sort_mode.to_uppercase()).into(),
-                        backdrop,
-                        has_backdrop,
+                    let mut top_rated: Vec<MediaCardData> = movie_cards
+                        .iter()
+                        .chain(show_cards.iter())
+                        .cloned()
+                        .collect();
+                    top_rated.sort_by(|a, b| {
+                        let ra = a.rating.parse::<f32>().unwrap_or(0.0);
+                        let rb = b.rating.parse::<f32>().unwrap_or(0.0);
+                        rb.partial_cmp(&ra).unwrap_or(std::cmp::Ordering::Equal)
                     });
+                    top_rated.truncate(16);
+                    if !top_rated.is_empty() {
+                        st.set_top_rated_items(ModelRc::new(VecModel::from(top_rated)));
+                    }
+                    if !anime_cards.is_empty() {
+                        st.set_anime_spotlight_items(ModelRc::new(VecModel::from(
+                            anime_cards.into_iter().take(16).collect::<Vec<_>>(),
+                        )));
+                    }
+
+                    // Populate Home Hero spotlight from top TMDB item
+                    if let Some(h) = hero_item {
+                        let is_tv = h.media_type == "tv";
+                        let year = h
+                            .release_date
+                            .as_deref()
+                            .or(h.first_air_date.as_deref())
+                            .and_then(|d| d.get(..4))
+                            .unwrap_or("");
+                        let rating = h
+                            .vote_average
+                            .filter(|r| *r > 0.0)
+                            .map(|r| format!("★ {r:.1}"))
+                            .unwrap_or_default();
+                        let meta = format!(
+                            "{}  ·  {}  ·  {}",
+                            if is_tv { "SERIES" } else { "MOVIE" },
+                            year,
+                            rating
+                        );
+                        let (backdrop, has_backdrop) = load_image(hero_backdrop_local.as_deref());
+                        st.set_hero(HeroData {
+                            visible: true,
+                            id: format!("torrent:{}:{}", if is_tv { "tv" } else { "movie" }, h.tmdb_id).into(),
+                            kind: if is_tv { "torrent_series" } else { "torrent_movie" }.into(),
+                            primary_media_id: SharedString::default(),
+                            title: h.title.into(),
+                            meta_line: meta.into(),
+                            overview: h.overview.into(),
+                            category_badge: format!("TMDB · {}", sort_mode.to_uppercase()).into(),
+                            backdrop,
+                            has_backdrop,
+                        });
+                    }
                 }
 
                 st.set_cache_usage_text(usage_lbl.into());

@@ -3062,6 +3062,7 @@ export component AppWindow inherits Window {
 
                             for preset in [
                                 { name: "Torrentio", tag: "P2P / Debrid", desc: "Multi-tracker torrent & debrid stream provider (YTS, EZTV, 1337x, Nyaa, RARBG).", manifest: "https://torrentio.strem.fun/manifest.json", cfg: "https://torrentio.strem.fun/configure" },
+                                { name: "AniScraper", tag: "Anime / Debrid", desc: "Anime torrent & debrid stream scraper (Nyaa.si, AnimeTosho, AniRena, TsukiHime).", manifest: "https://c5541ffce7d3-aniscraper.baby-beamup.club/manifest.json", cfg: "https://c5541ffce7d3-aniscraper.baby-beamup.club/configure" },
                                 { name: "MediaFusion", tag: "P2P / Debrid", desc: "Movies, TV, Anime & Live Sports streams with rich quality filters.", manifest: "https://mediafusion.elfhosted.com/manifest.json", cfg: "https://mediafusion.elfhosted.com/configure" },
                                 { name: "Comet", tag: "Debrid / P2P", desc: "Fast Stremio torrent & debrid search addon hosted by ElfHosted.", manifest: "https://comet.elfhosted.com/manifest.json", cfg: "https://comet.elfhosted.com/configure" },
                                 { name: "ThePirateBay+", tag: "P2P", desc: "Direct PirateBay torrent stream provider for movies and TV series.", manifest: "https://thepiratebay-plus.strem.fun/manifest.json", cfg: "https://thepiratebay-plus.strem.fun/configure" },
@@ -3696,19 +3697,24 @@ export component AppWindow inherits Window {
                             clicked => { AppState.settings-tab = 1; }
                         }
                         ChoicePill {
-                            label: AppState.trakt-connected ? "Accounts & API · Trakt ✓" : "Accounts & API";
+                            label: "Content Preferences";
                             active: AppState.settings-tab == 2;
                             clicked => { AppState.settings-tab = 2; }
                         }
                         ChoicePill {
-                            label: "Storage & System";
+                            label: AppState.trakt-connected ? "Accounts & API · Trakt ✓" : "Accounts & API";
                             active: AppState.settings-tab == 3;
                             clicked => { AppState.settings-tab = 3; }
                         }
                         ChoicePill {
-                            label: "Diagnostics";
+                            label: "Storage & System";
                             active: AppState.settings-tab == 4;
                             clicked => { AppState.settings-tab = 4; }
+                        }
+                        ChoicePill {
+                            label: "Diagnostics";
+                            active: AppState.settings-tab == 5;
+                            clicked => { AppState.settings-tab = 5; }
                         }
                     }
 
@@ -3991,78 +3997,6 @@ export component AppWindow inherits Window {
                                 }
                             }
 
-                            Rectangle { height: 1px; background: Theme.border; }
-
-                            HorizontalLayout {
-                                spacing: 10px;
-                                alignment: start;
-                                Text { text: "TMDB Content Preferences"; color: Theme.text-primary; font-size: 17px; font-weight: 700; vertical-alignment: center; }
-                                Rectangle {
-                                    height: 22px;
-                                    border-radius: 5px;
-                                    background: Theme.accent-soft;
-                                    border-width: 1px;
-                                    border-color: Theme.accent;
-                                    HorizontalLayout {
-                                        padding-left: 8px;
-                                        padding-right: 8px;
-                                        Text { text: "DISCOVERY"; color: Theme.accent; font-size: 10.5px; font-weight: 800; vertical-alignment: center; }
-                                    }
-                                }
-                            }
-
-                            VerticalLayout {
-                                spacing: 6px;
-                                Text { text: "Default Discovery Feed (Fresh on Startup)"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
-                                FlexboxLayout {
-                                    spacing: 6px;
-                                    for feed in ["Trending", "Popular", "Top Rated", "New Releases"] : ChoicePill {
-                                        label: feed;
-                                        active: AppState.pref-discovery-sort == feed;
-                                        clicked => {
-                                            AppState.pref-discovery-sort = feed;
-                                            AppState.catalog-sort-mode = feed;
-                                            Actions.save-all-settings();
-                                            Actions.refresh-tmdb-catalogs();
-                                        }
-                                    }
-                                }
-                            }
-
-                            VerticalLayout {
-                                spacing: 6px;
-                                Text { text: "Preferred Content Language / Region"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
-                                FlexboxLayout {
-                                    spacing: 6px;
-                                    for lang in ["All", "English", "Japanese", "Korean", "Hindi", "Bengali", "Spanish", "French"] : ChoicePill {
-                                        label: lang;
-                                        active: AppState.pref-content-language == lang;
-                                        clicked => {
-                                            AppState.pref-content-language = lang;
-                                            Actions.save-all-settings();
-                                            Actions.refresh-tmdb-catalogs();
-                                        }
-                                    }
-                                }
-                            }
-
-                            VerticalLayout {
-                                spacing: 6px;
-                                Text { text: "Favorite Genre Focus"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
-                                FlexboxLayout {
-                                    spacing: 6px;
-                                    for g in ["All", "Action", "Animation", "Comedy", "Drama", "Fantasy", "Horror", "Sci-Fi", "Thriller"] : ChoicePill {
-                                        label: g;
-                                        active: (g == "All" && AppState.pref-favorite-genres == "") || AppState.pref-favorite-genres == g;
-                                        clicked => {
-                                            AppState.pref-favorite-genres = g == "All" ? "" : g;
-                                            Actions.save-all-settings();
-                                            Actions.refresh-tmdb-catalogs();
-                                        }
-                                    }
-                                }
-                            }
-
                             VerticalLayout {
                                 spacing: 6px;
                                 Text { text: "Preferred External Player Override (Detected: \{AppState.detected-player})"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
@@ -4125,7 +4059,99 @@ export component AppWindow inherits Window {
                         // =================================================
                         // TAB 2: ACCOUNTS & INTEGRATIONS (Trakt, TMDB, OpenSubtitles, Discord)
                         // =================================================
+                        // =================================================
+                        // TAB 2: TMDB CONTENT PREFERENCES (MULTI-SELECT)
+                        // =================================================
                         if AppState.settings-tab == 2 : VerticalLayout {
+                            spacing: 20px;
+                            max-width: 820px;
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+                                Text { text: "TMDB Content Preferences"; color: Theme.text-primary; font-size: 17px; font-weight: 700; vertical-alignment: center; }
+                                Rectangle {
+                                    height: 22px;
+                                    border-radius: 5px;
+                                    background: Theme.accent-soft;
+                                    border-width: 1px;
+                                    border-color: Theme.accent;
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        Text { text: "DISCOVERY"; color: Theme.accent; font-size: 10.5px; font-weight: 800; vertical-alignment: center; }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "Tailor Home, Movies, TV Shows, Anime, and Docs & Others feeds fetched fresh from TMDB. Select multiple languages and genres to blend your favorite regions and categories.";
+                                color: Theme.text-muted;
+                                font-size: 12.5px;
+                                wrap: word-wrap;
+                            }
+
+                            VerticalLayout {
+                                spacing: 8px;
+                                Text { text: "Default Discovery Feed (Fresh on Startup)"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
+                                FlexboxLayout {
+                                    spacing: 8px;
+                                    for feed in ["Trending", "Popular", "Top Rated", "New Releases"] : ChoicePill {
+                                        label: feed;
+                                        active: AppState.pref-discovery-sort == feed;
+                                        clicked => {
+                                            AppState.pref-discovery-sort = feed;
+                                            AppState.catalog-sort-mode = feed;
+                                            Actions.save-all-settings();
+                                            Actions.refresh-tmdb-catalogs();
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle { height: 1px; background: Theme.border; }
+
+                            VerticalLayout {
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "Preferred Content Languages (Multi-Select)"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                                    Text { text: "Active: \{AppState.pref-content-language == "" ? "All" : AppState.pref-content-language}"; color: Theme.accent; font-size: 11.5px; font-weight: 600; vertical-alignment: center; }
+                                }
+                                FlexboxLayout {
+                                    spacing: 8px;
+                                    for chip in AppState.pref-language-chips : ChoicePill {
+                                        label: chip.label;
+                                        active: chip.selected;
+                                        clicked => { Actions.toggle-pref-language(chip.label); }
+                                    }
+                                }
+                            }
+
+                            Rectangle { height: 1px; background: Theme.border; }
+
+                            VerticalLayout {
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "Favorite Genres (Multi-Select)"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                                    Text { text: "Active: \{AppState.pref-favorite-genres == "" ? "All" : AppState.pref-favorite-genres}"; color: Theme.accent; font-size: 11.5px; font-weight: 600; vertical-alignment: center; }
+                                }
+                                FlexboxLayout {
+                                    spacing: 8px;
+                                    for chip in AppState.pref-genre-chips : ChoicePill {
+                                        label: chip.label;
+                                        active: chip.selected;
+                                        clicked => { Actions.toggle-pref-genre(chip.label); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // =================================================
+                        // TAB 3: ACCOUNTS & API
+                        // =================================================
+                        if AppState.settings-tab == 3 : VerticalLayout {
                             spacing: 18px;
                             max-width: 820px;
 
@@ -4418,7 +4444,7 @@ export component AppWindow inherits Window {
                         // =================================================
                         // TAB 3: STORAGE, DOWNLOADS & SYSTEM
                         // =================================================
-                        if AppState.settings-tab == 3 : VerticalLayout {
+                        if AppState.settings-tab == 4 : VerticalLayout {
                             spacing: 18px;
                             max-width: 780px;
 
@@ -4629,7 +4655,7 @@ export component AppWindow inherits Window {
                         // =================================================
                         // TAB 4: DIAGNOSTICS & BACKUP
                         // =================================================
-                        if AppState.settings-tab == 4 : VerticalLayout {
+                        if AppState.settings-tab == 5 : VerticalLayout {
                             spacing: 16px;
                             max-width: 820px;
 

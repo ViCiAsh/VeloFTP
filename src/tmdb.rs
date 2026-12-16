@@ -751,6 +751,7 @@ fn tmdb_language_code(lang: &str) -> Option<&'static str> {
         "Bengali" => Some("bn"),
         "Spanish" => Some("es"),
         "French" => Some("fr"),
+        "Chinese" => Some("zh"),
         _ => None,
     }
 }
@@ -793,73 +794,62 @@ pub async fn discover_catalog_with_prefs(
 
     let is_tv = matches!(kind, "tv" | "anime");
     let media_type_str = if is_tv { "tv" } else { "movie" };
-    let lang_code = if kind == "anime" {
-        Some("ja")
+
+    // Parse multi-select comma-separated languages (e.g. "English,Japanese,Korean")
+    let lang_codes: Vec<&'static str> = if kind == "anime" {
+        vec!["ja"]
     } else {
-        tmdb_language_code(language)
+        let mut codes = Vec::new();
+        for part in language.split(',') {
+            let trimmed = part.trim();
+            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("all") {
+                continue;
+            }
+            if let Some(code) = tmdb_language_code(trimmed) {
+                if !codes.contains(&code) {
+                    codes.push(code);
+                }
+            }
+        }
+        codes
     };
 
-    let mut genre_ids: Vec<u32> = Vec::new();
-    if kind == "anime" {
-        genre_ids.push(16);
-    } else if kind == "documentary" {
-        genre_ids.push(99);
-    }
+    // Parse multi-select comma-separated genres
+    let mut user_genre_ids: Vec<u32> = Vec::new();
     for part in genre.split(',') {
         let trimmed = part.trim();
-        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("all") || trimmed.eq_ignore_ascii_case("all genres") {
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("all")
+            || trimmed.eq_ignore_ascii_case("all genres")
+        {
             continue;
         }
         if let Some(gid) = tmdb_genre_id(trimmed, is_tv) {
-            if !genre_ids.contains(&gid) {
-                genre_ids.push(gid);
+            if !user_genre_ids.contains(&gid) {
+                user_genre_ids.push(gid);
             }
         }
     }
 
-    let use_trending = sort_mode.eq_ignore_ascii_case("Trending")
-        && genre_ids.is_empty()
-        && lang_code.is_none();
-
-    let url = if use_trending {
-        format!("{TMDB_API_BASE}/trending/{media_type_str}/week?page={page}")
+    // Build `with_genres` string:
+    // - Movies / TV: OR-join (`|`) user genres so selecting multiple genres blends them.
+    // - Anime / Documentary: anchor to 16 / 99 (TMDB v3 doesn't allow mixing `,` and `|`,
+    //   so if a single extra genre is chosen we AND it with `,`; otherwise keep base genre).
+    let with_genres_param: Option<String> = if kind == "anime" {
+        let extra: Vec<u32> = user_genre_ids.into_iter().filter(|&g| g != 16).collect();
+        if extra.len() == 1 {
+            Some(format!("16,{}", extra[0]))
+        } else {
+            Some("16".to_string())
+        }
+    } else if kind == "documentary" {
+        Some("99".to_string())
+    } else if !user_genre_ids.is_empty() {
+        let joined: Vec<String> = user_genre_ids.iter().map(|g| g.to_string()).collect();
+        Some(joined.join("|"))
     } else {
-        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-        let sort_param = match sort_mode {
-            "Top Rated" => "vote_average.desc&vote_count.gte=250",
-            "New Releases" => {
-                if is_tv {
-                    "first_air_date.desc&vote_count.gte=20"
-                } else {
-                    "primary_release_date.desc&vote_count.gte=40"
-                }
-            }
-            _ => "popularity.desc",
-        };
-        let mut u = format!(
-            "{TMDB_API_BASE}/discover/{media_type_str}?sort_by={sort_param}&page={page}&include_adult=false"
-        );
-        if sort_mode == "New Releases" {
-            if is_tv {
-                u.push_str(&format!("&first_air_date.lte={today}"));
-            } else {
-                u.push_str(&format!("&primary_release_date.lte={today}"));
-            }
-        }
-        if !genre_ids.is_empty() {
-            let joined: Vec<String> = genre_ids.iter().map(|g| g.to_string()).collect();
-            u.push_str(&format!("&with_genres={}", joined.join(",")));
-        }
-        if let Some(lc) = lang_code {
-            u.push_str(&format!("&with_original_language={lc}"));
-        }
-        u
+        None
     };
-
-    let resp = send_tmdb_get(&client, &url, api_key).await?;
-    if !resp.status().is_success() {
-        return Err(anyhow::anyhow!("TMDB discover HTTP {}", resp.status()));
-    }
 
     #[derive(Deserialize)]
     struct DiscResp {
@@ -889,26 +879,102 @@ pub async fn discover_catalog_with_prefs(
         original_language: Option<String>,
     }
 
-    let parsed: DiscResp = resp.json().await?;
-    Ok(parsed
-        .results
-        .into_iter()
-        .map(|hit| {
-            let title = hit.title.or(hit.name).unwrap_or_default();
-            TmdbSearchResult {
-                tmdb_id: hit.id,
-                media_type: media_type_str.to_string(),
-                title,
-                overview: hit.overview,
-                release_date: hit.release_date,
-                first_air_date: hit.first_air_date,
-                vote_average: hit.vote_average,
-                poster_path: hit.poster_path,
-                backdrop_path: hit.backdrop_path,
-                original_language: hit.original_language,
+    let build_url = |lang_opt: Option<&str>| -> String {
+        let use_trending = sort_mode.eq_ignore_ascii_case("Trending")
+            && with_genres_param.is_none()
+            && lang_opt.is_none();
+
+        if use_trending {
+            format!("{TMDB_API_BASE}/trending/{media_type_str}/week?page={page}")
+        } else {
+            let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+            let sort_param = match sort_mode {
+                "Top Rated" => "vote_average.desc&vote_count.gte=250",
+                "New Releases" => {
+                    if is_tv {
+                        "first_air_date.desc&vote_count.gte=20"
+                    } else {
+                        "primary_release_date.desc&vote_count.gte=40"
+                    }
+                }
+                _ => "popularity.desc",
+            };
+            let mut u = format!(
+                "{TMDB_API_BASE}/discover/{media_type_str}?sort_by={sort_param}&page={page}&include_adult=false"
+            );
+            if sort_mode == "New Releases" {
+                if is_tv {
+                    u.push_str(&format!("&first_air_date.lte={today}"));
+                } else {
+                    u.push_str(&format!("&primary_release_date.lte={today}"));
+                }
             }
-        })
-        .collect())
+            if let Some(ref gp) = with_genres_param {
+                u.push_str(&format!("&with_genres={gp}"));
+            }
+            if let Some(lc) = lang_opt {
+                u.push_str(&format!("&with_original_language={lc}"));
+            }
+            u
+        }
+    };
+
+    let map_item = |hit: DiscItem| -> TmdbSearchResult {
+        let title = hit.title.or(hit.name).unwrap_or_default();
+        TmdbSearchResult {
+            tmdb_id: hit.id,
+            media_type: media_type_str.to_string(),
+            title,
+            overview: hit.overview,
+            release_date: hit.release_date,
+            first_air_date: hit.first_air_date,
+            vote_average: hit.vote_average,
+            poster_path: hit.poster_path,
+            backdrop_path: hit.backdrop_path,
+            original_language: hit.original_language,
+        }
+    };
+
+    // Single request when 0 or 1 language is selected; concurrent blended fetch when 2+ languages are selected
+    if lang_codes.len() <= 1 {
+        let url = build_url(lang_codes.first().copied());
+        let resp = send_tmdb_get(&client, &url, api_key).await?;
+        if !resp.status().is_success() {
+            return Err(anyhow::anyhow!("TMDB discover HTTP {}", resp.status()));
+        }
+        let parsed: DiscResp = resp.json().await?;
+        return Ok(parsed.results.into_iter().map(map_item).collect());
+    }
+
+    let mut per_lang_lists: Vec<Vec<TmdbSearchResult>> = Vec::with_capacity(lang_codes.len());
+    for lc in lang_codes {
+        let url = build_url(Some(lc));
+        if let Ok(resp) = send_tmdb_get(&client, &url, api_key).await {
+            if resp.status().is_success() {
+                if let Ok(parsed) = resp.json::<DiscResp>().await {
+                    per_lang_lists.push(parsed.results.into_iter().map(map_item).collect());
+                }
+            }
+        }
+    }
+
+    // Round-robin interleave & deduplicate so all selected languages are evenly represented
+    let mut blended: Vec<TmdbSearchResult> = Vec::with_capacity(24);
+    let mut seen_ids = std::collections::HashSet::new();
+    let max_len = per_lang_lists.iter().map(|v| v.len()).max().unwrap_or(0);
+    for idx in 0..max_len {
+        for list in &per_lang_lists {
+            if let Some(item) = list.get(idx) {
+                if seen_ids.insert(item.tmdb_id) {
+                    blended.push(item.clone());
+                    if blended.len() >= 24 {
+                        return Ok(blended);
+                    }
+                }
+            }
+        }
+    }
+    Ok(blended)
 }
 
 #[cfg(test)]
