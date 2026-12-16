@@ -1470,21 +1470,18 @@ fn main() -> Result<(), Box<dyn Error>> {
                     },
                     next,
                 );
-                let eps = detail.episodes.clone();
-                let mut updated = Vec::with_capacity(eps.row_count());
-                for i in 0..eps.row_count() {
-                    if let Some(mut e) = eps.row_data(i) {
-                        if e.season == season && e.episode == episode {
-                            e.watched = next;
-                            if !next {
-                                e.progress = 0.0;
-                            }
+                let eps = current_torrent_all_episodes(&detail.episodes);
+                let mut updated = Vec::with_capacity(eps.len());
+                for mut e in eps {
+                    if e.season == season && e.episode == episode {
+                        e.watched = next;
+                        if !next {
+                            e.progress = 0.0;
                         }
-                        updated.push(e);
                     }
+                    updated.push(e);
                 }
-                detail.episodes = ModelRc::new(VecModel::from(updated));
-                sync_torrent_detail_episode_stats(&mut detail);
+                set_torrent_detail_episodes(&ui, &mut detail, updated);
                 let show_watched =
                     recompute_torrent_show_watched(&storage_c, tmdb_id as u64, None);
                 detail.is_watched = show_watched;
@@ -1553,31 +1550,28 @@ fn main() -> Result<(), Box<dyn Error>> {
                     watched,
                 );
                 detail.is_watched = watched;
-                let eps = detail.episodes.clone();
-                let mut updated = Vec::with_capacity(eps.row_count());
-                for i in 0..eps.row_count() {
-                    if let Some(mut e) = eps.row_data(i) {
-                        if watched && e.is_unreleased {
-                            updated.push(e);
-                            continue;
-                        }
-                        let pkey = format!("tv:{tmdb_id}:{}:{}", e.season, e.episode);
-                        let _ = storage_c.upsert_torrent_progress(&crate::models::TorrentProgress {
-                            key: pkey,
-                            position_secs: 0.0,
-                            duration_secs: 0.0,
-                            watched,
-                            updated_ts: ts,
-                        });
-                        e.watched = watched;
-                        if !watched {
-                            e.progress = 0.0;
-                        }
+                let eps = current_torrent_all_episodes(&detail.episodes);
+                let mut updated = Vec::with_capacity(eps.len());
+                for mut e in eps {
+                    if watched && e.is_unreleased {
                         updated.push(e);
+                        continue;
                     }
+                    let pkey = format!("tv:{tmdb_id}:{}:{}", e.season, e.episode);
+                    let _ = storage_c.upsert_torrent_progress(&crate::models::TorrentProgress {
+                        key: pkey,
+                        position_secs: 0.0,
+                        duration_secs: 0.0,
+                        watched,
+                        updated_ts: ts,
+                    });
+                    e.watched = watched;
+                    if !watched {
+                        e.progress = 0.0;
+                    }
+                    updated.push(e);
                 }
-                detail.episodes = ModelRc::new(VecModel::from(updated));
-                sync_torrent_detail_episode_stats(&mut detail);
+                set_torrent_detail_episodes(&ui, &mut detail, updated);
                 ui.global::<AppState>().set_torrent_detail(detail);
             }
 
@@ -1616,34 +1610,31 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let imdb = (!detail.imdb_id.is_empty()).then(|| detail.imdb_id.to_string());
                 let show_title = detail.title.to_string();
                 let mut synced_eps: Vec<u32> = Vec::new();
-                let eps = detail.episodes.clone();
-                let mut updated = Vec::with_capacity(eps.row_count());
-                for i in 0..eps.row_count() {
-                    if let Some(mut e) = eps.row_data(i) {
-                        if !e.is_unreleased
-                            && e.season == season
-                            && e.episode >= lo
-                            && e.episode <= hi
-                        {
-                            let pkey = format!("tv:{tmdb_id}:{}:{}", e.season, e.episode);
-                            let _ = storage_c.upsert_torrent_progress(
-                                &crate::models::TorrentProgress {
-                                    key: pkey,
-                                    position_secs: 0.0,
-                                    duration_secs: 0.0,
-                                    watched: true,
-                                    updated_ts: ts,
-                                },
-                            );
-                            e.watched = true;
-                            synced_eps.push(e.episode as u32);
-                            count += 1;
-                        }
-                        updated.push(e);
+                let eps = current_torrent_all_episodes(&detail.episodes);
+                let mut updated = Vec::with_capacity(eps.len());
+                for mut e in eps {
+                    if !e.is_unreleased
+                        && e.season == season
+                        && e.episode >= lo
+                        && e.episode <= hi
+                    {
+                        let pkey = format!("tv:{tmdb_id}:{}:{}", e.season, e.episode);
+                        let _ = storage_c.upsert_torrent_progress(
+                            &crate::models::TorrentProgress {
+                                key: pkey,
+                                position_secs: 0.0,
+                                duration_secs: 0.0,
+                                watched: true,
+                                updated_ts: ts,
+                            },
+                        );
+                        e.watched = true;
+                        synced_eps.push(e.episode as u32);
+                        count += 1;
                     }
+                    updated.push(e);
                 }
-                detail.episodes = ModelRc::new(VecModel::from(updated));
-                sync_torrent_detail_episode_stats(&mut detail);
+                set_torrent_detail_episodes(&ui, &mut detail, updated);
                 ui.global::<AppState>().set_torrent_detail(detail);
                 if !synced_eps.is_empty() {
                     spawn_trakt_sync_watched(
@@ -3252,8 +3243,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             detail.meta_line = "".into();
             detail.overview = "".into();
             detail.seasons = ModelRc::new(VecModel::from(Vec::<i32>::new()));
-            detail.episodes = ModelRc::new(VecModel::from(Vec::<TorrentEpisodeData>::new()));
-            sync_torrent_detail_episode_stats(&mut detail);
+            ui.global::<AppState>().set_torrent_ep_search("".into());
+            set_torrent_detail_episodes(&ui, &mut detail, Vec::new());
             detail.imdb_id = "".into();
             detail.in_library = false;
             detail.is_unreleased = false;
@@ -3363,8 +3354,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    detail.episodes = ModelRc::new(VecModel::from(eps));
-                    sync_torrent_detail_episode_stats(&mut detail);
+                    set_torrent_detail_episodes(&ui, &mut detail, eps);
                 }
 
                 let poster_local = cached_tmdb_local_path(&posters_dir, "w342", entry.poster_path.as_deref());
@@ -3669,8 +3659,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     .into_iter()
                                     .map(TorrentEpisodeBlueprint::into_slint)
                                     .collect();
-                                detail.episodes = ModelRc::new(VecModel::from(ui_eps));
-                                sync_torrent_detail_episode_stats(&mut detail);
+                                set_torrent_detail_episodes(&ui, &mut detail, ui_eps);
                             }
                             ui.global::<AppState>().set_torrent_detail(detail);
                             ui.global::<AppState>().set_torrent_detail_loading(false);
@@ -3729,15 +3718,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                             }
                         })
                         .collect();
-                    detail.episodes = ModelRc::new(VecModel::from(eps));
-                    sync_torrent_detail_episode_stats(&mut detail);
+                    set_torrent_detail_episodes(&ui, &mut detail, eps);
                     ui.global::<AppState>().set_torrent_detail(detail);
                     return;
                 }
             }
 
-            detail.episodes = ModelRc::new(VecModel::from(Vec::<TorrentEpisodeData>::new()));
-            sync_torrent_detail_episode_stats(&mut detail);
+            ui.global::<AppState>().set_torrent_ep_search("".into());
+            set_torrent_detail_episodes(&ui, &mut detail, Vec::new());
             ui.global::<AppState>().set_torrent_detail(detail);
 
             let mut tmdb_key = ui.global::<AppState>().get_tmdb_api_key().to_string();
@@ -3780,13 +3768,28 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 .into_iter()
                                 .map(TorrentEpisodeBlueprint::into_slint)
                                 .collect();
-                            detail.episodes = ModelRc::new(VecModel::from(ui_eps));
-                            sync_torrent_detail_episode_stats(&mut detail);
+                            set_torrent_detail_episodes(&ui, &mut detail, ui_eps);
                             ui.global::<AppState>().set_torrent_detail(detail);
                         }
                     }
                 });
             });
+        });
+    }
+
+    // Filter / Sort episodes in Torrent Detail Modal
+    {
+        let ui_weak = ui.as_weak();
+        actions.on_filter_torrent_episodes(move |query, hide_watched, newest_first| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let st = ui.global::<AppState>();
+            st.set_torrent_ep_search(query);
+            st.set_torrent_ep_hide_watched(hide_watched);
+            st.set_torrent_ep_newest_first(newest_first);
+            let mut detail = st.get_torrent_detail();
+            let all_eps = current_torrent_all_episodes(&detail.episodes);
+            set_torrent_detail_episodes(&ui, &mut detail, all_eps);
+            st.set_torrent_detail(detail);
         });
     }
 
@@ -13983,6 +13986,66 @@ fn apply_player_fullscreen(ui: &AppWindow, enter: bool) {
             win.set_maximized(true);
         }
     }
+}
+
+thread_local! {
+    static TORRENT_DETAIL_ALL_EPISODES: std::cell::RefCell<Vec<TorrentEpisodeData>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn current_torrent_all_episodes(fallback: &ModelRc<TorrentEpisodeData>) -> Vec<TorrentEpisodeData> {
+    TORRENT_DETAIL_ALL_EPISODES.with(|cell| {
+        let v = cell.borrow();
+        if !v.is_empty() {
+            v.clone()
+        } else {
+            (0..fallback.row_count())
+                .filter_map(|i| fallback.row_data(i))
+                .collect()
+        }
+    })
+}
+
+fn set_torrent_detail_episodes(
+    ui: &AppWindow,
+    detail: &mut TorrentDetailData,
+    all_eps: Vec<TorrentEpisodeData>,
+) {
+    // Compute stats & Next Episode CTA on the full unfiltered season list
+    detail.episodes = ModelRc::new(VecModel::from(all_eps.clone()));
+    sync_torrent_detail_episode_stats(detail);
+
+    TORRENT_DETAIL_ALL_EPISODES.with(|cell| {
+        *cell.borrow_mut() = all_eps.clone();
+    });
+
+    let st = ui.global::<AppState>();
+    let q = st.get_torrent_ep_search().to_string().trim().to_lowercase();
+    let hide_watched = st.get_torrent_ep_hide_watched();
+    let newest_first = st.get_torrent_ep_newest_first();
+
+    let mut filtered: Vec<TorrentEpisodeData> = all_eps
+        .into_iter()
+        .filter(|e| {
+            if hide_watched && e.watched {
+                return false;
+            }
+            if !q.is_empty() {
+                let code = format!("s{}e{}", e.season, e.episode);
+                let num = e.episode.to_string();
+                let name_lc = e.name.to_lowercase();
+                if !code.contains(&q) && !num.contains(&q) && !name_lc.contains(&q) {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+
+    if newest_first {
+        filtered.reverse();
+    }
+    detail.episodes = ModelRc::new(VecModel::from(filtered));
 }
 
 fn sync_torrent_detail_episode_stats(detail: &mut TorrentDetailData) {

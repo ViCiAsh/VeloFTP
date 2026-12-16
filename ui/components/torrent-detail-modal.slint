@@ -551,20 +551,51 @@ export component TorrentDetailModal inherits Rectangle {
                 if AppState.torrent-detail.is-series : VerticalLayout {
                     spacing: 10px;
 
-                    HorizontalLayout {
+                    FlexboxLayout {
+                        spacing: 8px;
+                        flex-wrap: wrap;
+
                         Text {
                             text: "Episodes (\{AppState.torrent-detail.episodes.length})";
                             color: Theme.text-primary;
                             font-size: 16px;
                             font-weight: 700;
-                            horizontal-stretch: 1;
+                            vertical-alignment: center;
                         }
 
                         if AppState.torrent-detail-loading : Text {
-                            text: "Loading episodes...";
+                            text: "Loading...";
                             color: Theme.text-muted;
                             font-size: 12px;
                             vertical-alignment: center;
+                        }
+
+                        StyledInput {
+                            width: 170px;
+                            input-height: 28px;
+                            placeholder: "Filter ep # or title...";
+                            text <=> AppState.torrent-ep-search;
+                            edited(val) => {
+                                Actions.filter-torrent-episodes(val, AppState.torrent-ep-hide-watched, AppState.torrent-ep-newest-first);
+                            }
+                        }
+
+                        ChoicePill {
+                            label: "Hide Watched";
+                            active: AppState.torrent-ep-hide-watched;
+                            clicked => {
+                                AppState.torrent-ep-hide-watched = !AppState.torrent-ep-hide-watched;
+                                Actions.filter-torrent-episodes(AppState.torrent-ep-search, AppState.torrent-ep-hide-watched, AppState.torrent-ep-newest-first);
+                            }
+                        }
+
+                        ChoicePill {
+                            label: AppState.torrent-ep-newest-first ? "Newest First ↓" : "Oldest First ↑";
+                            active: AppState.torrent-ep-newest-first;
+                            clicked => {
+                                AppState.torrent-ep-newest-first = !AppState.torrent-ep-newest-first;
+                                Actions.filter-torrent-episodes(AppState.torrent-ep-search, AppState.torrent-ep-hide-watched, AppState.torrent-ep-newest-first);
+                            }
                         }
                     }
 

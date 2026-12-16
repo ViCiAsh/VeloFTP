@@ -514,6 +514,9 @@ export global AppState {
     in property <[MediaCardData]> torrent-trending-items: [];
     in property <[MediaCardData]> torrent-library-items: [];
     in-out property <bool> torrent-detail-loading: false;
+    in-out property <string> torrent-ep-search: "";
+    in-out property <bool> torrent-ep-hide-watched: false;
+    in-out property <bool> torrent-ep-newest-first: false;
     in-out property <bool> torrent-remove-confirm-open: false;
     in-out property <string> torrent-remove-key: "";
     in-out property <string> torrent-remove-title: "";
@@ -708,6 +711,7 @@ export global Actions {
     callback close-torrent-detail();
     callback open-torrent-detail(int, string);
     callback torrent-select-season(int);
+    callback filter-torrent-episodes(string, bool, bool);
     callback refresh-torrent-trending();
     callback toggle-torrent-library(int, string, string);
     callback remove-torrent-library-entry(string, bool);
