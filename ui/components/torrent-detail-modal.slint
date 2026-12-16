@@ -1,10 +1,13 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, AppState, Actions, TorrentEpisodeData } from "../globals.slint";
 import { AppButton } from "app-button.slint";
-import { ChoicePill } from "controls.slint";
+import { ChoicePill, StyledInput } from "controls.slint";
 
 export component TorrentDetailModal inherits Rectangle {
     in property <bool> open: false;
+    private property <bool> mark-range-open: false;
+    private property <string> range-from: "1";
+    private property <string> range-to: "12";
 
     background: #000000C4;
     opacity: root.open ? 1.0 : 0.0;
@@ -199,6 +202,17 @@ export component TorrentDetailModal inherits Rectangle {
                                 }
                             }
 
+                            if !AppState.torrent-detail.is-series : AppButton {
+                                label: AppState.torrent-detail.is-watched ? "Watched" : "Mark Watched";
+                                icon: AppState.torrent-detail.is-watched ? @image-url("../assets/icons/eye.svg") : @image-url("../assets/icons/eye-off.svg");
+                                has-icon: true;
+                                variant: "secondary";
+                                btn-height: 38px;
+                                clicked => {
+                                    Actions.toggle-torrent-movie-watched(AppState.torrent-detail.tmdb-id);
+                                }
+                            }
+
                             if AppState.torrent-detail.in-library : AppButton {
                                 label: "Refresh";
                                 icon: @image-url("../assets/icons/sync.svg");
@@ -238,6 +252,112 @@ export component TorrentDetailModal inherits Rectangle {
                             active: AppState.torrent-detail.selected-season == s;
                             clicked => {
                                 Actions.torrent-select-season(s);
+                            }
+                        }
+                    }
+
+                    // Mark as Watched Section (Mark All Episodes | Mark Episode Range)
+                    Rectangle {
+                        border-radius: Theme.radius-sm;
+                        background: Theme.surface-elevated;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 8px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                Image {
+                                    source: @image-url("../assets/icons/eye.svg");
+                                    width: 15px;
+                                    height: 15px;
+                                    colorize: Theme.accent;
+                                }
+
+                                Text {
+                                    text: "Mark as Watched:";
+                                    color: Theme.text-secondary;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+
+                                AppButton {
+                                    label: "Mark All Episodes";
+                                    variant: "secondary";
+                                    btn-height: 28px;
+                                    clicked => {
+                                        Actions.mark-torrent-show-all-watched(AppState.torrent-detail.tmdb-id, true);
+                                    }
+                                }
+
+                                AppButton {
+                                    label: "Mark Range";
+                                    variant: root.mark-range-open ? "primary" : "secondary";
+                                    btn-height: 28px;
+                                    clicked => { root.mark-range-open = !root.mark-range-open; }
+                                }
+
+                                Rectangle { horizontal-stretch: 1; }
+
+                                AppButton {
+                                    label: "Reset All";
+                                    variant: "ghost";
+                                    btn-height: 28px;
+                                    clicked => {
+                                        Actions.mark-torrent-show-all-watched(AppState.torrent-detail.tmdb-id, false);
+                                    }
+                                }
+                            }
+
+                            if root.mark-range-open : HorizontalLayout {
+                                spacing: 8px;
+
+                                Text {
+                                    text: "Season \{AppState.torrent-detail.selected-season} · Ep";
+                                    color: Theme.text-muted;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                }
+
+                                StyledInput {
+                                    width: 64px;
+                                    input-height: 28px;
+                                    placeholder: "1";
+                                    text <=> root.range-from;
+                                }
+
+                                Text {
+                                    text: "to";
+                                    color: Theme.text-muted;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                }
+
+                                StyledInput {
+                                    width: 64px;
+                                    input-height: 28px;
+                                    placeholder: "12";
+                                    text <=> root.range-to;
+                                }
+
+                                AppButton {
+                                    label: "Apply Range";
+                                    variant: "primary";
+                                    btn-height: 28px;
+                                    clicked => {
+                                        Actions.mark-torrent-episodes-range-watched(
+                                            AppState.torrent-detail.tmdb-id,
+                                            AppState.torrent-detail.selected-season,
+                                            root.range-from.to-float(),
+                                            root.range-to.to-float()
+                                        );
+                                        root.mark-range-open = false;
+                                    }
+                                }
                             }
                         }
                     }
@@ -348,6 +468,36 @@ export component TorrentDetailModal inherits Rectangle {
                                         text: ep.watched ? "\{ep.air-date}  ·  Watched" : ep.air-date;
                                         color: ep.watched ? #4ADE80 : Theme.text-muted;
                                         font-size: 11.5px;
+                                    }
+                                }
+
+                                // Per-episode Watched Eye toggle
+                                Rectangle {
+                                    width: 30px;
+                                    height: 30px;
+                                    border-radius: Theme.radius-sm;
+                                    background: ep.watched ? #22C55E22 : (teye-ta.has-hover ? Theme.surface-hover : transparent);
+                                    border-width: 1px;
+                                    border-color: ep.watched ? #22C55E66 : Theme.border;
+
+                                    teye-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            Actions.toggle-torrent-episode-watched(
+                                                AppState.torrent-detail.tmdb-id,
+                                                ep.season,
+                                                ep.episode
+                                            );
+                                        }
+                                    }
+
+                                    Image {
+                                        source: ep.watched ? @image-url("../assets/icons/eye.svg") : @image-url("../assets/icons/eye-off.svg");
+                                        width: 15px;
+                                        height: 15px;
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        colorize: ep.watched ? #4ADE80 : Theme.text-muted;
                                     }
                                 }
 

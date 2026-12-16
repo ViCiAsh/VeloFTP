@@ -56,6 +56,7 @@ export struct EpisodeItemData {
     server-name: string,
     download-state: int,
     download-progress: float,
+    watched: bool,
 }
 
 export struct TmdbMatchOption {
@@ -146,6 +147,7 @@ export struct TorrentDetailData {
     meta-line: string,
     overview: string,
     in-library: bool,
+    is-watched: bool,
     poster: image,
     has-poster: bool,
     backdrop: image,
@@ -581,6 +583,13 @@ export global Actions {
     callback open-detail(string, string);
     callback toggle-watchlist(string);
     callback toggle-watched(string);
+    callback toggle-ftp-episode-watched(string); // media_id
+    callback mark-ftp-show-all-watched(string, bool); // item_key, watched
+    callback mark-ftp-episodes-range-watched(string, int, int, int); // item_key, season, from_ep, to_ep
+    callback toggle-torrent-movie-watched(int); // tmdb_id
+    callback toggle-torrent-episode-watched(int, int, int); // tmdb_id, season, episode
+    callback mark-torrent-show-all-watched(int, bool); // tmdb_id, watched
+    callback mark-torrent-episodes-range-watched(int, int, int, int); // tmdb_id, season, from_ep, to_ep
     callback select-season(int);
     callback close-detail();
     callback close-torrent-detail();
