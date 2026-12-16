@@ -163,6 +163,24 @@ export component TorrentDetailModal inherits Rectangle {
                         FlexboxLayout {
                             spacing: 10px;
 
+                            if AppState.torrent-detail.is-series && AppState.torrent-detail.next-episode-label != "" : AppButton {
+                                label: AppState.torrent-detail.next-episode-label;
+                                icon: @image-url("../assets/icons/play.svg");
+                                has-icon: true;
+                                variant: "primary";
+                                btn-height: 38px;
+                                clicked => {
+                                    Actions.open-stream-picker(
+                                        "tv:" + AppState.torrent-detail.tmdb-id,
+                                        AppState.torrent-detail.imdb-id != ""
+                                            ? (AppState.torrent-detail.imdb-id + ":" + AppState.torrent-detail.next-episode-season + ":" + AppState.torrent-detail.next-episode-number)
+                                            : (":" + AppState.torrent-detail.next-episode-season + ":" + AppState.torrent-detail.next-episode-number),
+                                        AppState.torrent-detail.title + " · S" + AppState.torrent-detail.next-episode-season + "E" + AppState.torrent-detail.next-episode-number,
+                                        "series"
+                                    );
+                                }
+                            }
+
                             if !AppState.torrent-detail.is-series : AppButton {
                                 label: "Streams";
                                 icon: @image-url("../assets/icons/play.svg");

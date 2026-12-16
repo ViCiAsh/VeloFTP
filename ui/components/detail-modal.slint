@@ -255,6 +255,16 @@ export component DetailModal inherits Rectangle {
                     if AppState.detail.is-show : FlexboxLayout {
                         spacing: 8px;
 
+                        if AppState.detail.next-episode-label != "" && AppState.detail.next-episode-media-id != "" : AppButton {
+                            label: AppState.detail.next-episode-label;
+                            icon: @image-url("../assets/icons/play.svg");
+                            has-icon: true;
+                            variant: "primary";
+                            clicked => {
+                                Actions.play-media(AppState.detail.next-episode-media-id);
+                            }
+                        }
+
                         AppButton {
                             label: AppState.detail.in-watchlist ? "In Library" : "Library";
                             icon: @image-url("../assets/icons/bookmark.svg");

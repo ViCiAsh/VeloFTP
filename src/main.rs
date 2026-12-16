@@ -13988,6 +13988,8 @@ fn apply_player_fullscreen(ui: &AppWindow, enter: bool) {
 fn sync_torrent_detail_episode_stats(detail: &mut TorrentDetailData) {
     let mut watched = 0i32;
     let mut total = 0i32;
+    let mut in_progress_ep: Option<(i32, i32)> = None;
+    let mut first_unwatched: Option<(i32, i32)> = None;
     let eps = detail.episodes.clone();
     for i in 0..eps.row_count() {
         if let Some(e) = eps.row_data(i) {
@@ -13995,17 +13997,42 @@ fn sync_torrent_detail_episode_stats(detail: &mut TorrentDetailData) {
                 total += 1;
                 if e.watched {
                     watched += 1;
+                } else {
+                    if in_progress_ep.is_none() && e.progress > 0.02 {
+                        in_progress_ep = Some((e.season, e.episode));
+                    }
+                    if first_unwatched.is_none() {
+                        first_unwatched = Some((e.season, e.episode));
+                    }
                 }
             }
         }
     }
     detail.watched_episodes_count = watched;
     detail.total_episodes_count = total;
+    if let Some((s, ep)) = in_progress_ep {
+        detail.next_episode_season = s;
+        detail.next_episode_number = ep;
+        detail.next_episode_label = format!("Resume S{s}E{ep}").into();
+    } else if let Some((s, ep)) = first_unwatched {
+        detail.next_episode_season = s;
+        detail.next_episode_number = ep;
+        detail.next_episode_label = if watched > 0 {
+            format!("Continue S{s}E{ep}").into()
+        } else {
+            format!("Play S{s}E{ep}").into()
+        };
+    } else {
+        detail.next_episode_season = 0;
+        detail.next_episode_number = 0;
+        detail.next_episode_label = "".into();
+    }
 }
 
 fn sync_ftp_detail_episode_stats(detail: &mut DetailData) {
     let mut watched = 0i32;
     let mut total = 0i32;
+    let mut first_unwatched: Option<(i32, i32, SharedString)> = None;
     let eps = detail.episodes.clone();
     for i in 0..eps.row_count() {
         if let Some(e) = eps.row_data(i) {
@@ -14013,12 +14040,25 @@ fn sync_ftp_detail_episode_stats(detail: &mut DetailData) {
                 total += 1;
                 if e.watched {
                     watched += 1;
+                } else if first_unwatched.is_none() {
+                    first_unwatched = Some((e.season, e.episode, e.media_id.clone()));
                 }
             }
         }
     }
     detail.watched_episodes_count = watched;
     detail.total_episodes_count = total;
+    if let Some((s, ep, mid)) = first_unwatched {
+        detail.next_episode_media_id = mid;
+        detail.next_episode_label = if watched > 0 {
+            format!("Continue S{s}E{ep}").into()
+        } else {
+            format!("Play S{s}E{ep}").into()
+        };
+    } else {
+        detail.next_episode_media_id = "".into();
+        detail.next_episode_label = "".into();
+    }
 }
 
 fn detect_os_reduced_motion() -> bool {
@@ -14789,6 +14829,8 @@ fn open_detail_modal_async(
                     selected_season: prep.selected_season,
                     watched_episodes_count: 0,
                     total_episodes_count: 0,
+                    next_episode_media_id: SharedString::default(),
+                    next_episode_label: SharedString::default(),
                     episodes: ModelRc::new(VecModel::from(ep_models)),
                     versions: ModelRc::new(VecModel::from(ver_models)),
                     similar_items: ModelRc::new(VecModel::from(sim_cards)),
