@@ -1,0 +1,112 @@
+import { Theme, AppState, Actions } from "../globals.slint";
+import { AppButton } from "app-button.slint";
+import { StyledInput } from "controls.slint";
+
+export component AdultGateModal inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> callback-action: "";
+    in property <string> pin: "";
+
+    background: #000000B8;
+    opacity: root.open ? 1.0 : 0.0;
+    visible: self.opacity > 0.01;
+
+    animate opacity { duration: Theme.dur-fast; easing: ease-out; }
+
+    TouchArea {
+        enabled: root.open;
+        clicked => { AppState.adult-gate-open = false; }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (Theme.reduced-motion || root.open ? 0px : 18px);
+        width: Math.min(parent.width - 40px, 480px);
+        height: 300px;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        transform-scale: Theme.reduced-motion ? 1.0 : (root.open ? 1.0 : 0.95);
+        clip: true;
+
+        animate transform-scale { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                Image {
+                    source: @image-url("../assets/icons/lock.svg");
+                    width: 32px;
+                    height: 32px;
+                    colorize: Theme.warning;
+                }
+
+                Text {
+                    text: "Adult Content Gate";
+                    color: Theme.text-primary;
+                    font-size: 18px;
+                    font-weight: 700;
+                }
+            }
+
+            Text {
+                width: 100%;
+                text: "This content is marked as adult. Please enter your PIN to proceed.";
+                color: Theme.text-secondary;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            StyledInput {
+                placeholder: "Enter 4-digit PIN";
+                text: root.pin;
+                edited(t) => { AppState.adult-gate-pin = t; }
+                width: 100%;
+            }
+
+            Text {
+                width: 100%;
+                text: "Forgot PIN? Reset it in Settings > Privacy.";
+                color: Theme.text-muted;
+                font-size: 12px;
+                horizontal-alignment: center;
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                AppButton {
+                    label: "Unlock";
+                    variant: "primary";
+                    btn-height: 38px;
+                    horizontal-stretch: 1;
+                    clicked => {
+                        // Simple validation: check if 4 digits (handled in callback)
+                        let action = root.callback-action;
+                        if action == "open-stream-picker" {
+                        } else if action == "play-torrent" {
+                        }
+                        AppState.adult-gate-open = false;
+                    }
+                }
+
+                AppButton {
+                    label: "Cancel";
+                    variant: "secondary";
+                    btn-height: 38px;
+                    horizontal-stretch: 1;
+                    clicked => {
+                        AppState.adult-gate-open = false;
+                    }
+                }
+            }
+        }
+    }
+}

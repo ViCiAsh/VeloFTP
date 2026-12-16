@@ -7,6 +7,8 @@ import { DetailModal } from "components/detail-modal.slint";
 import { TorrentDetailModal } from "components/torrent-detail-modal.slint";
 import { TorrentLibraryRemoveConfirm } from "components/torrent-library-remove-confirm.slint";
 import { StreamPickerModal } from "components/stream-picker.slint";
+import { P2PWarningModal } from "components/p2p-warning.slint";
+import { AdultGateModal } from "components/adult-gate.slint";
 import { ExternalPlayerModal } from "components/external-player-modal.slint";
 import { SkeletonPosterGrid, SkeletonDirectoryList } from "components/skeleton-loader.slint";
 import { DownloadToast } from "components/download-toast.slint";
@@ -3691,6 +3693,22 @@ export component AppWindow inherits Window {
 
     StreamPickerModal {
         open: AppState.stream-picker-open;
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+    }
+
+    P2PWarningModal {
+        open: AppState.p2p-warning-open;
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+    }
+
+    AdultGateModal {
+        open: AppState.adult-gate-open;
         x: 0px;
         y: 0px;
         width: 100%;
