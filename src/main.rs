@@ -1317,6 +1317,120 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
+    // Open Stream Picker (concurrent addon stream resolution)
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_open_stream_picker(move |key, imdb_id, title, media_type| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let key_str = key.to_string();
+            let imdb_id_str = imdb_id.to_string();
+
+            ui.global::<AppState>().set_stream_picker_open(true);
+            ui.global::<AppState>().set_stream_picker_streams(ModelRc::new(VecModel::from(Vec::<StreamPickerData>::new())));
+
+            let ui_weak_bg = ui_weak.clone();
+            let storage_bg = storage_c.clone();
+            let key_bg = key_str.clone();
+            let imdb_id_bg = imdb_id_str.clone();
+
+            rt_c.spawn(async move {
+                // Get enabled addons
+                let addons = match storage_bg.list_torrent_addons() {
+                    Ok(a) => a.into_iter().filter(|a| a.enabled).collect::<Vec<_>>(),
+                    Err(_) => Vec::new(),
+                };
+
+                if addons.is_empty() {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_weak_bg.upgrade() {
+                            let mut streams = Vec::new();
+                            streams.push(StreamPickerData {
+                                addon_id: "".into(),
+                                addon_name: "No addons configured".into(),
+                                quality: "".into(),
+                                size: "".into(),
+                                seeders: "".into(),
+                                supported: false,
+                                unsupported_reason: "Install addons in Plugins tab".into(),
+                            });
+                            ui.global::<AppState>().set_stream_picker_streams(ModelRc::new(VecModel::from(streams)));
+                        }
+                    });
+                    return;
+                }
+
+                // Resolve streams using T16's concurrent resolver
+                let streams = match crate::stremio::resolve_streams(std::sync::Arc::new(storage_bg.clone()), addons, &imdb_id_bg).await {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_weak_bg.upgrade() {
+                                let mut streams = Vec::new();
+                                streams.push(StreamPickerData {
+                                    addon_id: "".into(),
+                                    addon_name: "Error".into(),
+                                    quality: "".into(),
+                                    size: "".into(),
+                                    seeders: "".into(),
+                                    supported: false,
+                                    unsupported_reason: format!("Failed to resolve streams: {}", e).into(),
+                                });
+                                ui.global::<AppState>().set_stream_picker_streams(ModelRc::new(VecModel::from(streams)));
+                            }
+                        });
+                        return;
+                    }
+                };
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_weak_bg.upgrade() {
+                        let picker_streams: Vec<StreamPickerData> = streams.into_iter().map(|s| {
+                            let supported = s.is_supported();
+                            let quality = s.name.clone();
+                            let addon_name = s.addon_id.clone().unwrap_or_else(|| "Unknown".to_string());
+                            let unsupported_reason = if supported {
+                                String::new()
+                            } else {
+                                match &s.source {
+                                    crate::stremio::StreamSource::Unsupported { reason } => reason.clone(),
+                                    _ => "Unsupported source".to_string(),
+                                }
+                            };
+
+                            StreamPickerData {
+                                addon_id: s.addon_id.clone().unwrap_or_default().into(),
+                                addon_name: addon_name.into(),
+                                quality: quality.into(),
+                                size: "".into(), // Would need to be extracted from stream metadata
+                                seeders: format!("{}", s.seeders()).into(),
+                                supported,
+                                unsupported_reason: unsupported_reason.into(),
+                            }
+                        }).collect();
+
+                        if picker_streams.is_empty() {
+                            let mut streams = Vec::new();
+                            streams.push(StreamPickerData {
+                                addon_id: "".into(),
+                                addon_name: "No streams".into(),
+                                quality: "".into(),
+                                size: "".into(),
+                                seeders: "".into(),
+                                supported: false,
+                                unsupported_reason: "No compatible streams found from enabled addons".into(),
+                            });
+                            ui.global::<AppState>().set_stream_picker_streams(ModelRc::new(VecModel::from(streams)));
+                        } else {
+                            ui.global::<AppState>().set_stream_picker_streams(ModelRc::new(VecModel::from(picker_streams)));
+                        }
+                    }
+                });
+            });
+        });
+    }
+
     // Open Torrent Detail Modal (from search result click or library)
     {
         let ui_weak = ui.as_weak();

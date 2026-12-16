@@ -105,6 +105,16 @@ export struct DetailData {
     fix-match-status: string,
 }
 
+export struct StreamPickerData {
+    addon-id: string,
+    addon-name: string,
+    quality: string,
+    size: string,
+    seeders: string,
+    supported: bool,
+    unsupported-reason: string,
+}
+
 export struct TorrentEpisodeData {
     season: int,
     episode: int,
@@ -418,6 +428,8 @@ export global AppState {
     in property <[MediaCardData]> torrent-library-items: [];
     in-out property <bool> torrent-remove-confirm-open: false;
     in-out property <string> torrent-remove-key: "";
+    in-out property <bool> stream-picker-open: false;
+    in-out property <[StreamPickerData]> stream-picker-streams: [];
     in property <[string]> server-filter-options: ["All Servers"];
     in property <[string]> genre-filter-options: ["All Genres"];
     in property <HeroData> hero;
@@ -532,6 +544,7 @@ export global Actions {
     callback toggle-torrent-library(int, string, string);
     callback remove-torrent-library-entry(string, bool);
     callback refresh-torrent-library-title(string);
+    callback open-stream-picker(string, string, string, string); // key, imdb_id, title, media_type
     callback play-media(string);
     callback request-external-play(string);
     callback open-external-picker(string);

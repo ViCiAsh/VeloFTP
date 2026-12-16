@@ -188,7 +188,15 @@ export component TorrentDetailModal inherits Rectangle {
                                     variant: "primary";
                                     btn-height: 28px;
                                     clicked => {
-                                        // T17: Stream picker
+                                        let media_id = AppState.torrent-detail.is-series
+                                            ? AppState.torrent-detail.imdb-id + ":" + ep.season + ":" + ep.episode
+                                            : AppState.torrent-detail.imdb-id;
+                                        Actions.open-stream-picker(
+                                            (AppState.torrent-detail.is-series ? "tv:" : "movie:") + AppState.torrent-detail.tmdb-id,
+                                            media_id,
+                                            AppState.torrent-detail.title,
+                                            AppState.torrent-detail.is-series ? "tv" : "movie"
+                                        );
                                     }
                                 }
                             }
@@ -216,7 +224,12 @@ export component TorrentDetailModal inherits Rectangle {
                     variant: "primary";
                     btn-height: 40px;
                     clicked => {
-                        // T17: Stream picker
+                        Actions.open-stream-picker(
+                            "movie:" + AppState.torrent-detail.tmdb-id,
+                            AppState.torrent-detail.imdb-id,
+                            AppState.torrent-detail.title,
+                            "movie"
+                        );
                     }
                 }
             }

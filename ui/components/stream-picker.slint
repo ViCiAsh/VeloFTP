@@ -1,0 +1,162 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, AppState, Actions, StreamPickerData } from "../globals.slint";
+import { AppButton } from "app-button.slint";
+
+export struct StreamPickerData {
+    addon-id: string,
+    addon-name: string,
+    quality: string,
+    size: string,
+    seeders: string,
+    supported: bool,
+    unsupported-reason: string,
+}
+
+export component StreamPickerModal inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> title: "Select Stream";
+
+    background: #000000B8;
+    opacity: root.open ? 1.0 : 0.0;
+    visible: self.opacity > 0.01;
+
+    animate opacity { duration: Theme.dur-fast; easing: ease-out; }
+
+    TouchArea {
+        enabled: root.open;
+        clicked => { AppState.stream-picker-open = false; }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (Theme.reduced-motion || root.open ? 0px : 18px);
+        width: Math.min(parent.width - 40px, 720px);
+        height: Math.min(parent.height - 40px, 520px);
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        transform-scale: Theme.reduced-motion ? 1.0 : (root.open ? 1.0 : 0.97);
+        clip: true;
+
+        animate y { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+        animate transform-scale { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 16px;
+
+            // Header
+            HorizontalLayout {
+                Text {
+                    text: root.title;
+                    color: Theme.text-primary;
+                    font-size: 18px;
+                    font-weight: 700;
+                    horizontal-stretch: 1;
+                }
+
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: Theme.surface-hover;
+
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { AppState.stream-picker-open = false; }
+                    }
+
+                    Text {
+                        text: "×";
+                        color: Theme.text-primary;
+                        font-size: 20px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Streams list
+            if AppState.stream-picker-streams.length == 0 : Rectangle {
+                width: 100%;
+                height: 200px;
+
+                Text {
+                    width: parent.width - 32px;
+                    text: "No streams found. Check addons and try again.";
+                    color: Theme.text-secondary;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            if AppState.stream-picker-streams.length > 0 : ScrollView {
+                vertical-stretch: 1;
+
+                VerticalLayout {
+                    spacing: 8px;
+
+                    for stream in AppState.stream-picker-streams : Rectangle {
+                        width: 100%;
+                        border-radius: Theme.radius-sm;
+                        background: stream.supported ? Theme.surface-hover : Theme.surface;
+                        border-width: 1px;
+                        border-color: stream.supported ? Theme.border : Theme.danger;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+
+                            HorizontalLayout {
+                                spacing: 10px;
+
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    horizontal-stretch: 1;
+
+                                    Text {
+                                        text: stream.quality != "" ? stream.quality : stream.addon-name;
+                                        color: stream.supported ? Theme.text-primary : Theme.danger;
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                    }
+
+                                    if stream.size != "" : Text {
+                                        text: "Size: " + stream.size;
+                                        color: Theme.text-secondary;
+                                        font-size: 12px;
+                                    }
+
+                                    if stream.seeders != "" : Text {
+                                        text: "Seeders: " + stream.seeders;
+                                        color: Theme.text-secondary;
+                                        font-size: 12px;
+                                    }
+                                }
+
+                                if stream.supported : AppButton {
+                                    label: "Select";
+                                    variant: "primary";
+                                    btn-height: 32px;
+                                    clicked => {
+                                        // T18: Connect to playback
+                                    }
+                                }
+                            }
+
+                            if !stream.supported : Text {
+                                text: stream.unsupported-reason;
+                                color: Theme.danger;
+                                font-size: 12px;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
