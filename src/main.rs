@@ -1743,6 +1743,54 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
+    // Addon Health Test
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_test_addon(move |addon_id| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            ui.global::<AppState>()
+                .set_status_banner("Testing plugin connection...".into());
+            let ui_w = ui_weak.clone();
+            let storage_bg = storage_c.clone();
+            let id_str = addon_id.to_string();
+            rt_c.spawn(async move {
+                let Ok(client) = reqwest::Client::builder()
+                    .timeout(Duration::from_secs(12))
+                    .build()
+                else {
+                    return;
+                };
+                let msg = match crate::torrent_addons::test_addon(
+                    std::sync::Arc::new(storage_bg),
+                    &id_str,
+                    &client,
+                )
+                .await
+                {
+                    Ok(res) if res.valid => {
+                        if let Some(m) = res.manifest {
+                            format!("✓ {} v{} is online and ready", m.name, m.version)
+                        } else {
+                            "✓ Plugin is online".to_string()
+                        }
+                    }
+                    Ok(res) => format!(
+                        "✗ Plugin invalid: {}",
+                        res.error.unwrap_or_else(|| "Unknown error".to_string())
+                    ),
+                    Err(e) => format!("✗ Plugin unreachable: {e}"),
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        ui.global::<AppState>().set_status_banner(msg.into());
+                    }
+                });
+            });
+        });
+    }
+
     // Addon Open Config (Open Configure)
     {
         let _ui_weak = ui.as_weak();

@@ -1,7 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, AppState, Actions } from "../globals.slint";
 import { AppButton } from "app-button.slint";
-import { StyledInput } from "controls.slint";
+import { StyledInput, ChoicePill } from "controls.slint";
 
 export component AddonInstallModal inherits Rectangle {
     in property <bool> open: false;
@@ -65,10 +65,52 @@ export component AddonInstallModal inherits Rectangle {
                 }
 
                 Text {
-                    text: "Paste the full configured addon manifest URL. Tokens and config must be included.";
+                    text: "Paste the full configured addon manifest URL, or pick a popular preset below:";
                     color: Theme.text-muted;
                     font-size: 12px;
                     wrap: word-wrap;
+                }
+
+                // Quick-fill Popular Stremio Addon Presets
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    ChoicePill {
+                        label: "Torrentio";
+                        active: AppState.addon-install-url == "https://torrentio.strem.fun/manifest.json";
+                        clicked => {
+                            AppState.addon-install-url = "https://torrentio.strem.fun/manifest.json";
+                            AppState.addon-install-status = "";
+                        }
+                    }
+
+                    ChoicePill {
+                        label: "MediaFusion";
+                        active: AppState.addon-install-url == "https://mediafusion.elfhosted.com/manifest.json";
+                        clicked => {
+                            AppState.addon-install-url = "https://mediafusion.elfhosted.com/manifest.json";
+                            AppState.addon-install-status = "";
+                        }
+                    }
+
+                    ChoicePill {
+                        label: "Comet";
+                        active: AppState.addon-install-url == "https://comet.elfhosted.com/manifest.json";
+                        clicked => {
+                            AppState.addon-install-url = "https://comet.elfhosted.com/manifest.json";
+                            AppState.addon-install-status = "";
+                        }
+                    }
+
+                    ChoicePill {
+                        label: "TPB+";
+                        active: AppState.addon-install-url == "https://thepiratebay-plus.strem.fun/manifest.json";
+                        clicked => {
+                            AppState.addon-install-url = "https://thepiratebay-plus.strem.fun/manifest.json";
+                            AppState.addon-install-status = "";
+                        }
+                    }
                 }
             }
 

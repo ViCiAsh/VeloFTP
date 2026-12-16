@@ -2547,6 +2547,13 @@ export component AppWindow inherits Window {
                                         spacing: 8px;
 
                                         AppButton {
+                                            label: "Test";
+                                            variant: "secondary";
+                                            btn-height: 32px;
+                                            clicked => { Actions.test-addon(addon.id); }
+                                        }
+
+                                        AppButton {
                                             label: addon.enabled ? "Disable" : "Enable";
                                             variant: addon.enabled ? "secondary" : "primary";
                                             btn-height: 32px;
