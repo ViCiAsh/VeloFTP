@@ -1,6 +1,7 @@
 use crate::models::ServerKind;
 use crate::sources::ftp::FtpSource;
 use crate::storage::Storage;
+use crate::stremio::{StreamSource, StreamBehaviorHints};
 use anyhow::Result;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
@@ -10,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use reqwest::Client;
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
@@ -20,6 +22,15 @@ use tracing::{error, info};
 struct ProxyState {
     storage: Storage,
     http_client: Client,
+    torrent_sessions: Arc<tokio::sync::RwLock<HashMap<String, TorrentProxySession>>>,
+}
+
+#[derive(Clone)]
+struct TorrentProxySession {
+    token: String,
+    source: StreamSource,
+    behavior_hints: Option<StreamBehaviorHints>,
+    created_at: std::time::Instant,
 }
 
 pub async fn start_proxy(storage: Storage) -> Result<u16> {
@@ -32,12 +43,14 @@ pub async fn start_proxy(storage: Storage) -> Result<u16> {
             .danger_accept_invalid_certs(true)
             .connect_timeout(std::time::Duration::from_secs(15))
             .build()?,
+        torrent_sessions: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
     });
 
     let app = Router::new()
         .route("/stream/{media_id}", get(stream_media))
         .route("/stream-direct/{server_id}", get(stream_direct))
         .route("/subtitle/{media_id}", get(stream_subtitle))
+        .route("/torrent-playback/{token}", get(torrent_playback))
         .with_state(state);
 
     tokio::spawn(async move {
@@ -327,4 +340,112 @@ fn parse_byte_range(header: &str, total_size: u64) -> RangeParse {
         end
     };
     RangeParse::Valid(start, clamped_end)
+}
+
+// T18: Torrent playback opaque proxy route
+
+async fn torrent_playback(
+    State(state): State<Arc<ProxyState>>,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let _range_header = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+
+    // Get session from token
+    let session = {
+        let sessions = state.torrent_sessions.read().await;
+        sessions.get(&token).cloned()
+    };
+
+    let Some(session) = session else {
+        return (StatusCode::NOT_FOUND, "Invalid or expired playback token").into_response();
+    };
+
+    // Remove session after use (one-time token)
+    state.torrent_sessions.write().await.remove(&token);
+
+    match &session.source {
+        crate::stremio::StreamSource::DirectHttp { url } => {
+            // Forward to direct HTTP with validated headers
+            let mut req = state.http_client.get(url.clone());
+            
+            // Apply validated proxy headers if present
+            if let Some(hints) = &session.behavior_hints {
+                if let Some(proxy_h) = &hints.proxy_headers {
+                    for (name, value) in &proxy_h.request {
+                        req = req.header(name, value);
+                    }
+                }
+            }
+
+            let resp = match req.send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    return (StatusCode::BAD_GATEWAY, format!("Upstream error: {e}")).into_response();
+                }
+            };
+            
+            let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::OK);
+            let mut builder = Response::builder().status(status).header(header::CACHE_CONTROL, "no-store");
+
+            // Forward relevant headers
+            for name in [
+                header::CONTENT_TYPE,
+                header::CONTENT_LENGTH,
+                header::CONTENT_RANGE,
+                header::ACCEPT_RANGES,
+            ] {
+                if let Some(val) = resp.headers().get(&name) {
+                    builder = builder.header(name, val.clone());
+                }
+            }
+
+            let stream = resp.bytes_stream();
+            builder
+                .body(Body::from_stream(stream))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+        }
+        crate::stremio::StreamSource::Magnet { .. } |
+        crate::stremio::StreamSource::TorrentV1 { .. } |
+        crate::stremio::StreamSource::TorrentV2 { .. } => {
+            // Torrent sources handled by libtorrent engine via separate route
+            // This is a placeholder - actual torrent playback goes through libtorrent
+            (StatusCode::NOT_IMPLEMENTED, "Torrent engine playback not yet implemented").into_response()
+        }
+        crate::stremio::StreamSource::Unsupported { reason } => {
+            (StatusCode::BAD_REQUEST, format!("Unsupported stream: {}", reason)).into_response()
+        }
+    }
+}
+
+pub fn create_playback_token(
+    sessions: &Arc<tokio::sync::RwLock<HashMap<String, TorrentProxySession>>>,
+    source: StreamSource,
+    behavior_hints: Option<StreamBehaviorHints>,
+) -> String {
+    let token = uuid::Uuid::new_v4().to_string();
+    let session = TorrentProxySession {
+        token: token.clone(),
+        source,
+        behavior_hints,
+        created_at: std::time::Instant::now(),
+    };
+    sessions.blocking_write().insert(token.clone(), session);
+    token
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_create_playback_token() {
+        let sessions = Arc::new(tokio::sync::RwLock::new(HashMap::new()));
+        let token = create_playback_token(&sessions, crate::stremio::StreamSource::DirectHttp { url: "https://example.com/video.mp4".parse().unwrap() }, None);
+        assert!(!token.is_empty());
+        assert_eq!(token.len(), 36); // UUID format
+    }
 }
