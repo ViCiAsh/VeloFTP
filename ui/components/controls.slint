@@ -82,8 +82,7 @@ export component StyledToggle inherits Rectangle {
     in property <string> label: "";
     callback toggled(bool);
 
-    height: 28px;
-    min-width: row.preferred-width;
+    min-height: 28px;
     background: transparent;
 
     ta := TouchArea {
@@ -131,6 +130,8 @@ export component StyledToggle inherits Rectangle {
             font-size: 13px;
             font-weight: 500;
             vertical-alignment: center;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
         }
     }
 }
