@@ -9097,9 +9097,26 @@ fn spawn_tmdb_enrichment_task(
     let rt_bg = rt.clone();
     rt.spawn(async move {
         let storage_list = storage.clone();
-        let items = tokio::task::spawn_blocking(move || storage_list.list_media().unwrap_or_default())
-            .await
-            .unwrap_or_default();
+        // Only enrich FTP media items that are explicitly in Library or Currently Watching
+        let items = tokio::task::spawn_blocking(move || {
+            let watchlist = storage_list.list_watchlist().unwrap_or_default();
+            let watched = storage_list.list_watched().unwrap_or_default();
+            storage_list
+                .list_media()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|item| {
+                    let Some(key) = item.tmdb_key.as_deref() else {
+                        return false;
+                    };
+                    watchlist.contains(key)
+                        || watched.contains(&format!("cw:{key}"))
+                        || watched.contains(&format!("status:{key}:watching"))
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .unwrap_or_default();
 
         let last_ui = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(2)));
         let last_refresh = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(5)));
@@ -9108,59 +9125,63 @@ fn spawn_tmdb_enrichment_task(
         let h_prog = health.clone();
         let rt_prog = rt_bg.clone();
 
-        let mut count = tmdb::enrich_missing_tmdb_with_progress(
-            &storage,
-            &api_key,
-            &items,
-            &cancel,
-            move |done, total, title, updated| {
-                let should_push_text = {
-                    let mut g = last_ui.lock().unwrap_or_else(|e| e.into_inner());
-                    if done == total || g.elapsed() >= Duration::from_millis(160) {
-                        *g = Instant::now();
-                        true
-                    } else {
-                        false
-                    }
-                };
-                let should_refresh = {
-                    let mut g = last_refresh.lock().unwrap_or_else(|e| e.into_inner());
-                    if updated > 0 && g.elapsed() >= Duration::from_millis(3500) {
-                        *g = Instant::now();
-                        true
-                    } else {
-                        false
-                    }
-                };
-                if !should_push_text && !should_refresh {
-                    return;
-                }
-                let frac = if total > 0 {
-                    done as f32 / total as f32
-                } else {
-                    1.0
-                };
-                let pct = (frac * 100.0).round() as i32;
-                let msg = format!(
-                    "TMDB Posters: {done} / {total} ({pct}%) · {updated} matched · {title}"
-                );
-                let ui_w = ui_prog.clone();
-                if should_push_text {
-                    let ui_t = ui_w.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = ui_t.upgrade() {
-                            let st = ui.global::<AppState>();
-                            st.set_tmdb_progress(frac);
-                            st.set_tmdb_progress_text(msg.into());
+        let mut count = if items.is_empty() {
+            0
+        } else {
+            tmdb::enrich_missing_tmdb_with_progress(
+                &storage,
+                &api_key,
+                &items,
+                &cancel,
+                move |done, total, title, updated| {
+                    let should_push_text = {
+                        let mut g = last_ui.lock().unwrap_or_else(|e| e.into_inner());
+                        if done == total || g.elapsed() >= Duration::from_millis(160) {
+                            *g = Instant::now();
+                            true
+                        } else {
+                            false
                         }
-                    });
-                }
-                if should_refresh {
-                    refresh_ui_models_async(ui_w, st_prog.clone(), h_prog.clone(), rt_prog.clone());
-                }
-            },
-        )
-        .await;
+                    };
+                    let should_refresh = {
+                        let mut g = last_refresh.lock().unwrap_or_else(|e| e.into_inner());
+                        if updated > 0 && g.elapsed() >= Duration::from_millis(3500) {
+                            *g = Instant::now();
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if !should_push_text && !should_refresh {
+                        return;
+                    }
+                    let frac = if total > 0 {
+                        done as f32 / total as f32
+                    } else {
+                        1.0
+                    };
+                    let pct = (frac * 100.0).round() as i32;
+                    let msg = format!(
+                        "TMDB Posters: {done} / {total} ({pct}%) · {updated} matched · {title}"
+                    );
+                    let ui_w = ui_prog.clone();
+                    if should_push_text {
+                        let ui_t = ui_w.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_t.upgrade() {
+                                let st = ui.global::<AppState>();
+                                st.set_tmdb_progress(frac);
+                                st.set_tmdb_progress_text(msg.into());
+                            }
+                        });
+                    }
+                    if should_refresh {
+                        refresh_ui_models_async(ui_w, st_prog.clone(), h_prog.clone(), rt_prog.clone());
+                    }
+                },
+            )
+            .await
+        };
 
         // Also fetch missing posters, metadata, and show-level watched status for Library items
         if !cancel.load(Ordering::Relaxed) {

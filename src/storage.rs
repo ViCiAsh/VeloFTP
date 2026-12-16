@@ -1,4 +1,4 @@
-﻿use crate::models::{
+use crate::models::{
     AppSettings, CustomPlaylist, MediaItem, ServerConfig, TmdbMetadata, TorrentAddon,
     TorrentLibraryEntry, TorrentProgress, TorrentSettings, WatchHistoryEntry,
 };
@@ -26,7 +26,10 @@ const TORRENT_SETTINGS_KEY: &str = "torrent_settings";
 
 #[derive(Clone)]
 pub struct Storage {
-    db: Arc<Database>,
+    /// Stores show/movie data: indexed media paths, TMDB metadata cache, and Library snapshots (`media.redb`)
+    media_db: Arc<Database>,
+    /// Stores user data: settings, preferences, API keys, servers, plugins, watched/watchlist/history/progress (`userdata.redb`)
+    user_db: Arc<Database>,
     data_dir: PathBuf,
 }
 
@@ -46,32 +49,123 @@ impl Storage {
             .with_context(|| format!("Failed to create data dir {}", data_dir.display()))?;
         std::fs::create_dir_all(data_dir.join("posters"))?;
 
-        let db_path = data_dir.join("veloftp.redb");
-        let db = Database::create(&db_path)
-            .with_context(|| format!("Failed to open redb at {}", db_path.display()))?;
+        let legacy_path = data_dir.join("veloftp.redb");
+        let media_path = data_dir.join("media.redb");
+        let user_path = data_dir.join("userdata.redb");
+        let needs_legacy_migration =
+            legacy_path.exists() && (!media_path.exists() || !user_path.exists());
 
-        // Ensure all tables exist up front
-        let write_txn = db.begin_write()?;
+        let media_db = Database::create(&media_path)
+            .with_context(|| format!("Failed to open media redb at {}", media_path.display()))?;
+        let user_db = Database::create(&user_path)
+            .with_context(|| format!("Failed to open user redb at {}", user_path.display()))?;
+
+        // Ensure media DB tables exist up front
         {
-            let _ = write_txn.open_table(SERVERS_TABLE)?;
-            let _ = write_txn.open_table(MEDIA_TABLE)?;
-            let _ = write_txn.open_table(TMDB_TABLE)?;
-            let _ = write_txn.open_table(HISTORY_TABLE)?;
-            let _ = write_txn.open_table(SETTINGS_TABLE)?;
-            let _ = write_txn.open_table(WATCHLIST_TABLE)?;
-            let _ = write_txn.open_table(WATCHED_TABLE)?;
-            let _ = write_txn.open_table(PLAYLISTS_TABLE)?;
-            let _ = write_txn.open_table(TORRENT_ADDONS_TABLE)?;
-            let _ = write_txn.open_table(TORRENT_SETTINGS_TABLE)?;
-            let _ = write_txn.open_table(TORRENT_LIBRARY_TABLE)?;
-            let _ = write_txn.open_table(TORRENT_PROGRESS_TABLE)?;
+            let write_txn = media_db.begin_write()?;
+            {
+                let _ = write_txn.open_table(MEDIA_TABLE)?;
+                let _ = write_txn.open_table(TMDB_TABLE)?;
+                let _ = write_txn.open_table(TORRENT_LIBRARY_TABLE)?;
+            }
+            write_txn.commit()?;
         }
-        write_txn.commit()?;
+
+        // Ensure user DB tables exist up front
+        {
+            let write_txn = user_db.begin_write()?;
+            {
+                let _ = write_txn.open_table(SERVERS_TABLE)?;
+                let _ = write_txn.open_table(HISTORY_TABLE)?;
+                let _ = write_txn.open_table(SETTINGS_TABLE)?;
+                let _ = write_txn.open_table(WATCHLIST_TABLE)?;
+                let _ = write_txn.open_table(WATCHED_TABLE)?;
+                let _ = write_txn.open_table(PLAYLISTS_TABLE)?;
+                let _ = write_txn.open_table(TORRENT_ADDONS_TABLE)?;
+                let _ = write_txn.open_table(TORRENT_SETTINGS_TABLE)?;
+                let _ = write_txn.open_table(TORRENT_PROGRESS_TABLE)?;
+            }
+            write_txn.commit()?;
+        }
+
+        // One-time automatic lossless migration from legacy single veloftp.redb
+        if needs_legacy_migration {
+            if let Err(e) = Self::migrate_legacy_db(&legacy_path, &media_db, &user_db) {
+                tracing::warn!(
+                    "Legacy DB migration from {} failed: {e:#}",
+                    legacy_path.display()
+                );
+            }
+        }
 
         Ok(Self {
-            db: Arc::new(db),
+            media_db: Arc::new(media_db),
+            user_db: Arc::new(user_db),
             data_dir: data_dir.to_path_buf(),
         })
+    }
+
+    fn copy_table_if_exists(
+        legacy_read: &redb::ReadTransaction,
+        target_write: &redb::WriteTransaction,
+        table_def: TableDefinition<&str, &[u8]>,
+    ) -> Result<usize> {
+        let Ok(src) = legacy_read.open_table(table_def) else {
+            return Ok(0);
+        };
+        let mut dst = target_write.open_table(table_def)?;
+        let mut count = 0usize;
+        for entry in src.iter()? {
+            let (k, v) = entry?;
+            if dst.get(k.value())?.is_none() {
+                dst.insert(k.value(), v.value())?;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    fn migrate_legacy_db(
+        legacy_path: &Path,
+        media_db: &Database,
+        user_db: &Database,
+    ) -> Result<()> {
+        let mut media_rows = 0usize;
+        let mut user_rows = 0usize;
+        {
+            let legacy_db = Database::open(legacy_path)
+                .with_context(|| format!("Failed to open legacy DB {}", legacy_path.display()))?;
+            let read_txn = legacy_db.begin_read()?;
+
+            let media_write = media_db.begin_write()?;
+            media_rows += Self::copy_table_if_exists(&read_txn, &media_write, MEDIA_TABLE)?;
+            media_rows += Self::copy_table_if_exists(&read_txn, &media_write, TMDB_TABLE)?;
+            media_rows +=
+                Self::copy_table_if_exists(&read_txn, &media_write, TORRENT_LIBRARY_TABLE)?;
+            media_write.commit()?;
+
+            let user_write = user_db.begin_write()?;
+            user_rows += Self::copy_table_if_exists(&read_txn, &user_write, SERVERS_TABLE)?;
+            user_rows += Self::copy_table_if_exists(&read_txn, &user_write, HISTORY_TABLE)?;
+            user_rows += Self::copy_table_if_exists(&read_txn, &user_write, SETTINGS_TABLE)?;
+            user_rows += Self::copy_table_if_exists(&read_txn, &user_write, WATCHLIST_TABLE)?;
+            user_rows += Self::copy_table_if_exists(&read_txn, &user_write, WATCHED_TABLE)?;
+            user_rows += Self::copy_table_if_exists(&read_txn, &user_write, PLAYLISTS_TABLE)?;
+            user_rows += Self::copy_table_if_exists(&read_txn, &user_write, TORRENT_ADDONS_TABLE)?;
+            user_rows +=
+                Self::copy_table_if_exists(&read_txn, &user_write, TORRENT_SETTINGS_TABLE)?;
+            user_rows +=
+                Self::copy_table_if_exists(&read_txn, &user_write, TORRENT_PROGRESS_TABLE)?;
+            user_write.commit()?;
+        }
+
+        let backup_path = legacy_path.with_extension("redb.bak");
+        let _ = std::fs::rename(legacy_path, &backup_path);
+        tracing::info!(
+            "Migrated legacy veloftp.redb -> media.redb ({media_rows} rows) + userdata.redb ({user_rows} rows); backup at {}",
+            backup_path.display()
+        );
+        Ok(())
     }
 
     pub fn posters_dir(&self) -> PathBuf {
@@ -79,38 +173,45 @@ impl Storage {
     }
 
     pub fn list_servers(&self) -> Result<Vec<ServerConfig>> {
-        self.read_all(SERVERS_TABLE)
+        Self::read_all(&self.user_db, SERVERS_TABLE)
     }
 
     pub fn upsert_server(&self, server: &ServerConfig) -> Result<()> {
-        self.put_json(SERVERS_TABLE, &server.id, server)
+        Self::put_json(&self.user_db, SERVERS_TABLE, &server.id, server)
     }
 
     pub fn delete_server(&self, server_id: &str) -> Result<()> {
-        let write_txn = self.db.begin_write()?;
         {
-            let mut servers = write_txn.open_table(SERVERS_TABLE)?;
-            servers.remove(server_id)?;
-
-            let mut media = write_txn.open_table(MEDIA_TABLE)?;
-            let to_remove: Vec<String> = media
-                .iter()?
-                .filter_map(|entry| {
-                    let (k, v) = entry.ok()?;
-                    let item: MediaItem = serde_json::from_slice(v.value()).ok()?;
-                    if item.server_id == server_id {
-                        Some(k.value().to_string())
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-
-            for key in to_remove {
-                media.remove(key.as_str())?;
+            let write_txn = self.user_db.begin_write()?;
+            {
+                let mut servers = write_txn.open_table(SERVERS_TABLE)?;
+                servers.remove(server_id)?;
             }
+            write_txn.commit()?;
         }
-        write_txn.commit()?;
+        {
+            let write_txn = self.media_db.begin_write()?;
+            {
+                let mut media = write_txn.open_table(MEDIA_TABLE)?;
+                let to_remove: Vec<String> = media
+                    .iter()?
+                    .filter_map(|entry| {
+                        let (k, v) = entry.ok()?;
+                        let item: MediaItem = serde_json::from_slice(v.value()).ok()?;
+                        if item.server_id == server_id {
+                            Some(k.value().to_string())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+
+                for key in to_remove {
+                    media.remove(key.as_str())?;
+                }
+            }
+            write_txn.commit()?;
+        }
         Ok(())
     }
 
@@ -118,7 +219,7 @@ impl Storage {
         if items.is_empty() {
             return Ok(());
         }
-        let write_txn = self.db.begin_write()?;
+        let write_txn = self.media_db.begin_write()?;
         {
             let mut media = write_txn.open_table(MEDIA_TABLE)?;
             for item in items {
@@ -131,7 +232,7 @@ impl Storage {
     }
 
     pub fn replace_server_media(&self, server_id: &str, items: &[MediaItem]) -> Result<()> {
-        let write_txn = self.db.begin_write()?;
+        let write_txn = self.media_db.begin_write()?;
         {
             let mut media = write_txn.open_table(MEDIA_TABLE)?;
             let existing: Vec<String> = media
@@ -161,37 +262,37 @@ impl Storage {
     }
 
     pub fn list_media(&self) -> Result<Vec<MediaItem>> {
-        self.read_all(MEDIA_TABLE)
+        Self::read_all(&self.media_db, MEDIA_TABLE)
     }
 
     pub fn get_media(&self, id: &str) -> Result<Option<MediaItem>> {
-        self.get_json(MEDIA_TABLE, id)
+        Self::get_json(&self.media_db, MEDIA_TABLE, id)
     }
 
     pub fn get_tmdb(&self, key: &str) -> Result<Option<TmdbMetadata>> {
-        self.get_json(TMDB_TABLE, key)
+        Self::get_json(&self.media_db, TMDB_TABLE, key)
     }
 
     pub fn put_tmdb(&self, meta: &TmdbMetadata) -> Result<()> {
-        self.put_json(TMDB_TABLE, &meta.key, meta)
+        Self::put_json(&self.media_db, TMDB_TABLE, &meta.key, meta)
     }
 
     pub fn list_tmdb(&self) -> Result<Vec<TmdbMetadata>> {
-        self.read_all(TMDB_TABLE)
+        Self::read_all(&self.media_db, TMDB_TABLE)
     }
 
     pub fn record_watch(&self, entry: &WatchHistoryEntry) -> Result<()> {
-        self.put_json(HISTORY_TABLE, &entry.media_id, entry)
+        Self::put_json(&self.user_db, HISTORY_TABLE, &entry.media_id, entry)
     }
 
     pub fn list_history(&self) -> Result<Vec<WatchHistoryEntry>> {
-        let mut items: Vec<WatchHistoryEntry> = self.read_all(HISTORY_TABLE)?;
+        let mut items: Vec<WatchHistoryEntry> = Self::read_all(&self.user_db, HISTORY_TABLE)?;
         items.sort_by(|a, b| b.watched_ts.cmp(&a.watched_ts));
         Ok(items)
     }
 
     pub fn remove_history(&self, media_id: &str) -> Result<()> {
-        let write_txn = self.db.begin_write()?;
+        let write_txn = self.user_db.begin_write()?;
         {
             let mut table = write_txn.open_table(HISTORY_TABLE)?;
             table.remove(media_id)?;
@@ -201,7 +302,7 @@ impl Storage {
     }
 
     pub fn clear_history(&self) -> Result<()> {
-        let write_txn = self.db.begin_write()?;
+        let write_txn = self.user_db.begin_write()?;
         {
             let mut table = write_txn.open_table(HISTORY_TABLE)?;
             let keys: Vec<String> = table
@@ -217,27 +318,27 @@ impl Storage {
     }
 
     pub fn get_settings(&self) -> Result<AppSettings> {
-        Ok(self.get_json(SETTINGS_TABLE, SETTINGS_KEY)?.unwrap_or_default())
+        Ok(Self::get_json(&self.user_db, SETTINGS_TABLE, SETTINGS_KEY)?.unwrap_or_default())
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<()> {
-        self.put_json(SETTINGS_TABLE, SETTINGS_KEY, settings)
+        Self::put_json(&self.user_db, SETTINGS_TABLE, SETTINGS_KEY, settings)
     }
 
     pub fn list_watchlist(&self) -> Result<std::collections::HashSet<String>> {
-        self.read_keys(WATCHLIST_TABLE)
+        Self::read_keys(&self.user_db, WATCHLIST_TABLE)
     }
 
     pub fn toggle_watchlist(&self, key: &str) -> Result<bool> {
-        self.toggle_flag(WATCHLIST_TABLE, key)
+        Self::toggle_flag(&self.user_db, WATCHLIST_TABLE, key)
     }
 
     pub fn list_watched(&self) -> Result<std::collections::HashSet<String>> {
-        self.read_keys(WATCHED_TABLE)
+        Self::read_keys(&self.user_db, WATCHED_TABLE)
     }
 
     pub fn set_watched(&self, key: &str, watched: bool) -> Result<()> {
-        let write_txn = self.db.begin_write()?;
+        let write_txn = self.user_db.begin_write()?;
         {
             let mut table = write_txn.open_table(WATCHED_TABLE)?;
             if watched {
@@ -251,21 +352,21 @@ impl Storage {
     }
 
     pub fn toggle_watched(&self, key: &str) -> Result<bool> {
-        self.toggle_flag(WATCHED_TABLE, key)
+        Self::toggle_flag(&self.user_db, WATCHED_TABLE, key)
     }
 
     pub fn list_playlists(&self) -> Result<Vec<CustomPlaylist>> {
-        let mut list: Vec<CustomPlaylist> = self.read_all(PLAYLISTS_TABLE)?;
+        let mut list: Vec<CustomPlaylist> = Self::read_all(&self.user_db, PLAYLISTS_TABLE)?;
         list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
         Ok(list)
     }
 
     pub fn upsert_playlist(&self, playlist: &CustomPlaylist) -> Result<()> {
-        self.put_json(PLAYLISTS_TABLE, &playlist.id, playlist)
+        Self::put_json(&self.user_db, PLAYLISTS_TABLE, &playlist.id, playlist)
     }
 
     pub fn delete_playlist(&self, id: &str) -> Result<()> {
-        let write_txn = self.db.begin_write()?;
+        let write_txn = self.user_db.begin_write()?;
         {
             let mut table = write_txn.open_table(PLAYLISTS_TABLE)?;
             table.remove(id)?;
@@ -275,7 +376,9 @@ impl Storage {
     }
 
     pub fn toggle_playlist_item(&self, playlist_id: &str, item_key: &str) -> Result<bool> {
-        let Some(mut pl) = self.get_json::<CustomPlaylist>(PLAYLISTS_TABLE, playlist_id)? else {
+        let Some(mut pl) =
+            Self::get_json::<CustomPlaylist>(&self.user_db, PLAYLISTS_TABLE, playlist_id)?
+        else {
             return Ok(false);
         };
         let added = if let Some(pos) = pl.item_keys.iter().position(|k| k == item_key) {
@@ -295,7 +398,7 @@ impl Storage {
             .into_iter()
             .map(|s| s.id)
             .collect();
-        let write_txn = self.db.begin_write()?;
+        let write_txn = self.media_db.begin_write()?;
         let removed;
         {
             let mut media = write_txn.open_table(MEDIA_TABLE)?;
@@ -346,7 +449,7 @@ impl Storage {
                 }
             }
         }
-        let write_txn = self.db.begin_write()?;
+        let write_txn = self.media_db.begin_write()?;
         {
             let mut table = write_txn.open_table(TMDB_TABLE)?;
             let keys: Vec<String> = table
@@ -539,10 +642,10 @@ impl Storage {
     }
 
     fn read_keys(
-        &self,
+        db: &Database,
         table_def: TableDefinition<&str, &[u8]>,
     ) -> Result<std::collections::HashSet<String>> {
-        let read_txn = self.db.begin_read()?;
+        let read_txn = db.begin_read()?;
         let table = read_txn.open_table(table_def)?;
         let mut set = std::collections::HashSet::new();
         for entry in table.iter()? {
@@ -552,8 +655,12 @@ impl Storage {
         Ok(set)
     }
 
-    fn toggle_flag(&self, table_def: TableDefinition<&str, &[u8]>, key: &str) -> Result<bool> {
-        let write_txn = self.db.begin_write()?;
+    fn toggle_flag(
+        db: &Database,
+        table_def: TableDefinition<&str, &[u8]>,
+        key: &str,
+    ) -> Result<bool> {
+        let write_txn = db.begin_write()?;
         let now_present = {
             let mut table = write_txn.open_table(table_def)?;
             let exists = table.get(key)?.is_some();
@@ -570,13 +677,13 @@ impl Storage {
     }
 
     fn put_json<T: Serialize>(
-        &self,
+        db: &Database,
         table_def: TableDefinition<&str, &[u8]>,
         key: &str,
         value: &T,
     ) -> Result<()> {
         let bytes = serde_json::to_vec(value)?;
-        let write_txn = self.db.begin_write()?;
+        let write_txn = db.begin_write()?;
         {
             let mut table = write_txn.open_table(table_def)?;
             table.insert(key, bytes.as_slice())?;
@@ -586,11 +693,11 @@ impl Storage {
     }
 
     fn get_json<T: DeserializeOwned>(
-        &self,
+        db: &Database,
         table_def: TableDefinition<&str, &[u8]>,
         key: &str,
     ) -> Result<Option<T>> {
-        let read_txn = self.db.begin_read()?;
+        let read_txn = db.begin_read()?;
         let table = read_txn.open_table(table_def)?;
         match table.get(key)? {
             Some(bytes) => Ok(Some(serde_json::from_slice(bytes.value())?)),
@@ -599,10 +706,10 @@ impl Storage {
     }
 
     fn read_all<T: DeserializeOwned>(
-        &self,
+        db: &Database,
         table_def: TableDefinition<&str, &[u8]>,
     ) -> Result<Vec<T>> {
-        let read_txn = self.db.begin_read()?;
+        let read_txn = db.begin_read()?;
         let table = read_txn.open_table(table_def)?;
         let mut out = Vec::new();
         for entry in table.iter()? {
@@ -616,19 +723,19 @@ impl Storage {
     }
 
     pub fn list_torrent_addons(&self) -> Result<Vec<TorrentAddon>> {
-        self.read_all(TORRENT_ADDONS_TABLE)
+        Self::read_all(&self.user_db, TORRENT_ADDONS_TABLE)
     }
 
     pub fn get_torrent_addon(&self, id: &str) -> Result<Option<TorrentAddon>> {
-        self.get_json(TORRENT_ADDONS_TABLE, id)
+        Self::get_json(&self.user_db, TORRENT_ADDONS_TABLE, id)
     }
 
     pub fn upsert_torrent_addon(&self, addon: &TorrentAddon) -> Result<()> {
-        self.put_json(TORRENT_ADDONS_TABLE, &addon.id, addon)
+        Self::put_json(&self.user_db, TORRENT_ADDONS_TABLE, &addon.id, addon)
     }
 
     pub fn delete_torrent_addon(&self, id: &str) -> Result<()> {
-        let write_txn = self.db.begin_write()?;
+        let write_txn = self.user_db.begin_write()?;
         {
             let mut table = write_txn.open_table(TORRENT_ADDONS_TABLE)?;
             table.remove(id)?;
@@ -639,7 +746,7 @@ impl Storage {
 
     #[allow(dead_code)]
     pub fn get_torrent_settings(&self) -> Result<TorrentSettings> {
-        self.get_json(TORRENT_SETTINGS_TABLE, TORRENT_SETTINGS_KEY)
+        Self::get_json(&self.user_db, TORRENT_SETTINGS_TABLE, TORRENT_SETTINGS_KEY)
             .map(|opt| opt.unwrap_or(TorrentSettings {
                 p2p_warning_acknowledged: false,
             }))
@@ -647,23 +754,23 @@ impl Storage {
 
     #[allow(dead_code)]
     pub fn save_torrent_settings(&self, settings: &TorrentSettings) -> Result<()> {
-        self.put_json(TORRENT_SETTINGS_TABLE, TORRENT_SETTINGS_KEY, settings)
+        Self::put_json(&self.user_db, TORRENT_SETTINGS_TABLE, TORRENT_SETTINGS_KEY, settings)
     }
 
     pub fn list_torrent_library(&self) -> Result<Vec<TorrentLibraryEntry>> {
-        self.read_all(TORRENT_LIBRARY_TABLE)
+        Self::read_all(&self.media_db, TORRENT_LIBRARY_TABLE)
     }
 
     pub fn get_torrent_library_entry(&self, key: &str) -> Result<Option<TorrentLibraryEntry>> {
-        self.get_json(TORRENT_LIBRARY_TABLE, key)
+        Self::get_json(&self.media_db, TORRENT_LIBRARY_TABLE, key)
     }
 
     pub fn upsert_torrent_library_entry(&self, entry: &TorrentLibraryEntry) -> Result<()> {
-        self.put_json(TORRENT_LIBRARY_TABLE, &entry.key, entry)
+        Self::put_json(&self.media_db, TORRENT_LIBRARY_TABLE, &entry.key, entry)
     }
 
     pub fn delete_torrent_library_entry(&self, key: &str) -> Result<()> {
-        let write_txn = self.db.begin_write()?;
+        let write_txn = self.media_db.begin_write()?;
         {
             let mut table = write_txn.open_table(TORRENT_LIBRARY_TABLE)?;
             table.remove(key)?;
@@ -674,21 +781,21 @@ impl Storage {
 
     #[allow(dead_code)]
     pub fn list_torrent_progress(&self) -> Result<Vec<TorrentProgress>> {
-        self.read_all(TORRENT_PROGRESS_TABLE)
+        Self::read_all(&self.user_db, TORRENT_PROGRESS_TABLE)
     }
 
     #[allow(dead_code)]
     pub fn get_torrent_progress(&self, key: &str) -> Result<Option<TorrentProgress>> {
-        self.get_json(TORRENT_PROGRESS_TABLE, key)
+        Self::get_json(&self.user_db, TORRENT_PROGRESS_TABLE, key)
     }
 
     pub fn upsert_torrent_progress(&self, progress: &TorrentProgress) -> Result<()> {
-        self.put_json(TORRENT_PROGRESS_TABLE, &progress.key, progress)
+        Self::put_json(&self.user_db, TORRENT_PROGRESS_TABLE, &progress.key, progress)
     }
 
     #[allow(dead_code)]
     pub fn delete_torrent_progress(&self, key: &str) -> Result<()> {
-        let write_txn = self.db.begin_write()?;
+        let write_txn = self.user_db.begin_write()?;
         {
             let mut table = write_txn.open_table(TORRENT_PROGRESS_TABLE)?;
             table.remove(key)?;
@@ -699,7 +806,7 @@ impl Storage {
 
     pub fn delete_torrent_progress_for_title(&self, tmdb_id: u64, media_type: &str) -> Result<()> {
         let prefix = format!("{}:{}", media_type, tmdb_id);
-        let write_txn = self.db.begin_write()?;
+        let write_txn = self.user_db.begin_write()?;
         {
             let mut table = write_txn.open_table(TORRENT_PROGRESS_TABLE)?;
             let to_remove: Vec<String> = table
@@ -964,6 +1071,95 @@ mod torrent_storage_tests {
         assert!(storage.get_torrent_progress("movie:12345").unwrap().is_some());
 
         // Cleanup
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_split_databases_isolation_and_legacy_migration() {
+        let temp_dir = std::env::temp_dir().join("test_split_dbs_migration");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        // 1. Seed a legacy single veloftp.redb with both user data and media data
+        {
+            let legacy_path = temp_dir.join("veloftp.redb");
+            let db = Database::create(&legacy_path).unwrap();
+            let write_txn = db.begin_write().unwrap();
+            {
+                let mut settings_tbl = write_txn.open_table(SETTINGS_TABLE).unwrap();
+                let mut s = AppSettings::default();
+                s.tmdb_api_key = "test-tmdb-key-123".to_string();
+                s.trakt_client_id = "test-trakt-id".to_string();
+                let bytes = serde_json::to_vec(&s).unwrap();
+                settings_tbl.insert(SETTINGS_KEY, bytes.as_slice()).unwrap();
+
+                let mut addons_tbl = write_txn.open_table(TORRENT_ADDONS_TABLE).unwrap();
+                let addon = TorrentAddon {
+                    id: "addon-1".to_string(),
+                    manifest_url: "https://example.com/manifest.json".to_string(),
+                    manifest_json: "{}".to_string(),
+                    enabled: true,
+                    installed_ts: 100,
+                    updated_ts: 100,
+                };
+                let addon_bytes = serde_json::to_vec(&addon).unwrap();
+                addons_tbl.insert("addon-1", addon_bytes.as_slice()).unwrap();
+
+                let mut lib_tbl = write_txn.open_table(TORRENT_LIBRARY_TABLE).unwrap();
+                let entry = TorrentLibraryEntry {
+                    key: "movie:999".to_string(),
+                    tmdb_id: 999,
+                    imdb_id: Some("tt0000999".to_string()),
+                    media_type: "movie".to_string(),
+                    title: "Migrated Movie".to_string(),
+                    overview: "Overview".to_string(),
+                    poster_path: None,
+                    backdrop_path: None,
+                    release_year: Some("2025".to_string()),
+                    rating: Some(8.0),
+                    seasons: vec![],
+                    added_ts: 100,
+                    refreshed_ts: 100,
+                };
+                let lib_bytes = serde_json::to_vec(&entry).unwrap();
+                lib_tbl.insert("movie:999", lib_bytes.as_slice()).unwrap();
+            }
+            write_txn.commit().unwrap();
+        }
+
+        // 2. Open with new Storage -> should create media.redb + userdata.redb and migrate + backup legacy
+        {
+            let storage = Storage::open_in(&temp_dir).unwrap();
+            assert!(temp_dir.join("media.redb").exists());
+            assert!(temp_dir.join("userdata.redb").exists());
+            assert!(temp_dir.join("veloftp.redb.bak").exists());
+            assert!(!temp_dir.join("veloftp.redb").exists());
+
+            let settings = storage.get_settings().unwrap();
+            assert_eq!(settings.tmdb_api_key, "test-tmdb-key-123");
+            assert_eq!(settings.trakt_client_id, "test-trakt-id");
+            assert_eq!(storage.list_torrent_addons().unwrap().len(), 1);
+            assert_eq!(
+                storage
+                    .get_torrent_library_entry("movie:999")
+                    .unwrap()
+                    .unwrap()
+                    .title,
+                "Migrated Movie"
+            );
+        }
+
+        // 3. Delete media.redb completely -> user settings, API keys, and plugins MUST remain intact
+        std::fs::remove_file(temp_dir.join("media.redb")).unwrap();
+        {
+            let storage = Storage::open_in(&temp_dir).unwrap();
+            assert!(storage.get_torrent_library_entry("movie:999").unwrap().is_none());
+            let settings = storage.get_settings().unwrap();
+            assert_eq!(settings.tmdb_api_key, "test-tmdb-key-123");
+            assert_eq!(settings.trakt_client_id, "test-trakt-id");
+            assert_eq!(storage.list_torrent_addons().unwrap().len(), 1);
+        }
+
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
