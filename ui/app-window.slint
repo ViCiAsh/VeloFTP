@@ -486,6 +486,50 @@ export component AppWindow inherits Window {
                     AppState.shortcuts-modal-open = false;
                     return accept;
                 }
+                if AppState.airing-calendar-open {
+                    AppState.airing-calendar-open = false;
+                    return accept;
+                }
+                if AppState.p2p-warning-open {
+                    AppState.p2p-warning-open = false;
+                    return accept;
+                }
+                if AppState.magnet-modal-open {
+                    AppState.magnet-modal-open = false;
+                    return accept;
+                }
+                if AppState.stream-picker-open {
+                    AppState.stream-picker-open = false;
+                    return accept;
+                }
+                if AppState.external-picker.open {
+                    Actions.close-external-picker();
+                    return accept;
+                }
+                if AppState.torrent-remove-confirm-open {
+                    AppState.torrent-remove-confirm-open = false;
+                    return accept;
+                }
+                if AppState.addon-remove-confirm-open {
+                    AppState.addon-remove-confirm-open = false;
+                    return accept;
+                }
+                if AppState.addon-install-open {
+                    AppState.addon-install-open = false;
+                    return accept;
+                }
+                if AppState.adult-gate-open {
+                    AppState.adult-gate-open = false;
+                    return accept;
+                }
+                if AppState.torrent-detail.open {
+                    Actions.close-torrent-detail();
+                    return accept;
+                }
+                if AppState.detail.open {
+                    Actions.close-detail();
+                    return accept;
+                }
             }
             reject
         }
