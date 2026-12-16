@@ -3190,18 +3190,150 @@ fn main() -> Result<(), Box<dyn Error>> {
         let storage_c = storage.clone();
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
+        let rt_c = rt.clone();
         actions.on_play_media(move |media_id| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let id = media_id.to_string();
 
-            // Resume Torrent item from Continue Watching shelf
+            // Resume Torrent item from Continue Watching shelf -> directly open episode/movie Stream Picker
             if let Some(rest) = id.strip_prefix("torrent-cw:") {
                 let parts: Vec<&str> = rest.split(':').collect();
                 if parts.len() >= 2 {
-                    if let Ok(tmdb_id) = parts[1].parse::<i32>() {
+                    if let Ok(tmdb_id) = parts[1].parse::<u64>() {
                         let media_type = parts[0].to_string();
-                        ui.global::<Actions>()
-                            .invoke_open_torrent_detail(tmdb_id, media_type.into());
+                        let is_series = media_type == "tv";
+                        let season = parts.get(2).and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
+                        let episode = parts.get(3).and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
+                        let lib_key = format!("{media_type}:{tmdb_id}");
+                        let stream_type = if is_series { "series" } else { "movie" };
+
+                        let entry_opt = storage_c
+                            .get_torrent_library_entry(&lib_key)
+                            .ok()
+                            .flatten();
+                        // Also grab the display title from history_list as immediate fallback
+                        let hist_title = {
+                            let hlist = ui.global::<AppState>().get_history_list();
+                            let mut found = String::new();
+                            for i in 0..hlist.row_count() {
+                                if let Some(h) = hlist.row_data(i) {
+                                    if h.media_id.as_str() == id.as_str() {
+                                        found = h.title.to_string();
+                                        break;
+                                    }
+                                }
+                            }
+                            found
+                        };
+
+                        let base_title = entry_opt
+                            .as_ref()
+                            .map(|e| e.title.clone())
+                            .filter(|t| !t.is_empty())
+                            .unwrap_or_else(|| {
+                                hist_title
+                                    .split(" · S")
+                                    .next()
+                                    .unwrap_or(&hist_title)
+                                    .trim()
+                                    .to_string()
+                            });
+                        let display_title = if is_series && season > 0 && episode > 0 {
+                            format!("{base_title} · S{season}E{episode}")
+                        } else if !base_title.is_empty() {
+                            base_title.clone()
+                        } else {
+                            hist_title.clone()
+                        };
+
+                        let known_imdb = entry_opt
+                            .as_ref()
+                            .and_then(|e| e.imdb_id.clone())
+                            .filter(|s| s.starts_with("tt"));
+
+                        if let Some(imdb) = known_imdb {
+                            let imdb_for_picker = if is_series && season > 0 && episode > 0 {
+                                format!("{imdb}:{season}:{episode}")
+                            } else {
+                                imdb.clone()
+                            };
+                            // Silently seed torrent_detail metadata (closed) so in-player episode drawer works
+                            let mut td = ui.global::<AppState>().get_torrent_detail();
+                            td.tmdb_id = tmdb_id as i32;
+                            td.is_series = is_series;
+                            td.imdb_id = imdb.into();
+                            td.title = base_title.into();
+                            if season > 0 {
+                                td.selected_season = season;
+                            }
+                            ui.global::<AppState>().set_torrent_detail(td);
+
+                            ui.global::<Actions>().invoke_open_stream_picker(
+                                lib_key.into(),
+                                imdb_for_picker.into(),
+                                display_title.into(),
+                                stream_type.into(),
+                            );
+                            return;
+                        }
+
+                        // IMDb ID not cached locally yet: resolve from TMDB and open Stream Picker directly
+                        ui.global::<AppState>()
+                            .set_status_banner("Loading episode streams...".into());
+                        let ui_w = ui_weak.clone();
+                        let storage_bg = storage_c.clone();
+                        rt_c.spawn(async move {
+                            let api_key = storage_bg
+                                .get_settings()
+                                .ok()
+                                .map(|s| s.tmdb_api_key)
+                                .unwrap_or_default();
+                            let imdb_opt = if api_key.trim().is_empty() {
+                                None
+                            } else if is_series {
+                                tmdb::get_series_external_ids(&api_key, tmdb_id)
+                                    .await
+                                    .ok()
+                                    .and_then(|(imdb, _)| imdb)
+                            } else {
+                                tmdb::get_movie_imdb_id(&api_key, tmdb_id)
+                                    .await
+                                    .ok()
+                                    .flatten()
+                            };
+                            let imdb_for_picker = match imdb_opt.clone().filter(|s| s.starts_with("tt")) {
+                                Some(imdb) if is_series && season > 0 && episode > 0 => {
+                                    format!("{imdb}:{season}:{episode}")
+                                }
+                                Some(imdb) => imdb,
+                                None if is_series && season > 0 && episode > 0 => {
+                                    format!(":{season}:{episode}")
+                                }
+                                None => String::new(),
+                            };
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = ui_w.upgrade() {
+                                    let mut td = ui.global::<AppState>().get_torrent_detail();
+                                    td.tmdb_id = tmdb_id as i32;
+                                    td.is_series = is_series;
+                                    if let Some(imdb) = imdb_opt {
+                                        td.imdb_id = imdb.into();
+                                    }
+                                    td.title = base_title.into();
+                                    if season > 0 {
+                                        td.selected_season = season;
+                                    }
+                                    ui.global::<AppState>().set_torrent_detail(td);
+
+                                    ui.global::<Actions>().invoke_open_stream_picker(
+                                        lib_key.into(),
+                                        imdb_for_picker.into(),
+                                        display_title.into(),
+                                        stream_type.into(),
+                                    );
+                                }
+                            });
+                        });
                         return;
                     }
                 }

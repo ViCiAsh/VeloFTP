@@ -59,7 +59,7 @@ export component TorrentDetailModal inherits Rectangle {
             }
         }
 
-        ScrollView {
+        detail-sv := ScrollView {
             x: 0px;
             y: 0px;
             width: 100%;
@@ -201,10 +201,10 @@ export component TorrentDetailModal inherits Rectangle {
                             }
 
                             AppButton {
-                                label: AppState.torrent-detail.in-currently-watching ? "Currently Watching" : "+ Currently Watching";
+                                label: AppState.torrent-detail.in-currently-watching ? "✓ Currently Watching" : "+ Currently Watching";
                                 icon: @image-url("../assets/icons/play.svg");
                                 has-icon: true;
-                                variant: AppState.torrent-detail.in-currently-watching ? "secondary" : "ghost";
+                                variant: AppState.torrent-detail.in-currently-watching ? "primary" : "secondary";
                                 btn-height: 38px;
                                 clicked => {
                                     Actions.toggle-currently-watching(
@@ -554,6 +554,73 @@ export component TorrentDetailModal inherits Rectangle {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Floating Scroll Top / Scroll Bottom Arrows for Episode Navigation
+        if AppState.torrent-detail.is-series && AppState.torrent-detail.episodes.length > 0 : VerticalLayout {
+            x: parent.width - 54px;
+            y: parent.height - 104px;
+            width: 40px;
+            height: 88px;
+            spacing: 8px;
+
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: top-ta.has-hover ? Theme.accent : Theme.surface-elevated;
+                border-width: 1px;
+                border-color: top-ta.has-hover ? Theme.accent : Theme.border;
+                drop-shadow-blur: 10px;
+                drop-shadow-color: #00000080;
+
+                animate background { duration: Theme.dur-fast; easing: ease-out; }
+
+                top-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        detail-sv.content-y = 0px;
+                    }
+                }
+
+                Text {
+                    text: "↑";
+                    color: top-ta.has-hover ? Theme.bg : Theme.text-primary;
+                    font-size: 18px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: bot-ta.has-hover ? Theme.accent : Theme.surface-elevated;
+                border-width: 1px;
+                border-color: bot-ta.has-hover ? Theme.accent : Theme.border;
+                drop-shadow-blur: 10px;
+                drop-shadow-color: #00000080;
+
+                animate background { duration: Theme.dur-fast; easing: ease-out; }
+
+                bot-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        detail-sv.content-y = Math.min(0px, detail-sv.visible-height - detail-sv.content-height);
+                    }
+                }
+
+                Text {
+                    text: "↓";
+                    color: bot-ta.has-hover ? Theme.bg : Theme.text-primary;
+                    font-size: 18px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
             }
         }
