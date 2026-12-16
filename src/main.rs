@@ -10635,11 +10635,15 @@ fn apply_computed_ui_snapshot(
                 } else {
                     0.0
                 };
+                let thumb_path = resolve_history_thumbnail(storage, &h.media_id);
+                let (thumbnail, has_thumbnail) = load_image(thumb_path.as_deref());
                 HistoryItemData {
                     media_id: h.media_id.into(),
                     title: h.title.into(),
                     subtitle: h.subtitle.into(),
                     progress,
+                    has_thumbnail,
+                    thumbnail,
                 }
             })
             .collect();
@@ -12045,13 +12049,24 @@ async fn fetch_season_episodes_from_tmdb(
             .unwrap_or((0.0, false));
         let is_unreleased = is_date_unreleased(ep.air_date.as_deref());
         let still_local = if let Some(sp) = ep.still_path.as_deref() {
-            if let Some(cached) = cached_tmdb_local_path(&posters_dir, "w300", Some(sp)) {
+            let local = if let Some(cached) = cached_tmdb_local_path(&posters_dir, "w300", Some(sp))
+            {
                 Some(cached)
             } else if idx < 12 {
                 tmdb::cache_tmdb_image(client, &posters_dir, "w300", sp).await
             } else {
                 None
+            };
+            if let Some(ref lp) = local {
+                let ep_alias = posters_dir.join(format!(
+                    "ep_still_{}_s{}_e{}.jpg",
+                    tmdb_id, ep.season_number, ep.episode_number
+                ));
+                if !ep_alias.exists() {
+                    let _ = std::fs::copy(lp, &ep_alias);
+                }
             }
+            local
         } else {
             None
         };
@@ -12507,6 +12522,64 @@ fn start_torrent_builtin_playback(
             watched_ts: now_unix_ts(),
         });
         refresh_history(ui, storage);
+
+        // Ensure the exact episode still is cached for Continue Watching (even for episodes > 12 like S1E151)
+        if parts.len() == 4 && parts[0] == "tv" {
+            let tid_s = parts[1].to_string();
+            let s_s = parts[2].to_string();
+            let e_s = parts[3].to_string();
+            let ep_alias = storage
+                .posters_dir()
+                .join(format!("ep_still_{tid_s}_s{s_s}_e{e_s}.jpg"));
+            if !ep_alias.exists() {
+                let tmdb_key = storage
+                    .get_settings()
+                    .map(|s| s.tmdb_api_key)
+                    .unwrap_or_default();
+                if !tmdb_key.trim().is_empty() {
+                    let st_bg = storage.clone();
+                    let ui_w_still = ui_weak.clone();
+                    rt.spawn(async move {
+                        let Ok(client) = reqwest::Client::builder()
+                            .timeout(Duration::from_secs(10))
+                            .build()
+                        else {
+                            return;
+                        };
+                        let url = format!(
+                            "https://api.themoviedb.org/3/tv/{tid_s}/season/{s_s}/episode/{e_s}"
+                        );
+                        let Ok(resp) = tmdb::send_tmdb_get(&client, &url, &tmdb_key).await else {
+                            return;
+                        };
+                        if !resp.status().is_success() {
+                            return;
+                        }
+                        #[derive(serde::Deserialize)]
+                        struct EpStillResp {
+                            #[serde(default)]
+                            still_path: Option<String>,
+                        }
+                        let Ok(ep_resp) = resp.json::<EpStillResp>().await else {
+                            return;
+                        };
+                        if let Some(sp) = ep_resp.still_path.as_deref() {
+                            let posters_dir = st_bg.posters_dir();
+                            if let Some(local) =
+                                tmdb::cache_tmdb_image(&client, &posters_dir, "w300", sp).await
+                            {
+                                let _ = std::fs::copy(&local, &ep_alias);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(ui) = ui_w_still.upgrade() {
+                                        refresh_history(&ui, &st_bg);
+                                    }
+                                });
+                            }
+                        }
+                    });
+                }
+            }
+        }
     }
 
     // Start Trakt scrobble for Torrent movie or episode
@@ -13065,16 +13138,106 @@ fn refresh_history(ui: &AppWindow, storage: &Storage) {
             } else {
                 h.subtitle
             };
+            let thumb_path = resolve_history_thumbnail(storage, &h.media_id);
+            let (thumbnail, has_thumbnail) = load_image(thumb_path.as_deref());
             HistoryItemData {
                 media_id: h.media_id.into(),
                 title: h.title.into(),
                 subtitle: sub.into(),
                 progress,
+                has_thumbnail,
+                thumbnail,
             }
         })
         .collect();
     ui.global::<AppState>()
         .set_history_list(ModelRc::new(VecModel::from(hist)));
+}
+
+fn resolve_history_thumbnail(storage: &Storage, media_id: &str) -> Option<String> {
+    let posters_dir = storage.posters_dir();
+
+    if let Some(tkey) = media_id.strip_prefix("torrent-cw:") {
+        let parts: Vec<&str> = tkey.split(':').collect();
+        if parts.len() == 4 && parts[0] == "tv" {
+            let tid = parts[1];
+            let s = parts[2];
+            let e = parts[3];
+            let ep_still = posters_dir.join(format!("ep_still_{tid}_s{s}_e{e}.jpg"));
+            if ep_still.exists() {
+                return Some(ep_still.to_string_lossy().to_string());
+            }
+            let lib_key = format!("tv:{tid}");
+            if let Ok(Some(entry)) = storage.get_torrent_library_entry(&lib_key) {
+                if let Some(p) = cached_tmdb_local_path(&posters_dir, "w780", entry.backdrop_path.as_deref()) {
+                    return Some(p);
+                }
+                if let Some(p) = cached_tmdb_local_path(&posters_dir, "w342", entry.poster_path.as_deref()) {
+                    return Some(p);
+                }
+            }
+            if let Ok(tid_num) = tid.parse::<u64>() {
+                if let Ok(all_tmdb) = storage.list_tmdb() {
+                    if let Some(meta) = all_tmdb.into_iter().find(|m| m.tmdb_id == tid_num) {
+                        if let Some(p) = meta.backdrop_local_path.filter(|p| std::path::Path::new(p).exists()) {
+                            return Some(p);
+                        }
+                        if let Some(p) = meta.poster_local_path.filter(|p| std::path::Path::new(p).exists()) {
+                            return Some(p);
+                        }
+                    }
+                }
+            }
+        } else if parts.len() == 2 && parts[0] == "movie" {
+            let tid = parts[1];
+            let lib_key = format!("movie:{tid}");
+            if let Ok(Some(entry)) = storage.get_torrent_library_entry(&lib_key) {
+                if let Some(p) = cached_tmdb_local_path(&posters_dir, "w780", entry.backdrop_path.as_deref()) {
+                    return Some(p);
+                }
+                if let Some(p) = cached_tmdb_local_path(&posters_dir, "w342", entry.poster_path.as_deref()) {
+                    return Some(p);
+                }
+            }
+            if let Ok(tid_num) = tid.parse::<u64>() {
+                if let Ok(all_tmdb) = storage.list_tmdb() {
+                    if let Some(meta) = all_tmdb.into_iter().find(|m| m.tmdb_id == tid_num) {
+                        if let Some(p) = meta.backdrop_local_path.filter(|p| std::path::Path::new(p).exists()) {
+                            return Some(p);
+                        }
+                        if let Some(p) = meta.poster_local_path.filter(|p| std::path::Path::new(p).exists()) {
+                            return Some(p);
+                        }
+                    }
+                }
+            }
+        }
+        return None;
+    }
+
+    // FTP / Local Folder item
+    if let Ok(Some(item)) = storage.get_media(media_id) {
+        if let Some(ref tk) = item.tmdb_key {
+            if let Ok(Some(meta)) = storage.get_tmdb(tk) {
+                if let (Some(s), Some(e)) = (item.season, item.episode) {
+                    if meta.tmdb_id > 0 {
+                        let ep_still =
+                            posters_dir.join(format!("ep_still_{}_s{}_e{}.jpg", meta.tmdb_id, s, e));
+                        if ep_still.exists() {
+                            return Some(ep_still.to_string_lossy().to_string());
+                        }
+                    }
+                }
+                if let Some(p) = meta.backdrop_local_path.filter(|p| std::path::Path::new(p).exists()) {
+                    return Some(p);
+                }
+                if let Some(p) = meta.poster_local_path.filter(|p| std::path::Path::new(p).exists()) {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn detect_os_reduced_motion() -> bool {

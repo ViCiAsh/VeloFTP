@@ -1030,27 +1030,74 @@ export component AppWindow inherits Window {
                             spacing: 12px;
 
                             for h in AppState.history-list : Rectangle {
-                                width: 236px;
-                                height: 64px;
+                                width: 256px;
+                                height: 144px;
                                 border-radius: Theme.radius-md;
                                 background: h-ta.has-hover ? Theme.surface-hover : Theme.surface;
+                                border-width: 1px;
+                                border-color: h-ta.has-hover ? Theme.accent : Theme.border;
                                 clip: true;
+
+                                animate border-color { duration: Theme.dur-fast; easing: ease-out; }
+
+                                if h.has-thumbnail : Image {
+                                    source: h.thumbnail;
+                                    width: 100%;
+                                    height: 100%;
+                                    image-fit: cover;
+                                }
+
+                                // Dark bottom gradient scrim so title & subtitle stay legible over any artwork
+                                Rectangle {
+                                    x: 0px;
+                                    y: 0px;
+                                    width: 100%;
+                                    height: 100%;
+                                    background: h.has-thumbnail
+                                        ? @linear-gradient(180deg, #00000020 0%, #00000055 48%, #000000E8 100%)
+                                        : transparent;
+                                }
 
                                 h-ta := TouchArea {
                                     mouse-cursor: pointer;
                                     clicked => { Actions.play-media(h.media-id); }
                                 }
 
+                                // Centered Play circle on hover
+                                if h-ta.has-hover : Rectangle {
+                                    x: (parent.width - 42px) / 2;
+                                    y: (parent.height - 58px) / 2;
+                                    width: 42px;
+                                    height: 42px;
+                                    border-radius: 21px;
+                                    background: Theme.accent;
+
+                                    Image {
+                                        source: @image-url("assets/icons/play.svg");
+                                        width: 18px;
+                                        height: 18px;
+                                        x: 13px;
+                                        y: 12px;
+                                        colorize: Theme.bg;
+                                    }
+                                }
+
                                 VerticalLayout {
-                                    padding: 12px;
-                                    padding-right: 32px;
-                                    spacing: 3px;
+                                    x: 0px;
+                                    y: parent.height - 54px;
+                                    width: parent.width;
+                                    height: 50px;
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    padding-bottom: 6px;
+                                    alignment: end;
+                                    spacing: 2px;
 
                                     Text {
                                         text: h.title;
-                                        color: Theme.text-primary;
+                                        color: h.has-thumbnail ? #FFFFFF : Theme.text-primary;
                                         font-size: 13px;
-                                        font-weight: 600;
+                                        font-weight: 700;
                                         overflow: elide;
                                     }
 
@@ -1070,8 +1117,9 @@ export component AppWindow inherits Window {
 
                                         Text {
                                             text: h.subtitle;
-                                            color: Theme.text-secondary;
+                                            color: h.has-thumbnail ? #E5E7EB : Theme.text-secondary;
                                             font-size: 11px;
+                                            font-weight: 500;
                                             overflow: elide;
                                         }
                                     }
@@ -1079,12 +1127,12 @@ export component AppWindow inherits Window {
 
                                 // Subtle Remove from Continue Watching button
                                 Rectangle {
-                                    x: parent.width - 26px;
+                                    x: parent.width - 28px;
                                     y: 8px;
-                                    width: 20px;
-                                    height: 20px;
-                                    border-radius: 10px;
-                                    background: h-rm.has-hover ? Theme.danger.with-alpha(0.25) : transparent;
+                                    width: 22px;
+                                    height: 22px;
+                                    border-radius: 11px;
+                                    background: h-rm.has-hover ? Theme.danger.with-alpha(0.35) : #00000080;
 
                                     h-rm := TouchArea {
                                         mouse-cursor: pointer;
@@ -1095,7 +1143,9 @@ export component AppWindow inherits Window {
                                         source: @image-url("assets/icons/close.svg");
                                         width: 11px;
                                         height: 11px;
-                                        colorize: h-rm.has-hover ? Theme.danger : Theme.text-muted;
+                                        x: 5.5px;
+                                        y: 5.5px;
+                                        colorize: h-rm.has-hover ? #FFFFFF : #D1D5DB;
                                     }
                                 }
 
