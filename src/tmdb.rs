@@ -791,6 +791,16 @@ mod torrent_search_tests {
 // T09: TMDB title and episode provider
 
 #[derive(Debug, Clone)]
+pub struct TmdbRecommendation {
+    pub tmdb_id: u64,
+    pub media_type: String,
+    pub title: String,
+    pub year: String,
+    pub rating: String,
+    pub poster_path: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct TmdbMovieDetails {
     pub tmdb_id: u64,
@@ -803,6 +813,8 @@ pub struct TmdbMovieDetails {
     pub backdrop_path: Option<String>,
     pub original_language: Option<String>,
     pub genres: Vec<String>,
+    pub trailer_url: Option<String>,
+    pub recommendations: Vec<TmdbRecommendation>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -834,6 +846,8 @@ pub struct TmdbSeriesDetails {
     pub number_of_episodes: u32,
     pub last_episode_to_air: Option<TmdbLastEpisode>,
     pub next_episode_to_air: Option<TmdbLastEpisode>,
+    pub trailer_url: Option<String>,
+    pub recommendations: Vec<TmdbRecommendation>,
 }
 
 #[derive(Debug, Clone)]
@@ -929,12 +943,47 @@ pub async fn get_movie_details(
         .timeout(std::time::Duration::from_secs(12))
         .build()?;
 
-    let url = format!("{TMDB_API_BASE}/movie/{tmdb_id}?append_to_response=external_ids");
+    let url = format!("{TMDB_API_BASE}/movie/{tmdb_id}?append_to_response=external_ids,videos,recommendations");
     let resp = send_tmdb_get(&client, &url, api_key).await?;
     if !resp.status().is_success() {
         return Err(anyhow::anyhow!("TMDB movie details HTTP {}", resp.status()));
     }
 
+    #[derive(Deserialize)]
+    struct VideoObj {
+        #[serde(default)]
+        key: String,
+        #[serde(default)]
+        site: String,
+        #[serde(default, rename = "type")]
+        kind: String,
+    }
+    #[derive(Deserialize)]
+    struct VideosWrap {
+        #[serde(default)]
+        results: Vec<VideoObj>,
+    }
+    #[derive(Deserialize)]
+    struct RecObj {
+        id: u64,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        release_date: Option<String>,
+        #[serde(default)]
+        first_air_date: Option<String>,
+        #[serde(default)]
+        vote_average: Option<f32>,
+        #[serde(default)]
+        poster_path: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct RecsWrap {
+        #[serde(default)]
+        results: Vec<RecObj>,
+    }
     #[derive(Deserialize)]
     struct MovieDetailResp {
         id: u64,
@@ -955,6 +1004,10 @@ pub async fn get_movie_details(
         genres: Vec<GenreObj>,
         #[serde(default)]
         external_ids: Option<ExternalIds>,
+        #[serde(default)]
+        videos: Option<VideosWrap>,
+        #[serde(default)]
+        recommendations: Option<RecsWrap>,
     }
 
     #[derive(Deserialize)]
@@ -964,6 +1017,44 @@ pub async fn get_movie_details(
 
     let det: MovieDetailResp = resp.json().await?;
     let imdb_id = det.external_ids.and_then(|e| e.imdb_id);
+    let trailer_url = det.videos.and_then(|v| {
+        v.results
+            .iter()
+            .find(|x| x.site.eq_ignore_ascii_case("YouTube") && x.kind.eq_ignore_ascii_case("Trailer"))
+            .or_else(|| v.results.iter().find(|x| x.site.eq_ignore_ascii_case("YouTube") && x.kind.eq_ignore_ascii_case("Teaser")))
+            .filter(|x| !x.key.is_empty())
+            .map(|x| format!("https://www.youtube.com/watch?v={}", x.key))
+    });
+    let recommendations = det
+        .recommendations
+        .map(|r| {
+            r.results
+                .into_iter()
+                .take(10)
+                .map(|item| {
+                    let title = item.title.or(item.name).unwrap_or_default();
+                    let year = item
+                        .release_date
+                        .or(item.first_air_date)
+                        .and_then(|d| d.get(..4).map(|s| s.to_string()))
+                        .unwrap_or_default();
+                    let rating = item
+                        .vote_average
+                        .filter(|v| *v > 0.0)
+                        .map(|v| format!("{v:.1}"))
+                        .unwrap_or_default();
+                    TmdbRecommendation {
+                        tmdb_id: item.id,
+                        media_type: "movie".to_string(),
+                        title,
+                        year,
+                        rating,
+                        poster_path: item.poster_path,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
 
     Ok(TmdbMovieDetails {
         tmdb_id: det.id,
@@ -976,6 +1067,8 @@ pub async fn get_movie_details(
         backdrop_path: det.backdrop_path,
         original_language: det.original_language,
         genres: det.genres.into_iter().map(|g| g.name).collect(),
+        trailer_url,
+        recommendations,
     })
 }
 
@@ -993,12 +1086,47 @@ pub async fn get_series_details(
         .timeout(std::time::Duration::from_secs(12))
         .build()?;
 
-    let url = format!("{TMDB_API_BASE}/tv/{tmdb_id}?append_to_response=external_ids");
+    let url = format!("{TMDB_API_BASE}/tv/{tmdb_id}?append_to_response=external_ids,videos,recommendations");
     let resp = send_tmdb_get(&client, &url, api_key).await?;
     if !resp.status().is_success() {
         return Err(anyhow::anyhow!("TMDB series details HTTP {}", resp.status()));
     }
 
+    #[derive(Deserialize)]
+    struct VideoObj {
+        #[serde(default)]
+        key: String,
+        #[serde(default)]
+        site: String,
+        #[serde(default, rename = "type")]
+        kind: String,
+    }
+    #[derive(Deserialize)]
+    struct VideosWrap {
+        #[serde(default)]
+        results: Vec<VideoObj>,
+    }
+    #[derive(Deserialize)]
+    struct RecObj {
+        id: u64,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        first_air_date: Option<String>,
+        #[serde(default)]
+        release_date: Option<String>,
+        #[serde(default)]
+        vote_average: Option<f32>,
+        #[serde(default)]
+        poster_path: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct RecsWrap {
+        #[serde(default)]
+        results: Vec<RecObj>,
+    }
     #[derive(Deserialize)]
     struct SeriesDetailResp {
         id: u64,
@@ -1027,6 +1155,10 @@ pub async fn get_series_details(
         next_episode_to_air: Option<TmdbLastEpisode>,
         #[serde(default)]
         external_ids: Option<ExternalIds>,
+        #[serde(default)]
+        videos: Option<VideosWrap>,
+        #[serde(default)]
+        recommendations: Option<RecsWrap>,
     }
 
     #[derive(Deserialize)]
@@ -1036,6 +1168,44 @@ pub async fn get_series_details(
 
     let det: SeriesDetailResp = resp.json().await?;
     let imdb_id = det.external_ids.and_then(|e| e.imdb_id);
+    let trailer_url = det.videos.and_then(|v| {
+        v.results
+            .iter()
+            .find(|x| x.site.eq_ignore_ascii_case("YouTube") && x.kind.eq_ignore_ascii_case("Trailer"))
+            .or_else(|| v.results.iter().find(|x| x.site.eq_ignore_ascii_case("YouTube") && x.kind.eq_ignore_ascii_case("Teaser")))
+            .filter(|x| !x.key.is_empty())
+            .map(|x| format!("https://www.youtube.com/watch?v={}", x.key))
+    });
+    let recommendations = det
+        .recommendations
+        .map(|r| {
+            r.results
+                .into_iter()
+                .take(10)
+                .map(|item| {
+                    let title = item.name.or(item.title).unwrap_or_default();
+                    let year = item
+                        .first_air_date
+                        .or(item.release_date)
+                        .and_then(|d| d.get(..4).map(|s| s.to_string()))
+                        .unwrap_or_default();
+                    let rating = item
+                        .vote_average
+                        .filter(|v| *v > 0.0)
+                        .map(|v| format!("{v:.1}"))
+                        .unwrap_or_default();
+                    TmdbRecommendation {
+                        tmdb_id: item.id,
+                        media_type: "tv".to_string(),
+                        title,
+                        year,
+                        rating,
+                        poster_path: item.poster_path,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
 
     Ok(TmdbSeriesDetails {
         tmdb_id: det.id,
@@ -1052,6 +1222,8 @@ pub async fn get_series_details(
         number_of_episodes: det.number_of_episodes.unwrap_or(0),
         last_episode_to_air: det.last_episode_to_air,
         next_episode_to_air: det.next_episode_to_air,
+        trailer_url,
+        recommendations,
     })
 }
 
@@ -1140,6 +1312,8 @@ mod torrent_details_tests {
             backdrop_path: Some("/backdrop.jpg".to_string()),
             original_language: Some("en".to_string()),
             genres: vec!["Action".to_string(), "Drama".to_string()],
+            trailer_url: None,
+            recommendations: vec![],
         };
 
         assert_eq!(details.tmdb_id, 12345);
@@ -1165,6 +1339,8 @@ mod torrent_details_tests {
             number_of_episodes: 30,
             last_episode_to_air: None,
             next_episode_to_air: None,
+            trailer_url: None,
+            recommendations: vec![],
         };
 
         assert_eq!(details.tmdb_id, 12345);

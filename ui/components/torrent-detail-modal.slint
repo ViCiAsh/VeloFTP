@@ -244,6 +244,17 @@ export component TorrentDetailModal inherits Rectangle {
                                 }
                             }
 
+                            if AppState.torrent-detail.trailer-url != "" : AppButton {
+                                label: "Watch Trailer";
+                                icon: @image-url("../assets/icons/external.svg");
+                                has-icon: true;
+                                variant: "secondary";
+                                btn-height: 38px;
+                                clicked => {
+                                    Actions.open-external-url(AppState.torrent-detail.trailer-url);
+                                }
+                            }
+
                             if AppState.torrent-detail.in-library : AppButton {
                                 label: "Refresh";
                                 icon: @image-url("../assets/icons/sync.svg");
@@ -555,6 +566,24 @@ export component TorrentDetailModal inherits Rectangle {
                             HorizontalLayout {
                                 spacing: 14px;
 
+                                // Episode Still Thumbnail (when available from TMDB)
+                                if ep.has-still : Rectangle {
+                                    width: 120px;
+                                    height: 68px;
+                                    border-radius: 6px;
+                                    background: Theme.bg;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    clip: true;
+
+                                    Image {
+                                        source: ep.still;
+                                        width: 100%;
+                                        height: 100%;
+                                        image-fit: cover;
+                                    }
+                                }
+
                                 // Episode number pill
                                 Rectangle {
                                     min-width: 68px;
@@ -690,6 +719,117 @@ export component TorrentDetailModal inherits Rectangle {
                                     width: parent.width * ep.progress;
                                     border-radius: 1.5px;
                                     background: Theme.accent;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // More Like This / Recommendations Strip (from TMDB)
+                if AppState.torrent-detail.recommendations.length > 0 : VerticalLayout {
+                    spacing: 10px;
+
+                    Rectangle { height: 1px; background: Theme.border; }
+
+                    Text {
+                        text: "More Like This";
+                        color: Theme.text-primary;
+                        font-size: 16px;
+                        font-weight: 700;
+                    }
+
+                    Flickable {
+                        height: 228px;
+                        content-width: recs-row.preferred-width;
+                        content-height: 228px;
+
+                        recs-row := HorizontalLayout {
+                            spacing: 12px;
+                            alignment: start;
+
+                            for rec in AppState.torrent-detail.recommendations : Rectangle {
+                                width: 132px;
+                                height: 224px;
+                                border-radius: Theme.radius-sm;
+                                background: rec-ta.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+                                border-width: 1px;
+                                border-color: rec-ta.has-hover ? Theme.accent : Theme.border;
+                                clip: true;
+
+                                rec-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        Actions.open-detail(rec.id, rec.kind);
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    spacing: 6px;
+
+                                    Rectangle {
+                                        width: 132px;
+                                        height: 172px;
+                                        background: Theme.bg;
+                                        clip: true;
+
+                                        if rec.has-poster : Image {
+                                            source: rec.poster;
+                                            width: 100%;
+                                            height: 100%;
+                                            image-fit: cover;
+                                        }
+
+                                        if !rec.has-poster : Text {
+                                            text: rec.title;
+                                            color: Theme.text-muted;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            wrap: word-wrap;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                            width: 116px;
+                                            x: 8px;
+                                        }
+
+                                        if rec.rating != "" : Rectangle {
+                                            x: parent.width - 42px;
+                                            y: 6px;
+                                            width: 36px;
+                                            height: 18px;
+                                            border-radius: 4px;
+                                            background: #000000B0;
+
+                                            Text {
+                                                text: "★ " + rec.rating;
+                                                color: #FBBF24;
+                                                font-size: 9.5px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: rec.title;
+                                            color: Theme.text-primary;
+                                            font-size: 11.5px;
+                                            font-weight: 700;
+                                            overflow: elide;
+                                        }
+
+                                        Text {
+                                            text: rec.subtitle;
+                                            color: Theme.text-muted;
+                                            font-size: 10px;
+                                            overflow: elide;
+                                        }
+                                    }
                                 }
                             }
                         }

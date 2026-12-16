@@ -156,6 +156,8 @@ export struct TorrentEpisodeData {
     progress: float,
     watched: bool,
     is-unreleased: bool,
+    has-still: bool,
+    still: image,
 }
 
 export struct TorrentDetailData {
@@ -179,6 +181,8 @@ export struct TorrentDetailData {
     seasons: [int],
     selected-season: int,
     episodes: [TorrentEpisodeData],
+    trailer-url: string,
+    recommendations: [MediaCardData],
 }
 
 export struct AiringItemData {

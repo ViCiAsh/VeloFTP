@@ -3130,6 +3130,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             detail.has_poster = false;
             detail.backdrop = Image::default();
             detail.has_backdrop = false;
+            detail.trailer_url = "".into();
+            detail.recommendations = ModelRc::new(VecModel::from(Vec::<MediaCardData>::new()));
 
             // Check if in library and render snapshot immediately
             let library_snapshot = storage_c.get_torrent_library_entry(&key).ok().flatten();
@@ -3194,6 +3196,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                                         progress,
                                         watched: if is_unreleased { false } else { watched },
                                         is_unreleased,
+                                        has_still: false,
+                                        still: Image::default(),
                                     }
                                 })
                                 .collect()
@@ -3222,6 +3226,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .get_settings()
                     .map(|s| s.tmdb_api_key)
                     .unwrap_or_default();
+            }
+            if !tmdb_key.trim().is_empty() {
+                fetch_torrent_detail_extras_async(
+                    ui_weak.clone(),
+                    tmdb_key.clone(),
+                    posters_dir.clone(),
+                    tmdb_id as u64,
+                    type_str == "tv",
+                    my_epoch,
+                    rt_c.clone(),
+                );
             }
             if tmdb_key.trim().is_empty() {
                 ui.global::<AppState>().set_torrent_detail_loading(false);
@@ -3489,7 +3504,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                             detail.seasons = ModelRc::new(VecModel::from(seasons_vec));
                             detail.selected_season = default_season;
                             if !season_eps.is_empty() {
-                                detail.episodes = ModelRc::new(VecModel::from(season_eps));
+                                let ui_eps: Vec<TorrentEpisodeData> = season_eps
+                                    .into_iter()
+                                    .map(TorrentEpisodeBlueprint::into_slint)
+                                    .collect();
+                                detail.episodes = ModelRc::new(VecModel::from(ui_eps));
                             }
                             ui.global::<AppState>().set_torrent_detail(detail);
                             ui.global::<AppState>().set_torrent_detail_loading(false);
@@ -3543,6 +3562,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 progress,
                                 watched: if is_unreleased { false } else { watched },
                                 is_unreleased,
+                                has_still: false,
+                                still: Image::default(),
                             }
                         })
                         .collect();
@@ -3591,7 +3612,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                     if let Some(ui) = ui_weak_bg.upgrade() {
                         let mut detail = ui.global::<AppState>().get_torrent_detail();
                         if detail.tmdb_id == tmdb_id && detail.selected_season == season_num {
-                            detail.episodes = ModelRc::new(VecModel::from(eps));
+                            let ui_eps: Vec<TorrentEpisodeData> = eps
+                                .into_iter()
+                                .map(TorrentEpisodeBlueprint::into_slint)
+                                .collect();
+                            detail.episodes = ModelRc::new(VecModel::from(ui_eps));
                             ui.global::<AppState>().set_torrent_detail(detail);
                         }
                     }
@@ -11620,13 +11645,43 @@ fn backfill_trakt_library_metadata_async(
     });
 }
 
+struct TorrentEpisodeBlueprint {
+    season: i32,
+    episode: i32,
+    name: String,
+    overview: String,
+    air_date: String,
+    progress: f32,
+    watched: bool,
+    is_unreleased: bool,
+    still_local: Option<String>,
+}
+
+impl TorrentEpisodeBlueprint {
+    fn into_slint(self) -> TorrentEpisodeData {
+        let (still, has_still) = load_image(self.still_local.as_deref());
+        TorrentEpisodeData {
+            season: self.season,
+            episode: self.episode,
+            name: self.name.into(),
+            overview: self.overview.into(),
+            air_date: self.air_date.into(),
+            progress: self.progress,
+            watched: self.watched,
+            is_unreleased: self.is_unreleased,
+            has_still,
+            still,
+        }
+    }
+}
+
 async fn fetch_season_episodes_from_tmdb(
     client: &reqwest::Client,
     tmdb_key: &str,
     storage: &Storage,
     tmdb_id: u64,
     season_num: i32,
-) -> Vec<TorrentEpisodeData> {
+) -> Vec<TorrentEpisodeBlueprint> {
     let url = format!(
         "https://api.themoviedb.org/3/tv/{}/season/{}",
         tmdb_id, season_num
@@ -11654,41 +11709,133 @@ async fn fetch_season_episodes_from_tmdb(
         episode_number: u32,
         #[serde(default)]
         air_date: Option<String>,
+        #[serde(default)]
+        still_path: Option<String>,
     }
     let Ok(season) = resp.json::<SeasonResp>().await else {
         return Vec::new();
     };
-    season
-        .episodes
-        .into_iter()
-        .map(|ep| {
-            let pkey = format!("tv:{}:{}:{}", tmdb_id, ep.season_number, ep.episode_number);
-            let (progress, watched) = storage
-                .get_torrent_progress(&pkey)
-                .ok()
-                .flatten()
-                .map(|p| {
-                    let frac = if p.duration_secs > 1.0 {
-                        (p.position_secs / p.duration_secs).clamp(0.0, 1.0) as f32
-                    } else {
-                        0.0
-                    };
-                    (frac, p.watched)
-                })
-                .unwrap_or((0.0, false));
-            let is_unreleased = is_date_unreleased(ep.air_date.as_deref());
-            TorrentEpisodeData {
-                season: ep.season_number as i32,
-                episode: ep.episode_number as i32,
-                name: ep.name.into(),
-                overview: ep.overview.into(),
-                air_date: ep.air_date.unwrap_or_default().into(),
-                progress,
-                watched: if is_unreleased { false } else { watched },
-                is_unreleased,
+    let posters_dir = storage.posters_dir();
+    let mut results = Vec::with_capacity(season.episodes.len());
+    for (idx, ep) in season.episodes.into_iter().enumerate() {
+        let pkey = format!("tv:{}:{}:{}", tmdb_id, ep.season_number, ep.episode_number);
+        let (progress, watched) = storage
+            .get_torrent_progress(&pkey)
+            .ok()
+            .flatten()
+            .map(|p| {
+                let frac = if p.duration_secs > 1.0 {
+                    (p.position_secs / p.duration_secs).clamp(0.0, 1.0) as f32
+                } else {
+                    0.0
+                };
+                (frac, p.watched)
+            })
+            .unwrap_or((0.0, false));
+        let is_unreleased = is_date_unreleased(ep.air_date.as_deref());
+        let still_local = if let Some(sp) = ep.still_path.as_deref() {
+            if let Some(cached) = cached_tmdb_local_path(&posters_dir, "w300", Some(sp)) {
+                Some(cached)
+            } else if idx < 12 {
+                tmdb::cache_tmdb_image(client, &posters_dir, "w300", sp).await
+            } else {
+                None
             }
-        })
-        .collect()
+        } else {
+            None
+        };
+        results.push(TorrentEpisodeBlueprint {
+            season: ep.season_number as i32,
+            episode: ep.episode_number as i32,
+            name: ep.name,
+            overview: ep.overview,
+            air_date: ep.air_date.unwrap_or_default(),
+            progress,
+            watched: if is_unreleased { false } else { watched },
+            is_unreleased,
+            still_local,
+        });
+    }
+    results
+}
+
+fn fetch_torrent_detail_extras_async(
+    ui_weak: Weak<AppWindow>,
+    tmdb_key: String,
+    posters_dir: std::path::PathBuf,
+    tmdb_id: u64,
+    is_series: bool,
+    my_epoch: u64,
+    rt: Arc<tokio::runtime::Runtime>,
+) {
+    rt.spawn(async move {
+        let (trailer_url, recs) = if is_series {
+            match tmdb::get_series_details(&tmdb_key, tmdb_id).await {
+                Ok(d) => (d.trailer_url, d.recommendations),
+                Err(_) => return,
+            }
+        } else {
+            match tmdb::get_movie_details(&tmdb_key, tmdb_id).await {
+                Ok(d) => (d.trailer_url, d.recommendations),
+                Err(_) => return,
+            }
+        };
+        if TORRENT_DETAIL_EPOCH.load(Ordering::SeqCst) != my_epoch {
+            return;
+        }
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap_or_default();
+        let mut rec_with_posters: Vec<(tmdb::TmdbRecommendation, Option<String>)> =
+            Vec::with_capacity(recs.len());
+        for rec in recs {
+            let local = match rec.poster_path.as_deref() {
+                Some(p) => tmdb::cache_tmdb_image(&client, &posters_dir, "w342", p).await,
+                None => None,
+            };
+            rec_with_posters.push((rec, local));
+        }
+        if TORRENT_DETAIL_EPOCH.load(Ordering::SeqCst) != my_epoch {
+            return;
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            if TORRENT_DETAIL_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                return;
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut detail = ui.global::<AppState>().get_torrent_detail();
+                if detail.tmdb_id != tmdb_id as i32 {
+                    return;
+                }
+                if let Some(url) = trailer_url {
+                    detail.trailer_url = url.into();
+                }
+                let rec_cards: Vec<MediaCardData> = rec_with_posters
+                    .into_iter()
+                    .map(|(r, local)| {
+                        let (poster, has_poster) = load_image(local.as_deref());
+                        MediaCardData {
+                            id: format!("torrent:{}:{}", r.media_type, r.tmdb_id).into(),
+                            kind: if r.media_type == "tv" { "torrent_series" } else { "torrent_movie" }.into(),
+                            category_badge: if r.media_type == "tv" { "SERIES" } else { "MOVIE" }.into(),
+                            title: r.title.into(),
+                            subtitle: r.year.into(),
+                            quality: "TMDB".into(),
+                            rating: r.rating.into(),
+                            server_name: "TMDB".into(),
+                            has_poster,
+                            poster,
+                            is_watched: false,
+                            version_count: 1,
+                        }
+                    })
+                    .collect();
+                detail.recommendations = ModelRc::new(VecModel::from(rec_cards));
+                ui.global::<AppState>().set_torrent_detail(detail);
+            }
+        });
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
