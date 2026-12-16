@@ -15,6 +15,7 @@ mod subtitles;
 mod tmdb;
 mod torrent_addons;
 mod torrent_engine;
+mod trakt;
 mod tray_startup;
 
 use crate::builtin_player::{BuiltinPlayer, MediaTechInfo, PlaybackCallbacks};

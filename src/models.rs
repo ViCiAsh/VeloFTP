@@ -188,6 +188,21 @@ pub struct AppSettings {
     pub preferred_audio_lang: String,
     #[serde(default = "default_lang_pref")]
     pub preferred_sub_lang: String,
+    // Trakt scrobbling & watched sync
+    #[serde(default)]
+    pub trakt_client_id: String,
+    #[serde(default)]
+    pub trakt_client_secret: String,
+    #[serde(default)]
+    pub trakt_access_token: String,
+    #[serde(default)]
+    pub trakt_refresh_token: String,
+    #[serde(default)]
+    pub trakt_token_expires_at: i64,
+    #[serde(default)]
+    pub trakt_username: String,
+    #[serde(default = "default_trakt_scrobble_enabled")]
+    pub trakt_scrobble_enabled: bool,
 }
 
 impl Default for AppSettings {
@@ -231,8 +246,19 @@ impl Default for AppSettings {
             discord_rpc: false,
             preferred_audio_lang: "Default".to_string(),
             preferred_sub_lang: "Default".to_string(),
+            trakt_client_id: String::new(),
+            trakt_client_secret: String::new(),
+            trakt_access_token: String::new(),
+            trakt_refresh_token: String::new(),
+            trakt_token_expires_at: 0,
+            trakt_username: String::new(),
+            trakt_scrobble_enabled: true,
         }
     }
+}
+
+fn default_trakt_scrobble_enabled() -> bool {
+    true
 }
 
 fn default_sub_size_pct() -> i32 {
