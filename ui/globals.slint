@@ -384,6 +384,10 @@ export global AppState {
     in-out property <string> sort-mode: "Title A-Z";
     in-out property <string> selected-genre-filter: "All Genres";
     in-out property <bool> unwatched-only: false;
+    in-out property <int> search-source: 0; // 0 = Media Servers, 1 = Torrents
+    in-out property <int> torrent-section: 0; // 0 = Library, 1 = Search
+    in-out property <string> torrent-search-query: "";
+    in-out property <int> torrent-search-type: 0; // 0 = All, 1 = Movies, 2 = Series
     in property <[string]> server-filter-options: ["All Servers"];
     in property <[string]> genre-filter-options: ["All Genres"];
     in property <HeroData> hero;

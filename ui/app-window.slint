@@ -1352,22 +1352,174 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Tab 3: Search (Virtualized)
+            // Tab 3: Search (with Media Servers | Torrents switch)
             if AppState.active-tab == 3 : VerticalLayout {
                 vertical-stretch: 1;
                 spacing: 14px;
 
+                // Source switch
                 VerticalLayout {
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
-                    Text { text: "Search Results (\{AppState.search-results.length})"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        ChoicePill {
+                            label: "Media Servers";
+                            active: AppState.search-source == 0;
+                            clicked => { AppState.search-source = 0; }
+                        }
+
+                        ChoicePill {
+                            label: "Torrents";
+                            active: AppState.search-source == 1;
+                            clicked => { AppState.search-source = 1; }
+                        }
+                    }
                 }
 
-                VirtualizedMediaGrid {
+                // Media Servers content (existing search)
+                if AppState.search-source == 0 : VerticalLayout {
                     vertical-stretch: 1;
-                    side-padding: root.width < 720px ? 14px : 28px;
-                    items: AppState.search-results;
-                    empty-text: "Type in the search bar above to find movies, shows, anime, or files.";
+                    spacing: 14px;
+
+                    VerticalLayout {
+                        padding-left: root.width < 720px ? 14px : 28px;
+                        padding-right: root.width < 720px ? 14px : 28px;
+                        Text { text: "Search Results (\{AppState.search-results.length})"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
+                    }
+
+                    VirtualizedMediaGrid {
+                        vertical-stretch: 1;
+                        side-padding: root.width < 720px ? 14px : 28px;
+                        items: AppState.search-results;
+                        empty-text: "Type in the search bar above to find movies, shows, anime, or files.";
+                    }
+                }
+
+                // Torrents content (Library | Search)
+                if AppState.search-source == 1 : VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 14px;
+
+                    VerticalLayout {
+                        padding-left: root.width < 720px ? 14px : 28px;
+                        padding-right: root.width < 720px ? 14px : 28px;
+                        spacing: 12px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            ChoicePill {
+                                label: "Library";
+                                active: AppState.torrent-section == 0;
+                                clicked => { AppState.torrent-section = 0; }
+                            }
+
+                            ChoicePill {
+                                label: "Search";
+                                active: AppState.torrent-section == 1;
+                                clicked => { AppState.torrent-section = 1; }
+                            }
+                        }
+                    }
+
+                    // Library section (empty shell for now)
+                    if AppState.torrent-section == 0 : VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 14px;
+
+                        VerticalLayout {
+                            padding-left: root.width < 720px ? 14px : 28px;
+                            padding-right: root.width < 720px ? 14px : 28px;
+                            Text { text: "Torrent Library"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
+                        }
+
+                        Rectangle {
+                            width: 100%;
+                            height: 200px;
+                            border-radius: Theme.radius-md;
+                            background: Theme.surface;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            Text {
+                                width: parent.width - 32px;
+                                text: "Your saved torrents will appear here. Use Search to find and add movies and series.";
+                                color: Theme.text-secondary;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Search section (dedicated input)
+                    if AppState.torrent-section == 1 : VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 14px;
+
+                        VerticalLayout {
+                            padding-left: root.width < 720px ? 14px : 28px;
+                            padding-right: root.width < 720px ? 14px : 28px;
+                            spacing: 12px;
+
+                            Text { text: "Torrent Search"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
+
+                            StyledInput {
+                                width: 100%;
+                                placeholder: "Search movies and series on TMDB...";
+                                text: AppState.torrent-search-query;
+                                edited(t) => { AppState.torrent-search-query = t; }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                Text { text: "Type:"; color: Theme.text-secondary; font-size: 13px; vertical-alignment: center; }
+
+                                ChoicePill {
+                                    label: "All";
+                                    active: AppState.torrent-search-type == 0;
+                                    clicked => { AppState.torrent-search-type = 0; }
+                                }
+
+                                ChoicePill {
+                                    label: "Movies";
+                                    active: AppState.torrent-search-type == 1;
+                                    clicked => { AppState.torrent-search-type = 1; }
+                                }
+
+                                ChoicePill {
+                                    label: "Series";
+                                    active: AppState.torrent-search-type == 2;
+                                    clicked => { AppState.torrent-search-type = 2; }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: 100%;
+                            height: 200px;
+                            border-radius: Theme.radius-md;
+                            background: Theme.surface;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            Text {
+                                width: parent.width - 32px;
+                                text: "Search TMDB for movies and series. Select a result to view details and stream options.";
+                                color: Theme.text-secondary;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
                 }
             }
 
