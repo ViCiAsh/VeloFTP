@@ -425,10 +425,11 @@ export component AppWindow inherits Window {
         : AppState.active-tab == 8 ? 210px
         : AppState.active-tab == 3 ? 252px
         : (AppState.active-tab == 4 || AppState.active-tab == 10) ? 315px
-        : AppState.active-tab == 6 ? 357px
-        : AppState.active-tab == 12 ? 399px
-        : AppState.active-tab == 5 ? 441px
-        : 483px;
+        : AppState.active-tab == 13 ? 357px
+        : AppState.active-tab == 6 ? 399px
+        : AppState.active-tab == 12 ? 441px
+        : AppState.active-tab == 5 ? 483px
+        : 525px;
 
     // Server Add/Edit form state
     private property <string> editing-srv-id: "";
@@ -578,6 +579,7 @@ export component AppWindow inherits Window {
                         }
 
                         NavButton { label: "Servers"; badge: "\{AppState.servers-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/server.svg"); active: AppState.active-tab == 4 || AppState.active-tab == 10; clicked => { Actions.switch-tab(4); } }
+                        NavButton { label: "Plugins"; compact: root.compact-nav; icon: @image-url("assets/icons/plugin.svg"); active: AppState.active-tab == 13; clicked => { Actions.switch-tab(13); } }
                         NavButton { label: "Downloads"; badge: "\{AppState.dl-total-count}"; compact: root.compact-nav; icon: @image-url("assets/icons/download.svg"); active: AppState.active-tab == 6; clicked => { Actions.switch-tab(6); } }
                         NavButton { label: "Downloaded"; badge: "\{AppState.offline-total-count}"; compact: root.compact-nav; icon: @image-url("assets/icons/offline.svg"); active: AppState.active-tab == 12; clicked => { Actions.switch-tab(12); } }
                         NavButton { label: "Settings"; compact: root.compact-nav; icon: @image-url("assets/icons/settings.svg"); active: AppState.active-tab == 5; clicked => { Actions.switch-tab(5); } }
@@ -2153,6 +2155,80 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Tab 13: Plugins (Stremio Addons)
+            if AppState.active-tab == 13 : ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                VerticalLayout {
+                    width: parent.visible-width;
+                    alignment: start;
+                    padding-left: root.width < 720px ? 14px : 28px;
+                    padding-right: root.width < 720px ? 14px : 28px;
+                    padding-bottom: 28px;
+                    spacing: 16px;
+
+                    // Header
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: "Plugins";
+                            color: Theme.text-primary;
+                            font-size: 22px;
+                            font-weight: 800;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                    }
+
+                    // Empty state shell
+                    Rectangle {
+                        width: 100%;
+                        height: 200px;
+                        border-radius: Theme.radius-md;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 12px;
+
+                            Image {
+                                source: @image-url("assets/icons/plugin.svg");
+                                width: 48px;
+                                height: 48px;
+                                colorize: Theme.text-muted;
+                            }
+
+                            Text {
+                                text: "No plugins installed";
+                                color: Theme.text-primary;
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+
+                            Text {
+                                width: parent.width - 48px;
+                                text: "Paste a Stremio addon manifest URL below to install your first plugin.";
+                                color: Theme.text-secondary;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                                horizontal-alignment: center;
+                            }
+
+                            AppButton {
+                                label: "Add Plugin";
+                                variant: "primary";
+                                btn-height: 38px;
+                                clicked => {
+                                    // T06: Install addon
                                 }
                             }
                         }
