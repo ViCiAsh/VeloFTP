@@ -140,6 +140,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let last_auto_sync = Arc::new(Mutex::new(Instant::now()));
 
     let ui = AppWindow::new()?;
+    let _ = APP_UI_WEAK.set(Mutex::new(Some(ui.as_weak())));
 
     // Initial settings, theme & player state
     {
@@ -3108,7 +3109,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 item_opt,
                 proxy_port,
             );
+            let pstate = ui.global::<AppState>().get_player();
+            let dur = pstate.duration_secs as f64;
+            let is_paused = pstate.paused;
             bp.seek(target as f64, cbs);
+            send_trakt_seek_scrobble(storage_c.clone(), target as f64, dur, is_paused);
         });
     }
     {
@@ -3130,7 +3135,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                 item_opt,
                 proxy_port,
             );
-            bp.seek((cur + delta as f64).max(0.0), cbs);
+            let new_pos = (cur + delta as f64).max(0.0);
+            let pstate = ui.global::<AppState>().get_player();
+            let dur = pstate.duration_secs as f64;
+            let is_paused = pstate.paused;
+            bp.seek(new_pos, cbs);
+            send_trakt_seek_scrobble(storage_c.clone(), new_pos, dur, is_paused);
             let sign = if delta >= 0.0 { "+" } else { "" };
             show_player_osd(&ui, &osd, &format!("Seek {sign}{:.0}s", delta));
         });
@@ -3158,7 +3168,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .global::<AppState>()
                 .get_skip_intro_seconds()
                 .clamp(5, 600) as f64;
-            bp.seek(cur + intro_secs, cbs);
+            let new_pos = cur + intro_secs;
+            let pstate = ui.global::<AppState>().get_player();
+            let dur = pstate.duration_secs as f64;
+            let is_paused = pstate.paused;
+            bp.seek(new_pos, cbs);
+            send_trakt_seek_scrobble(storage_c.clone(), new_pos, dur, is_paused);
             show_player_osd(&ui, &osd, &format!("Skipped Intro (+{:.0}s)", intro_secs));
         });
     }
@@ -6991,7 +7006,7 @@ fn make_playback_callbacks(
         }),
         on_progress: Arc::new(move |pos, dur, sub_line| {
             if dur > 1.0 {
-                update_trakt_scrobble_progress((pos / dur) * 100.0);
+                update_trakt_scrobble_progress(&storage_prog, (pos / dur) * 100.0);
             }
             if let Some(ref item) = item_prog {
                 let sec_bucket = (pos as i64) / 5;
@@ -8192,8 +8207,33 @@ static TORRENT_DETAIL_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::A
 static TORRENT_TRENDING_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static TRAKT_AUTH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static APP_RT: std::sync::OnceLock<Arc<tokio::runtime::Runtime>> = std::sync::OnceLock::new();
-static ACTIVE_TRAKT_SCROBBLE: std::sync::OnceLock<Mutex<Option<(trakt::TraktMediaTarget, f64)>>> =
+static APP_UI_WEAK: std::sync::OnceLock<Mutex<Option<slint::Weak<AppWindow>>>> =
     std::sync::OnceLock::new();
+
+#[derive(Debug, Clone)]
+struct ActiveTraktScrobble {
+    target: trakt::TraktMediaTarget,
+    progress_pct: f64,
+    scrobbled_watched: bool,
+    last_action: trakt::ScrobbleAction,
+    last_sent_at: Instant,
+}
+
+static ACTIVE_TRAKT_SCROBBLE: std::sync::OnceLock<Mutex<Option<ActiveTraktScrobble>>> =
+    std::sync::OnceLock::new();
+
+fn set_trakt_status_ui(msg: String) {
+    let ui_w = APP_UI_WEAK
+        .get()
+        .and_then(|l| l.lock().unwrap_or_else(|e| e.into_inner()).clone());
+    if let Some(ui_w) = ui_w {
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_w.upgrade() {
+                ui.global::<AppState>().set_trakt_status_text(msg.into());
+            }
+        });
+    }
+}
 
 fn build_trakt_target_for_ftp_item(storage: &Storage, item: &MediaItem) -> trakt::TraktMediaTarget {
     let tmdb_id = item
@@ -8221,30 +8261,133 @@ fn build_trakt_target_for_ftp_item(storage: &Storage, item: &MediaItem) -> trakt
 }
 
 fn start_trakt_scrobble(storage: Storage, target: trakt::TraktMediaTarget, progress_pct: f64) {
+    let pct = progress_pct.clamp(0.0, 100.0);
     let lock = ACTIVE_TRAKT_SCROBBLE.get_or_init(|| Mutex::new(None));
-    *lock.lock().unwrap_or_else(|e| e.into_inner()) = Some((target.clone(), progress_pct));
+    *lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(ActiveTraktScrobble {
+        target: target.clone(),
+        progress_pct: pct,
+        scrobbled_watched: false,
+        last_action: trakt::ScrobbleAction::Start,
+        last_sent_at: Instant::now(),
+    });
     if let Some(rt) = APP_RT.get() {
         rt.spawn(async move {
-            let _ = trakt::send_scrobble(&storage, trakt::ScrobbleAction::Start, &target, progress_pct).await;
+            match trakt::send_scrobble(&storage, trakt::ScrobbleAction::Start, &target, pct).await {
+                Ok(Some(status)) => set_trakt_status_ui(status),
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!("Trakt scrobble start failed: {e}");
+                }
+            }
         });
     }
 }
 
-fn update_trakt_scrobble_progress(progress_pct: f64) {
-    if let Some(lock) = ACTIVE_TRAKT_SCROBBLE.get() {
-        if let Some((_, ref mut pct)) = *lock.lock().unwrap_or_else(|e| e.into_inner()) {
-            *pct = progress_pct.clamp(0.0, 100.0);
+fn update_trakt_scrobble_progress(storage: &Storage, progress_pct: f64) {
+    let pct = progress_pct.clamp(0.0, 100.0);
+    let auto_stop_target = if let Some(lock) = ACTIVE_TRAKT_SCROBBLE.get() {
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref mut active) = *guard {
+            active.progress_pct = pct;
+            if !active.scrobbled_watched && pct >= 80.0 {
+                active.scrobbled_watched = true;
+                active.last_action = trakt::ScrobbleAction::Stop;
+                active.last_sent_at = Instant::now();
+                Some(active.target.clone())
+            } else {
+                None
+            }
+        } else {
+            None
         }
+    } else {
+        None
+    };
+
+    if let (Some(target), Some(rt)) = (auto_stop_target, APP_RT.get()) {
+        let storage_c = storage.clone();
+        rt.spawn(async move {
+            match trakt::send_scrobble(&storage_c, trakt::ScrobbleAction::Stop, &target, pct).await
+            {
+                Ok(Some(status)) => set_trakt_status_ui(status),
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!("Trakt auto-scrobble at 80% failed: {e}");
+                }
+            }
+        });
     }
 }
 
 fn send_active_trakt_scrobble(storage: Storage, action: trakt::ScrobbleAction) {
-    let current = ACTIVE_TRAKT_SCROBBLE
-        .get()
-        .and_then(|l| l.lock().unwrap_or_else(|e| e.into_inner()).clone());
-    if let (Some((target, pct)), Some(rt)) = (current, APP_RT.get()) {
+    let to_send = if let Some(lock) = ACTIVE_TRAKT_SCROBBLE.get() {
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref mut active) = *guard {
+            if active.last_action == action && active.last_sent_at.elapsed() < Duration::from_secs(2)
+            {
+                None
+            } else {
+                active.last_action = action;
+                active.last_sent_at = Instant::now();
+                Some((active.target.clone(), active.progress_pct))
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if let (Some((target, pct)), Some(rt)) = (to_send, APP_RT.get()) {
         rt.spawn(async move {
-            let _ = trakt::send_scrobble(&storage, action, &target, pct).await;
+            match trakt::send_scrobble(&storage, action, &target, pct).await {
+                Ok(Some(status)) => set_trakt_status_ui(status),
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!("Trakt scrobble ({action:?}) failed: {e}");
+                }
+            }
+        });
+    }
+}
+
+fn send_trakt_seek_scrobble(storage: Storage, pos_secs: f64, dur_secs: f64, is_paused: bool) {
+    if dur_secs <= 1.0 {
+        return;
+    }
+    let pct = ((pos_secs / dur_secs) * 100.0).clamp(0.0, 100.0);
+    let action = if is_paused {
+        trakt::ScrobbleAction::Pause
+    } else {
+        trakt::ScrobbleAction::Start
+    };
+    let to_send = if let Some(lock) = ACTIVE_TRAKT_SCROBBLE.get() {
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref mut active) = *guard {
+            active.progress_pct = pct;
+            if active.last_sent_at.elapsed() < Duration::from_secs(2) {
+                None
+            } else {
+                active.last_action = action;
+                active.last_sent_at = Instant::now();
+                Some(active.target.clone())
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if let (Some(target), Some(rt)) = (to_send, APP_RT.get()) {
+        rt.spawn(async move {
+            match trakt::send_scrobble(&storage, action, &target, pct).await {
+                Ok(Some(status)) => set_trakt_status_ui(status),
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!("Trakt seek scrobble failed: {e}");
+                }
+            }
         });
     }
 }
@@ -8253,10 +8396,25 @@ fn stop_active_trakt_scrobble(storage: Storage, override_pct: Option<f64>) {
     let current = ACTIVE_TRAKT_SCROBBLE
         .get()
         .and_then(|l| l.lock().unwrap_or_else(|e| e.into_inner()).take());
-    if let (Some((target, pct)), Some(rt)) = (current, APP_RT.get()) {
-        let final_pct = override_pct.unwrap_or(pct);
+    if let (Some(active), Some(rt)) = (current, APP_RT.get()) {
+        let final_pct = override_pct.unwrap_or(active.progress_pct).clamp(0.0, 100.0);
+        if active.scrobbled_watched && final_pct >= 80.0 {
+            return;
+        }
+        if override_pct.is_none() && final_pct < 0.5 {
+            return;
+        }
+        let target = active.target;
         rt.spawn(async move {
-            let _ = trakt::send_scrobble(&storage, trakt::ScrobbleAction::Stop, &target, final_pct).await;
+            match trakt::send_scrobble(&storage, trakt::ScrobbleAction::Stop, &target, final_pct)
+                .await
+            {
+                Ok(Some(status)) => set_trakt_status_ui(status),
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!("Trakt scrobble stop failed: {e}");
+                }
+            }
         });
     }
 }

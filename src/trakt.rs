@@ -88,6 +88,24 @@ pub enum TraktMediaTarget {
     },
 }
 
+#[derive(Debug, Clone)]
+pub struct TraktWatchedMovieItem {
+    pub tmdb_id: Option<u64>,
+    pub imdb_id: Option<String>,
+    pub title: String,
+    pub year: Option<u32>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TraktWatchedShowItem {
+    pub tmdb_id: Option<u64>,
+    pub imdb_id: Option<String>,
+    pub title: String,
+    pub year: Option<u32>,
+    /// (season_number, watched_episode_numbers)
+    pub seasons: Vec<(u32, Vec<u32>)>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct TraktWatchedPull {
     pub movie_tmdb_ids: HashSet<u64>,
@@ -96,6 +114,24 @@ pub struct TraktWatchedPull {
     pub episode_tmdb_keys: HashSet<(u64, u32, u32)>,
     /// (show_imdb_id, season, episode)
     pub episode_imdb_keys: HashSet<(String, u32, u32)>,
+    pub movies: Vec<TraktWatchedMovieItem>,
+    pub shows: Vec<TraktWatchedShowItem>,
+}
+
+impl TraktMediaTarget {
+    pub fn display_label(&self) -> String {
+        match self {
+            TraktMediaTarget::Movie { title, .. } => title.clone(),
+            TraktMediaTarget::Episode {
+                show_title,
+                season,
+                episode,
+                ..
+            } => format!("{show_title} S{season:02}E{episode:02}"),
+            TraktMediaTarget::ShowAll { show_title, .. }
+            | TraktMediaTarget::ShowEpisodeRange { show_title, .. } => show_title.clone(),
+        }
+    }
 }
 
 pub fn build_http_client() -> Result<Client> {
@@ -607,36 +643,83 @@ pub fn build_sync_history_payload(target: &TraktMediaTarget) -> Option<Value> {
     }
 }
 
+async fn force_refresh_token(client: &Client, storage: &Storage) -> Option<(String, String)> {
+    let mut settings = storage.get_settings().unwrap_or_default();
+    if settings.trakt_client_id.trim().is_empty() || settings.trakt_refresh_token.trim().is_empty() {
+        return None;
+    }
+    let tok = refresh_access_token(
+        client,
+        &settings.trakt_client_id,
+        &settings.trakt_client_secret,
+        &settings.trakt_refresh_token,
+    )
+    .await
+    .ok()?;
+    let now = chrono::Utc::now().timestamp();
+    let base = if tok.created_at > 0 { tok.created_at } else { now };
+    settings.trakt_access_token = tok.access_token.clone();
+    settings.trakt_refresh_token = tok.refresh_token;
+    settings.trakt_token_expires_at = base + tok.expires_in;
+    let _ = storage.save_settings(&settings);
+    Some((settings.trakt_client_id, tok.access_token))
+}
+
 pub async fn send_scrobble(
     storage: &Storage,
     action: ScrobbleAction,
     target: &TraktMediaTarget,
     progress_pct: f64,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let client = build_http_client()?;
-    let Some((client_id, access_token)) = ensure_valid_credentials(&client, storage, true).await?
+    let Some((mut client_id, mut access_token)) =
+        ensure_valid_credentials(&client, storage, true).await?
     else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(payload) = build_scrobble_payload(target, progress_pct) else {
-        return Ok(());
+        return Ok(None);
     };
 
     let url = format!("{TRAKT_API_BASE}/{}", action.endpoint());
-    let resp = apply_trakt_headers(client.post(&url), &client_id, Some(&access_token))
+    let mut resp = apply_trakt_headers(client.post(&url), &client_id, Some(&access_token))
         .json(&payload)
         .send()
         .await
         .context("Trakt scrobble request failed")?;
 
-    if !resp.status().is_success() {
+    // Auto-refresh token and retry once on 401 Unauthorized
+    if resp.status().as_u16() == 401 {
+        if let Some((cid, tok)) = force_refresh_token(&client, storage).await {
+            client_id = cid;
+            access_token = tok;
+            resp = apply_trakt_headers(client.post(&url), &client_id, Some(&access_token))
+                .json(&payload)
+                .send()
+                .await
+                .context("Trakt scrobble retry failed")?;
+        }
+    }
+
+    let status_u16 = resp.status().as_u16();
+    let label = target.display_label();
+    if resp.status().is_success() || status_u16 == 409 {
+        let msg = match action {
+            ScrobbleAction::Start => format!("Scrobbling: {label} ({:.0}%)", progress_pct),
+            ScrobbleAction::Pause => format!("Paused on Trakt: {label} ({:.0}%)", progress_pct),
+            ScrobbleAction::Stop if progress_pct >= 80.0 || status_u16 == 409 => {
+                format!("✓ Scrobbled to Trakt: {label}")
+            }
+            ScrobbleAction::Stop => format!("Stopped on Trakt: {label} ({:.0}%)", progress_pct),
+        };
+        debug!("Trakt: {msg}");
+        Ok(Some(msg))
+    } else {
         let code = resp.status();
         let body = resp.text().await.unwrap_or_default();
         warn!("Trakt {:?} returned HTTP {code}: {body}", action);
-    } else {
-        debug!("Trakt {:?} succeeded ({:.1}%)", action, progress_pct);
+        Ok(Some(format!("Trakt scrobble warning (HTTP {code})")))
     }
-    Ok(())
 }
 
 pub async fn sync_watched(
@@ -645,7 +728,8 @@ pub async fn sync_watched(
     watched: bool,
 ) -> Result<()> {
     let client = build_http_client()?;
-    let Some((client_id, access_token)) = ensure_valid_credentials(&client, storage, true).await?
+    let Some((mut client_id, mut access_token)) =
+        ensure_valid_credentials(&client, storage, true).await?
     else {
         return Ok(());
     };
@@ -659,11 +743,23 @@ pub async fn sync_watched(
         "sync/history/remove"
     };
     let url = format!("{TRAKT_API_BASE}/{endpoint}");
-    let resp = apply_trakt_headers(client.post(&url), &client_id, Some(&access_token))
+    let mut resp = apply_trakt_headers(client.post(&url), &client_id, Some(&access_token))
         .json(&payload)
         .send()
         .await
         .context("Trakt sync/history request failed")?;
+
+    if resp.status().as_u16() == 401 {
+        if let Some((cid, tok)) = force_refresh_token(&client, storage).await {
+            client_id = cid;
+            access_token = tok;
+            resp = apply_trakt_headers(client.post(&url), &client_id, Some(&access_token))
+                .json(&payload)
+                .send()
+                .await
+                .context("Trakt sync/history retry failed")?;
+        }
+    }
 
     if !resp.status().is_success() {
         let code = resp.status();
@@ -690,6 +786,10 @@ struct WatchedMovieEntry {
 
 #[derive(Debug, Deserialize)]
 struct TraktEntity {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    year: Option<u32>,
     ids: TraktIds,
 }
 
@@ -714,7 +814,8 @@ struct WatchedEpisodeEntry {
 
 pub async fn pull_watched_history(storage: &Storage) -> Result<TraktWatchedPull> {
     let client = build_http_client()?;
-    let Some((client_id, access_token)) = ensure_valid_credentials(&client, storage, false).await?
+    let Some((mut client_id, mut access_token)) =
+        ensure_valid_credentials(&client, storage, false).await?
     else {
         return Err(anyhow!("Trakt is not connected"));
     };
@@ -723,10 +824,20 @@ pub async fn pull_watched_history(storage: &Storage) -> Result<TraktWatchedPull>
 
     // 1. Watched movies
     let movies_url = format!("{TRAKT_API_BASE}/sync/watched/movies");
-    let m_resp = apply_trakt_headers(client.get(&movies_url), &client_id, Some(&access_token))
+    let mut m_resp = apply_trakt_headers(client.get(&movies_url), &client_id, Some(&access_token))
         .send()
         .await
         .context("Failed to fetch Trakt watched movies")?;
+    if m_resp.status().as_u16() == 401 {
+        if let Some((cid, tok)) = force_refresh_token(&client, storage).await {
+            client_id = cid;
+            access_token = tok;
+            m_resp = apply_trakt_headers(client.get(&movies_url), &client_id, Some(&access_token))
+                .send()
+                .await
+                .context("Failed to fetch Trakt watched movies on retry")?;
+        }
+    }
     if !m_resp.status().is_success() {
         return Err(anyhow!(
             "Trakt watched movies failed with HTTP {}",
@@ -735,12 +846,20 @@ pub async fn pull_watched_history(storage: &Storage) -> Result<TraktWatchedPull>
     }
     let movies: Vec<WatchedMovieEntry> = m_resp.json().await.unwrap_or_default();
     for entry in movies {
-        if let Some(tmdb) = entry.movie.ids.tmdb {
+        let tmdb_opt = entry.movie.ids.tmdb;
+        let imdb_opt = entry.movie.ids.imdb.filter(|s| !s.is_empty());
+        if let Some(tmdb) = tmdb_opt {
             out.movie_tmdb_ids.insert(tmdb);
         }
-        if let Some(imdb) = entry.movie.ids.imdb.filter(|s| !s.is_empty()) {
-            out.movie_imdb_ids.insert(imdb);
+        if let Some(ref imdb) = imdb_opt {
+            out.movie_imdb_ids.insert(imdb.clone());
         }
+        out.movies.push(TraktWatchedMovieItem {
+            tmdb_id: tmdb_opt,
+            imdb_id: imdb_opt,
+            title: entry.movie.title,
+            year: entry.movie.year,
+        });
     }
 
     // 2. Watched shows & episodes
@@ -759,8 +878,11 @@ pub async fn pull_watched_history(storage: &Storage) -> Result<TraktWatchedPull>
     for entry in shows {
         let tmdb_opt = entry.show.ids.tmdb;
         let imdb_opt = entry.show.ids.imdb.filter(|s| !s.is_empty());
+        let mut show_seasons: Vec<(u32, Vec<u32>)> = Vec::new();
         for s in entry.seasons {
+            let mut ep_nums = Vec::with_capacity(s.episodes.len());
             for ep in s.episodes {
+                ep_nums.push(ep.number);
                 if let Some(tmdb) = tmdb_opt {
                     out.episode_tmdb_keys.insert((tmdb, s.number, ep.number));
                 }
@@ -769,7 +891,15 @@ pub async fn pull_watched_history(storage: &Storage) -> Result<TraktWatchedPull>
                         .insert((imdb.clone(), s.number, ep.number));
                 }
             }
+            show_seasons.push((s.number, ep_nums));
         }
+        out.shows.push(TraktWatchedShowItem {
+            tmdb_id: tmdb_opt,
+            imdb_id: imdb_opt,
+            title: entry.show.title,
+            year: entry.show.year,
+            seasons: show_seasons,
+        });
     }
 
     Ok(out)
