@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, AppState, Actions, StreamPickerData } from "../globals.slint";
 import { AppButton } from "app-button.slint";
+import { ChoicePill } from "controls.slint";
 
 export component StreamPickerModal inherits Rectangle {
     in property <bool> open: false;
@@ -88,6 +89,48 @@ export component StreamPickerModal inherits Rectangle {
             Rectangle {
                 height: 1px;
                 background: Theme.border;
+            }
+
+            // Quality / Source Filter & Sort Toolbar
+            if !AppState.stream-picker-loading : HorizontalLayout {
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+
+                    for f in ["All", "4K", "1080p", "720p", "Direct", "P2P"] : ChoicePill {
+                        label: f;
+                        active: AppState.stream-picker-filter == f;
+                        clicked => {
+                            AppState.stream-picker-filter = f;
+                            Actions.filter-stream-picker(f, AppState.stream-picker-sort);
+                        }
+                    }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: end;
+
+                    Text {
+                        text: "Sort:";
+                        color: Theme.text-muted;
+                        font-size: 11.5px;
+                        vertical-alignment: center;
+                    }
+
+                    for s in ["Quality", "Seeders", "Size"] : ChoicePill {
+                        label: s;
+                        active: AppState.stream-picker-sort == s;
+                        clicked => {
+                            AppState.stream-picker-sort = s;
+                            Actions.filter-stream-picker(AppState.stream-picker-filter, s);
+                        }
+                    }
+                }
             }
 
             // Loading state

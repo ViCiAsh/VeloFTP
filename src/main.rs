@@ -1407,6 +1407,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             resolved_c.lock().unwrap_or_else(|e| e.into_inner()).clear();
             ui.global::<AppState>().set_stream_picker_open(true);
             ui.global::<AppState>().set_stream_picker_loading(true);
+            ui.global::<AppState>().set_stream_picker_filter("All".into());
+            ui.global::<AppState>().set_stream_picker_sort("Quality".into());
             ui.global::<AppState>().set_stream_picker_title(title_str.into());
             ui.global::<AppState>().set_stream_picker_key(key_str.into());
             ui.global::<AppState>()
@@ -1484,48 +1486,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 };
 
-                let picker_streams: Vec<StreamPickerData> = streams
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, s)| {
-                        let supported = s.is_supported();
-                        let seeders_count = s.seeders();
-                        let unsupported_reason = if supported {
-                            String::new()
-                        } else {
-                            match &s.source {
-                                crate::stremio::StreamSource::Unsupported { reason } => {
-                                    reason.clone()
-                                }
-                                _ => "Unsupported source".to_string(),
-                            }
-                        };
-
-                        StreamPickerData {
-                            stream_index: idx as i32,
-                            addon_id: s.addon_id.clone().unwrap_or_default().into(),
-                            addon_name: s
-                                .addon_name
-                                .clone()
-                                .unwrap_or_else(|| "Addon".to_string())
-                                .into(),
-                            title: s.display_title().into(),
-                            quality: s.quality_badge().into(),
-                            size: s.size_text().into(),
-                            seeders: if seeders_count > 0 {
-                                format!("{seeders_count}")
-                            } else {
-                                String::new()
-                            }
-                            .into(),
-                            source_badge: s.source_badge().into(),
-                            is_p2p: s.is_p2p(),
-                            supported,
-                            unsupported_reason: unsupported_reason.into(),
-                        }
-                    })
-                    .collect();
-
+                let picker_streams = build_filtered_stream_picker_items(&streams, "All", "Quality");
                 *resolved_bg.lock().unwrap_or_else(|e| e.into_inner()) = streams;
 
                 let _ = slint::invoke_from_event_loop(move || {
@@ -1536,6 +1497,19 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 });
             });
+        });
+    }
+
+    // Filter & Sort Stream Picker
+    {
+        let ui_weak = ui.as_weak();
+        let resolved_c = resolved_streams.clone();
+        actions.on_filter_stream_picker(move |filter, sort| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let guard = resolved_c.lock().unwrap_or_else(|e| e.into_inner());
+            let items = build_filtered_stream_picker_items(&guard, filter.as_str(), sort.as_str());
+            ui.global::<AppState>()
+                .set_stream_picker_streams(ModelRc::new(VecModel::from(items)));
         });
     }
 
@@ -7584,6 +7558,82 @@ fn update_search_results_async(
             });
         }
     });
+}
+
+fn build_filtered_stream_picker_items(
+    streams: &[crate::stremio::ParsedStream],
+    filter: &str,
+    sort: &str,
+) -> Vec<StreamPickerData> {
+    let mut indexed: Vec<(usize, &crate::stremio::ParsedStream)> = streams
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| match filter {
+            "4K" => s.quality_tier() == "4K",
+            "1080p" => s.quality_tier() == "1080p",
+            "720p" => s.quality_tier() == "720p",
+            "Direct" => s.is_direct_http(),
+            "P2P" => s.is_p2p(),
+            _ => true,
+        })
+        .collect();
+
+    indexed.sort_by(|(_, a), (_, b)| {
+        b.is_supported().cmp(&a.is_supported()).then_with(|| match sort {
+            "Seeders" => b
+                .seeders()
+                .cmp(&a.seeders())
+                .then_with(|| b.quality_score().cmp(&a.quality_score())),
+            "Size" => b
+                .size_bytes_estimate()
+                .cmp(&a.size_bytes_estimate())
+                .then_with(|| b.seeders().cmp(&a.seeders())),
+            _ => b
+                .quality_score()
+                .cmp(&a.quality_score())
+                .then_with(|| b.is_direct_http().cmp(&a.is_direct_http()))
+                .then_with(|| b.seeders().cmp(&a.seeders())),
+        })
+    });
+
+    indexed
+        .into_iter()
+        .map(|(orig_idx, s)| {
+            let supported = s.is_supported();
+            let seeders_count = s.seeders();
+            let unsupported_reason = if supported {
+                String::new()
+            } else {
+                match &s.source {
+                    crate::stremio::StreamSource::Unsupported { reason } => reason.clone(),
+                    _ => "Unsupported source".to_string(),
+                }
+            };
+
+            StreamPickerData {
+                stream_index: orig_idx as i32,
+                addon_id: s.addon_id.clone().unwrap_or_default().into(),
+                addon_name: s
+                    .addon_name
+                    .clone()
+                    .unwrap_or_else(|| "Addon".to_string())
+                    .into(),
+                title: s.display_title().into(),
+                quality: s.quality_badge().into(),
+                size: s.size_text().into(),
+                seeders: if seeders_count > 0 {
+                    format!("{seeders_count}")
+                } else {
+                    String::new()
+                }
+                .into(),
+                source_badge: s.source_badge().into(),
+                is_p2p: s.is_p2p(),
+                supported,
+                unsupported_reason: unsupported_reason.into(),
+            }
+        })
+        .collect()
 }
 
 fn cached_tmdb_local_path(

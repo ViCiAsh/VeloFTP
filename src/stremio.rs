@@ -631,6 +631,43 @@ impl ParsedStream {
         String::new()
     }
 
+    pub fn size_bytes_estimate(&self) -> u64 {
+        let text = self.combined_text();
+        let Ok(re) = regex::Regex::new(r"(?i)(\d+(?:\.\d+)?)\s*(TB|GB|MB)") else {
+            return 0;
+        };
+        let Some(cap) = re.captures(&text) else {
+            return 0;
+        };
+        let val: f64 = cap[1].parse().unwrap_or(0.0);
+        let mult = match cap[2].to_ascii_uppercase().as_str() {
+            "TB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+            "GB" => 1024.0 * 1024.0 * 1024.0,
+            "MB" => 1024.0 * 1024.0,
+            _ => 1.0,
+        };
+        (val * mult) as u64
+    }
+
+    pub fn quality_tier(&self) -> &'static str {
+        let low = self.combined_text().to_lowercase();
+        if low.contains("2160p") || low.contains("4k") || low.contains("uhd") {
+            "4K"
+        } else if low.contains("1080p") {
+            "1080p"
+        } else if low.contains("720p") {
+            "720p"
+        } else if low.contains("480p") {
+            "480p"
+        } else {
+            "Other"
+        }
+    }
+
+    pub fn quality_score(&self) -> u8 {
+        quality_rank(&self.combined_text())
+    }
+
     pub fn seeders(&self) -> u32 {
         let text = self.combined_text();
         // Match common Torrentio / MediaFusion / Comet patterns: "👤 142", "S: 142", "Seeders: 142"
