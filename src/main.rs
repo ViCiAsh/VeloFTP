@@ -904,9 +904,23 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
 
+                if let Ok(mut s) = storage_c.get_settings() {
+                    if added {
+                        s.library_statuses.insert(key.clone(), "watching".to_string());
+                    } else if s.library_statuses.get(&key).map(|v| v.as_str()) == Some("watching") {
+                        s.library_statuses.remove(&key);
+                    }
+                    let _ = storage_c.save_settings(&s);
+                }
+
                 let mut detail = ui.global::<AppState>().get_detail();
                 if detail.item_key.as_str() == key.as_str() {
                     detail.in_currently_watching = added;
+                    if added {
+                        detail.library_status = "watching".into();
+                    } else if detail.library_status.as_str() == "watching" {
+                        detail.library_status = "".into();
+                    }
                     ui.global::<AppState>().set_detail(detail);
                 }
 
@@ -918,6 +932,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 );
                 if td_key == key {
                     td.in_currently_watching = added;
+                    if added {
+                        td.library_status = "watching".into();
+                    } else if td.library_status.as_str() == "watching" {
+                        td.library_status = "".into();
+                    }
                     ui.global::<AppState>().set_torrent_detail(td);
                 }
 
@@ -1197,6 +1216,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
                 detail.episodes = ModelRc::new(VecModel::from(updated));
+                sync_ftp_detail_episode_stats(&mut detail);
                 ui.global::<AppState>().set_detail(detail);
             }
         });
@@ -1252,6 +1272,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
                 detail.episodes = ModelRc::new(VecModel::from(updated));
+                sync_ftp_detail_episode_stats(&mut detail);
                 ui.global::<AppState>().set_detail(detail);
             }
             ui.global::<AppState>().set_status_banner(
@@ -1335,6 +1356,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
                 detail.episodes = ModelRc::new(VecModel::from(updated));
+                sync_ftp_detail_episode_stats(&mut detail);
                 ui.global::<AppState>().set_detail(detail);
             }
             ui.global::<AppState>().set_status_banner(
@@ -1462,6 +1484,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
                 detail.episodes = ModelRc::new(VecModel::from(updated));
+                sync_torrent_detail_episode_stats(&mut detail);
                 let show_watched =
                     recompute_torrent_show_watched(&storage_c, tmdb_id as u64, None);
                 detail.is_watched = show_watched;
@@ -1554,6 +1577,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
                 detail.episodes = ModelRc::new(VecModel::from(updated));
+                sync_torrent_detail_episode_stats(&mut detail);
                 ui.global::<AppState>().set_torrent_detail(detail);
             }
 
@@ -1619,6 +1643,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
                 detail.episodes = ModelRc::new(VecModel::from(updated));
+                sync_torrent_detail_episode_stats(&mut detail);
                 ui.global::<AppState>().set_torrent_detail(detail);
                 if !synced_eps.is_empty() {
                     spawn_trakt_sync_watched(
@@ -3228,6 +3253,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             detail.overview = "".into();
             detail.seasons = ModelRc::new(VecModel::from(Vec::<i32>::new()));
             detail.episodes = ModelRc::new(VecModel::from(Vec::<TorrentEpisodeData>::new()));
+            sync_torrent_detail_episode_stats(&mut detail);
             detail.imdb_id = "".into();
             detail.in_library = false;
             detail.is_unreleased = false;
@@ -3338,6 +3364,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         })
                         .unwrap_or_default();
                     detail.episodes = ModelRc::new(VecModel::from(eps));
+                    sync_torrent_detail_episode_stats(&mut detail);
                 }
 
                 let poster_local = cached_tmdb_local_path(&posters_dir, "w342", entry.poster_path.as_deref());
@@ -3643,6 +3670,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     .map(TorrentEpisodeBlueprint::into_slint)
                                     .collect();
                                 detail.episodes = ModelRc::new(VecModel::from(ui_eps));
+                                sync_torrent_detail_episode_stats(&mut detail);
                             }
                             ui.global::<AppState>().set_torrent_detail(detail);
                             ui.global::<AppState>().set_torrent_detail_loading(false);
@@ -3702,12 +3730,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                         })
                         .collect();
                     detail.episodes = ModelRc::new(VecModel::from(eps));
+                    sync_torrent_detail_episode_stats(&mut detail);
                     ui.global::<AppState>().set_torrent_detail(detail);
                     return;
                 }
             }
 
             detail.episodes = ModelRc::new(VecModel::from(Vec::<TorrentEpisodeData>::new()));
+            sync_torrent_detail_episode_stats(&mut detail);
             ui.global::<AppState>().set_torrent_detail(detail);
 
             let mut tmdb_key = ui.global::<AppState>().get_tmdb_api_key().to_string();
@@ -3751,6 +3781,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 .map(TorrentEpisodeBlueprint::into_slint)
                                 .collect();
                             detail.episodes = ModelRc::new(VecModel::from(ui_eps));
+                            sync_torrent_detail_episode_stats(&mut detail);
                             ui.global::<AppState>().set_torrent_detail(detail);
                         }
                     }
@@ -13954,6 +13985,42 @@ fn apply_player_fullscreen(ui: &AppWindow, enter: bool) {
     }
 }
 
+fn sync_torrent_detail_episode_stats(detail: &mut TorrentDetailData) {
+    let mut watched = 0i32;
+    let mut total = 0i32;
+    let eps = detail.episodes.clone();
+    for i in 0..eps.row_count() {
+        if let Some(e) = eps.row_data(i) {
+            if !e.is_unreleased {
+                total += 1;
+                if e.watched {
+                    watched += 1;
+                }
+            }
+        }
+    }
+    detail.watched_episodes_count = watched;
+    detail.total_episodes_count = total;
+}
+
+fn sync_ftp_detail_episode_stats(detail: &mut DetailData) {
+    let mut watched = 0i32;
+    let mut total = 0i32;
+    let eps = detail.episodes.clone();
+    for i in 0..eps.row_count() {
+        if let Some(e) = eps.row_data(i) {
+            if detail.selected_season == 0 || e.season == detail.selected_season {
+                total += 1;
+                if e.watched {
+                    watched += 1;
+                }
+            }
+        }
+    }
+    detail.watched_episodes_count = watched;
+    detail.total_episodes_count = total;
+}
+
 fn detect_os_reduced_motion() -> bool {
     #[cfg(target_os = "windows")]
     {
@@ -14696,7 +14763,7 @@ fn open_detail_modal_async(
                     .get(&item_key)
                     .copied()
                     .unwrap_or(0) as i32;
-                let detail = DetailData {
+                let mut detail = DetailData {
                     open: true,
                     is_show: prep.is_show,
                     item_key: item_key.clone().into(),
@@ -14720,6 +14787,8 @@ fn open_detail_modal_async(
                     has_backdrop,
                     seasons: ModelRc::new(VecModel::from(prep.seasons)),
                     selected_season: prep.selected_season,
+                    watched_episodes_count: 0,
+                    total_episodes_count: 0,
                     episodes: ModelRc::new(VecModel::from(ep_models)),
                     versions: ModelRc::new(VecModel::from(ver_models)),
                     similar_items: ModelRc::new(VecModel::from(sim_cards)),
@@ -14729,6 +14798,7 @@ fn open_detail_modal_async(
                     fix_match_results: ModelRc::new(VecModel::from(Vec::<TmdbMatchOption>::new())),
                     fix_match_status: SharedString::default(),
                 };
+                sync_ftp_detail_episode_stats(&mut detail);
                 ui.global::<AppState>().set_detail(detail);
                 let pl_models: Vec<PlaylistItemData> = pls
                     .into_iter()

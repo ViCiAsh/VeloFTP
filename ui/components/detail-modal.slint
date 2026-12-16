@@ -346,7 +346,8 @@ export component DetailModal inherits Rectangle {
                             { id: "dropped", label: "Dropped" },
                         ] : ChoicePill {
                             label: st.label;
-                            active: AppState.detail.library-status == st.id;
+                            active: AppState.detail.library-status == st.id
+                                || (st.id == "watching" && AppState.detail.library-status == "" && AppState.detail.in-currently-watching);
                             clicked => {
                                 Actions.set-library-status(
                                     AppState.detail.item-key,
@@ -635,6 +636,48 @@ export component DetailModal inherits Rectangle {
                         variant: "secondary";
                         btn-height: 30px;
                         clicked => { Actions.download-season(); }
+                    }
+                }
+
+                // Mark as Watched Section (Mark All Episodes | Mark Episode Range)
+                if AppState.detail.total-episodes-count > 0 : VerticalLayout {
+                    spacing: 5px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Season Progress";
+                            color: Theme.text-muted;
+                            font-size: 11.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text {
+                            text: "\{AppState.detail.watched-episodes-count} / \{AppState.detail.total-episodes-count} watched · \{Math.round(AppState.detail.watched-episodes-count * 100 / AppState.detail.total-episodes-count)}%";
+                            color: AppState.detail.watched-episodes-count >= AppState.detail.total-episodes-count ? Theme.accent : Theme.text-secondary;
+                            font-size: 11.5px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 5px;
+                        border-radius: 2.5px;
+                        background: Theme.surface-elevated;
+                        clip: true;
+
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            height: 100%;
+                            width: parent.width * Math.clamp(AppState.detail.watched-episodes-count / AppState.detail.total-episodes-count, 0.0, 1.0);
+                            border-radius: 2.5px;
+                            background: Theme.accent;
+
+                            animate width { duration: 220ms; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+                        }
                     }
                 }
 
