@@ -8,6 +8,7 @@ use std::time::Duration;
 use tracing::{debug, info, warn};
 
 const TRAKT_API_BASE: &str = "https://api.trakt.tv";
+const TRAKT_AUTH_BASE: &str = "https://auth.trakt.tv";
 pub const TRAKT_PKCE_REDIRECT_URI: &str = "http://127.0.0.1:47392/callback";
 pub const TRAKT_PKCE_BIND_ADDR: &str = "127.0.0.1:47392";
 
@@ -138,7 +139,7 @@ pub fn build_pkce_authorize_url(client_id: &str, code_challenge: &str) -> String
         percent_encoding::NON_ALPHANUMERIC,
     );
     format!(
-        "https://trakt.tv/oauth/authorize?response_type=code&client_id={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256",
+        "{TRAKT_AUTH_BASE}/oauth/authorize?response_type=code&client_id={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256",
         client_id.trim(),
         encoded_redirect,
         code_challenge
@@ -151,7 +152,7 @@ pub async fn exchange_pkce_code(
     code: &str,
     code_verifier: &str,
 ) -> Result<TokenResponse> {
-    let url = format!("{TRAKT_API_BASE}/oauth/token");
+    let url = format!("{TRAKT_AUTH_BASE}/oauth/token");
     let resp = apply_trakt_headers(client.post(&url), client_id, None)
         .json(&json!({
             "code": code.trim(),
@@ -341,22 +342,27 @@ pub async fn refresh_access_token(
     client_secret: &str,
     refresh_token: &str,
 ) -> Result<TokenResponse> {
-    let url = format!("{TRAKT_API_BASE}/oauth/token");
-    let body = if client_secret.trim().is_empty() {
-        json!({
-            "refresh_token": refresh_token.trim(),
-            "client_id": client_id.trim(),
-            "redirect_uri": TRAKT_PKCE_REDIRECT_URI,
-            "grant_type": "refresh_token",
-        })
+    let (url, body) = if client_secret.trim().is_empty() {
+        (
+            format!("{TRAKT_AUTH_BASE}/oauth/token"),
+            json!({
+                "refresh_token": refresh_token.trim(),
+                "client_id": client_id.trim(),
+                "redirect_uri": TRAKT_PKCE_REDIRECT_URI,
+                "grant_type": "refresh_token",
+            }),
+        )
     } else {
-        json!({
-            "refresh_token": refresh_token.trim(),
-            "client_id": client_id.trim(),
-            "client_secret": client_secret.trim(),
-            "redirect_uri": "urn:ietf:wg:oauth:2.0:oob",
-            "grant_type": "refresh_token",
-        })
+        (
+            format!("{TRAKT_API_BASE}/oauth/token"),
+            json!({
+                "refresh_token": refresh_token.trim(),
+                "client_id": client_id.trim(),
+                "client_secret": client_secret.trim(),
+                "redirect_uri": "urn:ietf:wg:oauth:2.0:oob",
+                "grant_type": "refresh_token",
+            }),
+        )
     };
     let resp = apply_trakt_headers(client.post(&url), client_id, None)
         .json(&body)
