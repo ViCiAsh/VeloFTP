@@ -789,7 +789,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let _ = storage_c.set_watched(key_str, watched);
             if let Ok(all_media) = storage_c.list_media() {
                 for m in all_media {
-                    if m.show_id.as_deref() == Some(key_str) {
+                    if item_group_key(&m) == key_str {
                         let _ = storage_c.set_watched(&format!("ep:{}", m.id), watched);
                     }
                 }
@@ -840,7 +840,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let mut count = 0usize;
             if let Ok(all_media) = storage_c.list_media() {
                 for m in all_media {
-                    if m.show_id.as_deref() == Some(key_str)
+                    if item_group_key(&m) == key_str
                         && m.season.unwrap_or(1) as i32 == season
                     {
                         let ep_n = m.episode.unwrap_or(0) as i32;
@@ -2660,6 +2660,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         actions.on_play_media(move |media_id| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let id = media_id.to_string();
+
+            // Resume Torrent item from Continue Watching shelf
+            if let Some(rest) = id.strip_prefix("torrent-cw:") {
+                let parts: Vec<&str> = rest.split(':').collect();
+                if parts.len() >= 2 {
+                    if let Ok(tmdb_id) = parts[1].parse::<i32>() {
+                        let media_type = parts[0].to_string();
+                        ui.global::<Actions>()
+                            .invoke_open_torrent_detail(tmdb_id, media_type.into());
+                        return;
+                    }
+                }
+            }
+
             let Ok(Some(item)) = storage_c.get_media(&id) else {
                 ui.global::<AppState>()
                     .set_status_banner("Media item not found".into());
@@ -6406,15 +6420,28 @@ fn make_playback_callbacks(
                     if sec_bucket > 0
                         && last_saved_sec.swap(sec_bucket, Ordering::Relaxed) != sec_bucket
                     {
+                        let is_done = dur > 60.0 && pos / dur >= 0.90;
                         let _ = storage_prog.upsert_torrent_progress(
                             &crate::models::TorrentProgress {
-                                key: tkey,
+                                key: tkey.clone(),
                                 position_secs: pos,
                                 duration_secs: dur,
-                                watched: dur > 60.0 && pos / dur >= 0.90,
+                                watched: is_done,
                                 updated_ts: now_unix_ts(),
                             },
                         );
+                        let cw_id = format!("torrent-cw:{tkey}");
+                        if is_done {
+                            let _ = storage_prog.remove_history(&cw_id);
+                        } else if let Ok(hist) = storage_prog.list_history() {
+                            if let Some(mut entry) = hist.into_iter().find(|h| h.media_id == cw_id)
+                            {
+                                entry.position_secs = pos;
+                                entry.duration_secs = dur;
+                                entry.watched_ts = now_unix_ts();
+                                let _ = storage_prog.record_watch(&entry);
+                            }
+                        }
                     }
                 }
             }
@@ -8612,6 +8639,28 @@ fn start_torrent_builtin_playback(
         }
     }
 
+    // Record in Continue Watching history (Home shelf) for non-magnet TMDB titles
+    if progress_key.starts_with("movie:") || progress_key.starts_with("tv:") {
+        let cw_sub = if parts.len() == 4 {
+            format!(
+                "Torrent · S{:02}E{:02}",
+                parts[2].parse::<u32>().unwrap_or(1),
+                parts[3].parse::<u32>().unwrap_or(1)
+            )
+        } else {
+            "Torrent".to_string()
+        };
+        let _ = storage.record_watch(&WatchHistoryEntry {
+            media_id: format!("torrent-cw:{progress_key}"),
+            title: display_title.clone(),
+            subtitle: cw_sub,
+            position_secs: resume_pos,
+            duration_secs: 0.0,
+            watched_ts: now_unix_ts(),
+        });
+        refresh_history(ui, storage);
+    }
+
     set_active_torrent_progress_key(Some(progress_key));
 
     let mut pstate = ui.global::<AppState>().get_player();
@@ -9104,11 +9153,32 @@ fn build_hero_data(
 }
 
 fn refresh_history(ui: &AppWindow, storage: &Storage) {
+    let watched_set = storage.list_watched().unwrap_or_default();
     let hist: Vec<HistoryItemData> = storage
         .list_history()
         .unwrap_or_default()
         .into_iter()
-        .take(6)
+        .filter(|h| {
+            // Drop completed items (>= 90% watched) or manually marked watched
+            if h.duration_secs > 60.0 && h.position_secs / h.duration_secs >= 0.90 {
+                return false;
+            }
+            if let Some(tkey) = h.media_id.strip_prefix("torrent-cw:") {
+                if storage
+                    .get_torrent_progress(tkey)
+                    .ok()
+                    .flatten()
+                    .map(|p| p.watched)
+                    .unwrap_or(false)
+                {
+                    return false;
+                }
+            } else if watched_set.contains(&format!("ep:{}", h.media_id)) {
+                return false;
+            }
+            true
+        })
+        .take(8)
         .map(|h| {
             let progress = if h.duration_secs > 1.0 {
                 (h.position_secs / h.duration_secs) as f32
@@ -10223,6 +10293,10 @@ fn build_season_episodes_for_player(storage: &Storage, item: &MediaItem) -> Vec<
                 ep.quality.as_deref().unwrap_or(&ep.extension.to_uppercase()),
                 format_bytes(ep.size_bytes)
             );
+            let ep_watched = storage
+                .list_watched()
+                .map(|w| w.contains(&format!("ep:{}", ep.id)))
+                .unwrap_or(false);
             EpisodeItemData {
                 media_id: ep.id.into(),
                 season: ep.season.unwrap_or(1) as i32,
@@ -10232,10 +10306,7 @@ fn build_season_episodes_for_player(storage: &Storage, item: &MediaItem) -> Vec<
                 server_name: meta.into(),
                 download_state: 0,
                 download_progress: 0.0,
-                watched: storage
-                    .list_watched()
-                    .map(|w| w.contains(&format!("ep:{}", ep.id)))
-                    .unwrap_or(false),
+                watched: ep_watched,
             }
         })
         .collect()

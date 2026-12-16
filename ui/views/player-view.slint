@@ -1540,7 +1540,7 @@ export component PlayerView inherits Rectangle {
                 height: 100%;
                 content-width: drawer.width - 12px;
                 init => {
-                    self.viewport-y = -Math.max(0px, AppState.player.current-episode-index * 54px - 108px);
+                    self.content-y = -Math.max(0px, AppState.player.current-episode-index * 54px - 108px);
                 }
 
                 VerticalLayout {

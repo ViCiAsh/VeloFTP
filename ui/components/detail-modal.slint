@@ -489,31 +489,6 @@ export component DetailModal inherits Rectangle {
                                     alignment: center;
                                     HorizontalLayout {
                                         spacing: 8px;
-
-                                        // Per-episode Watched Eye toggle
-                                        Rectangle {
-                                            width: 32px;
-                                            height: 32px;
-                                            border-radius: Theme.radius-sm;
-                                            background: ep.watched ? #22C55E22 : (eye-ta.has-hover ? Theme.surface-hover : transparent);
-                                            border-width: 1px;
-                                            border-color: ep.watched ? #22C55E66 : Theme.border;
-
-                                            eye-ta := TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => { Actions.toggle-ftp-episode-watched(ep.media-id); }
-                                            }
-
-                                            Image {
-                                                source: ep.watched ? @image-url("../assets/icons/eye.svg") : @image-url("../assets/icons/eye-off.svg");
-                                                width: 16px;
-                                                height: 16px;
-                                                x: (parent.width - self.width) / 2;
-                                                y: (parent.height - self.height) / 2;
-                                                colorize: ep.watched ? #4ADE80 : Theme.text-muted;
-                                            }
-                                        }
-
                                         MorphDownloadButton {
                                             compact: true;
                                             btn-height: 30px;
