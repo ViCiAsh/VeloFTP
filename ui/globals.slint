@@ -505,6 +505,8 @@ export global AppState {
     in-out property <string> torrent-remove-title: "";
     in-out property <bool> stream-picker-open: false;
     in-out property <bool> stream-picker-loading: false;
+    in-out property <bool> stream-picker-ftp-loading: false;
+    in-out property <string> stream-picker-ftp-status: "";
     in-out property <int> stream-picker-source-tab: 0; // 0 = FTP, 1 = Torrents
     in-out property <string> last-used-source: "";
     in property <[FtpStreamOption]> stream-picker-ftp-streams: [];

@@ -2579,17 +2579,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .iter()
                 .map(|s| s.server_name.to_string())
                 .collect();
+            // Skip servers that already returned indexed hits OR already have a full local path index
             let servers_to_probe: Vec<ServerConfig> = enabled_servers
                 .into_iter()
-                .filter(|s| !indexed_server_names.contains(&s.name))
+                .filter(|s| {
+                    !indexed_server_names.contains(&s.name)
+                        && (s.last_indexed_ts.is_none() || s.item_count == 0)
+                })
                 .collect();
 
-            let default_tab = if !ftp_streams.is_empty() && has_imdb {
+            let has_ftp_activity = !ftp_streams.is_empty() || !servers_to_probe.is_empty();
+            let default_tab = if has_ftp_activity && has_imdb {
                 storage_c
                     .get_settings()
                     .map(|s| s.last_used_source_tab.clamp(0, 1))
                     .unwrap_or(0)
-            } else if !ftp_streams.is_empty() {
+            } else if has_ftp_activity {
                 0
             } else {
                 1
@@ -2599,6 +2604,19 @@ fn main() -> Result<(), Box<dyn Error>> {
             st.set_stream_picker_open(true);
             st.set_stream_picker_source_tab(default_tab);
             st.set_stream_picker_ftp_streams(ModelRc::new(VecModel::from(ftp_streams)));
+            st.set_stream_picker_ftp_loading(!servers_to_probe.is_empty());
+            st.set_stream_picker_ftp_status(
+                if !servers_to_probe.is_empty() {
+                    format!(
+                        "Searching {} FTP server{}...",
+                        servers_to_probe.len(),
+                        if servers_to_probe.len() == 1 { "" } else { "s" }
+                    )
+                } else {
+                    String::new()
+                }
+                .into(),
+            );
             st.set_stream_picker_loading(has_imdb);
             st.set_stream_picker_filter("All".into());
             st.set_stream_picker_plugin("All Plugins".into());
@@ -2614,71 +2632,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Vec::<StreamPickerData>::new(),
             )));
 
-            // Hybrid On-Demand Live FTP Search across enabled servers without indexed hits
+            // Hybrid On-Demand Live FTP Search (streams results incrementally as each server responds)
             if !servers_to_probe.is_empty() {
-                let ui_w_ftp = ui_weak.clone();
-                let probe_title = clean_title.to_string();
-                let probe_key = key_str.clone();
-                let req_s = (ep_season > 0).then_some(ep_season as u16);
-                let req_e = (ep_number > 0).then_some(ep_number as u16);
-                rt_c.spawn(async move {
-                    let mut set = tokio::task::JoinSet::new();
-                    for srv in servers_to_probe {
-                        let t = probe_title.clone();
-                        set.spawn(async move {
-                            let hits = sources::live_search_server_for_title(&srv, &t, req_s, req_e).await;
-                            (srv, hits)
-                        });
-                    }
-                    let mut live_opts: Vec<(String, String, String, String, String)> = Vec::new();
-                    while let Some(Ok((srv, hits))) = set.join_next().await {
-                        for h in hits {
-                            let parsed = parser::parse_media_filename(&h.name, &[]);
-                            let quality = parsed.quality.unwrap_or_else(|| "HD".to_string());
-                            let size_text = if h.size_bytes > 0 {
-                                format_bytes(h.size_bytes)
-                            } else {
-                                "Live FTP".to_string()
-                            };
-                            let mid = format!("live-ftp:{}|{}", srv.id, h.path);
-                            live_opts.push((mid, srv.name.clone(), quality, size_text, h.name));
-                        }
-                    }
-                    if live_opts.is_empty() {
-                        return;
-                    }
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = ui_w_ftp.upgrade() {
-                            let st = ui.global::<AppState>();
-                            if !st.get_stream_picker_open()
-                                || st.get_stream_picker_key().as_str() != probe_key.as_str()
-                            {
-                                return;
-                            }
-                            let existing = st.get_stream_picker_ftp_streams();
-                            let mut merged: Vec<FtpStreamOption> = Vec::with_capacity(existing.row_count() + live_opts.len());
-                            for i in 0..existing.row_count() {
-                                if let Some(row) = existing.row_data(i) {
-                                    merged.push(row);
-                                }
-                            }
-                            for (mid, sname, qual, sz, fname) in live_opts {
-                                let label = format!("{sname} · {qual} · {sz}");
-                                merged.push(FtpStreamOption {
-                                    media_id: mid.into(),
-                                    server_name: sname.into(),
-                                    quality: qual.into(),
-                                    size_text: sz.into(),
-                                    file_name: fname.into(),
-                                    label: label.into(),
-                                    download_state: 0,
-                                    download_progress: 0.0,
-                                });
-                            }
-                            st.set_stream_picker_ftp_streams(ModelRc::new(VecModel::from(merged)));
-                        }
-                    });
-                });
+                spawn_live_ftp_probe(
+                    &rt_c,
+                    ui_weak.clone(),
+                    servers_to_probe,
+                    clean_title.to_string(),
+                    key_str.clone(),
+                    (ep_season > 0).then_some(ep_season as u16),
+                    (ep_number > 0).then_some(ep_number as u16),
+                );
             }
 
             if !has_imdb {
@@ -2847,12 +2811,45 @@ fn main() -> Result<(), Box<dyn Error>> {
                 season,
                 episode,
             );
+            let indexed_server_names: HashSet<String> = ftp_streams
+                .iter()
+                .map(|s| s.server_name.to_string())
+                .collect();
+            let servers_to_probe: Vec<ServerConfig> = storage_c
+                .list_servers()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|s| {
+                    s.enabled
+                        && !indexed_server_names.contains(&s.name)
+                        && (s.last_indexed_ts.is_none() || s.item_count == 0)
+                })
+                .collect();
+
+            let picker_key = if tmdb_id > 0 {
+                format!("{}:{tmdb_id}", if is_ep { "tv" } else { "movie" })
+            } else {
+                key_str.clone()
+            };
 
             resolved_c.lock().unwrap_or_else(|e| e.into_inner()).clear();
             let st = ui.global::<AppState>();
             st.set_stream_picker_open(true);
             st.set_stream_picker_source_tab(0);
             st.set_stream_picker_ftp_streams(ModelRc::new(VecModel::from(ftp_streams)));
+            st.set_stream_picker_ftp_loading(!servers_to_probe.is_empty());
+            st.set_stream_picker_ftp_status(
+                if !servers_to_probe.is_empty() {
+                    format!(
+                        "Searching {} FTP server{}...",
+                        servers_to_probe.len(),
+                        if servers_to_probe.len() == 1 { "" } else { "s" }
+                    )
+                } else {
+                    String::new()
+                }
+                .into(),
+            );
             st.set_stream_picker_filter("All".into());
             st.set_stream_picker_plugin("All Plugins".into());
             st.set_stream_picker_plugins(ModelRc::new(VecModel::from(vec![
@@ -2860,18 +2857,23 @@ fn main() -> Result<(), Box<dyn Error>> {
             ])));
             st.set_stream_picker_sort("Quality".into());
             st.set_stream_picker_title(title_str.into());
-            st.set_stream_picker_key(
-                if tmdb_id > 0 {
-                    format!("{}:{tmdb_id}", if is_ep { "tv" } else { "movie" })
-                } else {
-                    key_str.clone()
-                }
-                .into(),
-            );
+            st.set_stream_picker_key(picker_key.clone().into());
             st.set_stream_picker_media_type(if is_ep { "series" } else { "movie" }.into());
             st.set_stream_picker_streams(ModelRc::new(VecModel::from(
                 Vec::<StreamPickerData>::new(),
             )));
+
+            if !servers_to_probe.is_empty() {
+                spawn_live_ftp_probe(
+                    &rt_c,
+                    ui_weak.clone(),
+                    servers_to_probe,
+                    clean_title.clone(),
+                    picker_key,
+                    (season > 0).then_some(season as u16),
+                    (episode > 0).then_some(episode as u16),
+                );
+            }
 
             let api_key = storage_c
                 .get_settings()
@@ -9323,6 +9325,119 @@ fn spawn_tmdb_enrichment_task(
     });
 }
 
+/// Streams live on-demand FTP search hits into the Stream Picker as each server finishes,
+/// updating the FTP loading spinner and status text incrementally so fast servers never wait on slow ones.
+fn spawn_live_ftp_probe(
+    rt: &Arc<tokio::runtime::Runtime>,
+    ui_weak: Weak<AppWindow>,
+    servers_to_probe: Vec<ServerConfig>,
+    probe_title: String,
+    probe_key: String,
+    req_s: Option<u16>,
+    req_e: Option<u16>,
+) {
+    let total = servers_to_probe.len();
+    if total == 0 {
+        return;
+    }
+    rt.spawn(async move {
+        let mut set = tokio::task::JoinSet::new();
+        for srv in servers_to_probe {
+            let t = probe_title.clone();
+            set.spawn(async move {
+                let hits = sources::live_search_server_for_title(&srv, &t, req_s, req_e).await;
+                (srv, hits)
+            });
+        }
+        let mut remaining = total;
+        while let Some(res) = set.join_next().await {
+            remaining = remaining.saturating_sub(1);
+            let mut batch_opts: Vec<(String, String, String, String, String)> = Vec::new();
+            if let Ok((srv, hits)) = res {
+                for h in hits {
+                    let parsed = parser::parse_media_filename(&h.name, &[]);
+                    let quality = parsed.quality.unwrap_or_else(|| "HD".to_string());
+                    let size_text = if h.size_bytes > 0 {
+                        format_bytes(h.size_bytes)
+                    } else {
+                        "Live FTP".to_string()
+                    };
+                    let mid = format!("live-ftp:{}|{}", srv.id, h.path);
+                    batch_opts.push((mid, srv.name.clone(), quality, size_text, h.name));
+                }
+            }
+            let ui_w = ui_weak.clone();
+            let key_c = probe_key.clone();
+            let rem_now = remaining;
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_w.upgrade() {
+                    let st = ui.global::<AppState>();
+                    if !st.get_stream_picker_open()
+                        || st.get_stream_picker_key().as_str() != key_c.as_str()
+                    {
+                        return;
+                    }
+                    if !batch_opts.is_empty() {
+                        let existing = st.get_stream_picker_ftp_streams();
+                        let mut seen_ids: HashSet<String> = HashSet::with_capacity(existing.row_count());
+                        let mut merged: Vec<FtpStreamOption> =
+                            Vec::with_capacity(existing.row_count() + batch_opts.len());
+                        for i in 0..existing.row_count() {
+                            if let Some(row) = existing.row_data(i) {
+                                seen_ids.insert(row.media_id.to_string());
+                                merged.push(row);
+                            }
+                        }
+                        for (mid, sname, qual, sz, fname) in batch_opts {
+                            if seen_ids.insert(mid.clone()) {
+                                let label = format!("{sname} · {qual} · {sz}");
+                                merged.push(FtpStreamOption {
+                                    media_id: mid.into(),
+                                    server_name: sname.into(),
+                                    quality: qual.into(),
+                                    size_text: sz.into(),
+                                    file_name: fname.into(),
+                                    label: label.into(),
+                                    download_state: 0,
+                                    download_progress: 0.0,
+                                });
+                            }
+                        }
+                        st.set_stream_picker_ftp_streams(ModelRc::new(VecModel::from(merged)));
+                    }
+                    if rem_now > 0 {
+                        st.set_stream_picker_ftp_loading(true);
+                        st.set_stream_picker_ftp_status(
+                            format!(
+                                "Searching {rem_now} more FTP server{}...",
+                                if rem_now == 1 { "" } else { "s" }
+                            )
+                            .into(),
+                        );
+                    } else {
+                        st.set_stream_picker_ftp_loading(false);
+                        st.set_stream_picker_ftp_status(SharedString::default());
+                    }
+                }
+            });
+        }
+        // Final safety clear in case the loop ended without hitting rem_now == 0
+        let ui_end = ui_weak.clone();
+        let key_end = probe_key;
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_end.upgrade() {
+                let st = ui.global::<AppState>();
+                if st.get_stream_picker_open()
+                    && st.get_stream_picker_key().as_str() == key_end.as_str()
+                {
+                    st.set_stream_picker_ftp_loading(false);
+                    st.set_stream_picker_ftp_status(SharedString::default());
+                }
+            }
+        });
+    });
+}
+
 fn spawn_crawl_task(
     ui_weak: Weak<AppWindow>,
     storage: Storage,
@@ -9342,26 +9457,21 @@ fn spawn_crawl_task(
             st.set_is_crawling(true);
             st.set_crawl_paused(false);
             st.set_crawl_progress(0.0);
-            st.set_status_banner("Indexing servers...".into());
+            st.set_status_banner("Path-indexing servers (lightweight, no TMDB bloat)...".into());
         }
     });
 
     let rt_crawl = rt.clone();
     rt.spawn(async move {
         let settings = storage.get_settings().unwrap_or_default();
-        let tmdb_key = settings.tmdb_api_key.trim().to_string();
         let mut total_files = 0usize;
 
-        // Live streaming pipeline: persists discovered videos & triggers non-blocking UI refreshes.
-        // Immediately aborts on Stop via cancel_notify so Stop never hangs!
+        // Lightweight filename-only path indexing pipeline: persists only file paths & sizes
+        // for instant (<5ms) Stream Picker matching, without triggering TMDB metadata/poster bloat.
         let (batch_tx, mut batch_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<MediaItem>>();
         let live_storage = storage.clone();
-        let live_health = health.clone();
-        let live_ui = ui_weak.clone();
-        let live_rt = rt_crawl.clone();
         let live_ctrl = crawl_control.clone();
         let live_worker = tokio::spawn(async move {
-            let mut last_refresh = Instant::now() - Duration::from_secs(2);
             loop {
                 let notified = live_ctrl.cancel_notify.notified();
                 tokio::pin!(notified);
@@ -9397,17 +9507,6 @@ fn spawn_crawl_task(
                 if live_ctrl.is_cancelled() {
                     break;
                 }
-
-                // Non-blocking background UI refresh (never freezes the UI thread!)
-                if last_refresh.elapsed() >= Duration::from_millis(900) {
-                    last_refresh = Instant::now();
-                    refresh_ui_models_async(
-                        live_ui.clone(),
-                        live_storage.clone(),
-                        live_health.clone(),
-                        live_rt.clone(),
-                    );
-                }
             }
         });
 
@@ -9434,7 +9533,7 @@ fn spawn_crawl_task(
                 };
                 let pct = (frac * 100.0).round() as i32;
                 let msg = format!(
-                    "Indexing '{srv_name}': {} / {} dirs ({pct}%) · {} videos",
+                    "Path-indexing '{srv_name}': {} / {} dirs ({pct}%) · {} files",
                     prog.dirs_scanned, prog.dirs_total, prog.files_found
                 );
                 let ui_w = ui_p.clone();
@@ -9509,16 +9608,13 @@ fn spawn_crawl_task(
                 st.set_crawl_progress(0.0);
                 st.set_status_banner(
                     if was_cancelled {
-                        format!("Indexing stopped — saved {total_files} discovered videos")
+                        format!("Path indexing stopped — saved {total_files} file paths")
                     } else {
-                        format!("Indexed {total_files} videos")
+                        format!("Indexed {total_files} file paths (instant Stream Picker ready)")
                     }
                     .into(),
                 );
                 refresh_ui_models_async(ui_end.clone(), st_end, h_end, rt_end);
-                if !tmdb_key.is_empty() && !was_cancelled {
-                    ui.global::<Actions>().invoke_refresh_tmdb();
-                }
             }
         });
     });

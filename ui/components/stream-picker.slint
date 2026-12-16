@@ -59,10 +59,10 @@ export component StreamPickerModal inherits Rectangle {
 
                     Text {
                         text: AppState.stream-picker-source-tab == 0
-                            ? "\{AppState.stream-picker-ftp-streams.length} FTP file\{AppState.stream-picker-ftp-streams.length == 1 ? "" : "s"} · \{AppState.stream-picker-loading ? "Searching torrents..." : "\{AppState.stream-picker-streams.length} torrent streams"}"
+                            ? "\{AppState.stream-picker-ftp-loading ? (AppState.stream-picker-ftp-streams.length > 0 ? "\{AppState.stream-picker-ftp-streams.length} FTP found · \{AppState.stream-picker-ftp-status}" : (AppState.stream-picker-ftp-status != "" ? AppState.stream-picker-ftp-status : "Searching FTP servers...")) : "\{AppState.stream-picker-ftp-streams.length} FTP file\{AppState.stream-picker-ftp-streams.length == 1 ? "" : "s"}"} · \{AppState.stream-picker-loading ? "Searching torrents..." : "\{AppState.stream-picker-streams.length} torrent streams"}"
                             : (AppState.stream-picker-loading
                                 ? "Querying enabled Stremio addons..."
-                                : "\{AppState.stream-picker-streams.length} torrent stream\{AppState.stream-picker-streams.length == 1 ? "" : "s"} · \{AppState.stream-picker-ftp-streams.length} FTP files");
+                                : "\{AppState.stream-picker-streams.length} torrent stream\{AppState.stream-picker-streams.length == 1 ? "" : "s"} · \{AppState.stream-picker-ftp-loading ? "Searching FTP..." : "\{AppState.stream-picker-ftp-streams.length} FTP files"}");
                         color: Theme.text-muted;
                         font-size: 13px;
                     }
@@ -115,7 +115,9 @@ export component StreamPickerModal inherits Rectangle {
                 spacing: 8px;
 
                 ChoicePill {
-                    label: "FTP (\{AppState.stream-picker-ftp-streams.length})";
+                    label: AppState.stream-picker-ftp-loading
+                        ? (AppState.stream-picker-ftp-streams.length > 0 ? "FTP (\{AppState.stream-picker-ftp-streams.length}+)" : "FTP (...)")
+                        : "FTP (\{AppState.stream-picker-ftp-streams.length})";
                     active: AppState.stream-picker-source-tab == 0;
                     clicked => {
                         root.plugin-menu-open = false;
@@ -165,7 +167,53 @@ export component StreamPickerModal inherits Rectangle {
             // =========================================================
             // TAB 0: FTP DIRECT STREAMS
             // =========================================================
-            if AppState.stream-picker-source-tab == 0 && AppState.stream-picker-ftp-streams.length == 0 : Rectangle {
+            if AppState.stream-picker-source-tab == 0 && AppState.stream-picker-ftp-loading && AppState.stream-picker-ftp-streams.length == 0 : Rectangle {
+                vertical-stretch: 1;
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 14px;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 56px;
+                            height: 56px;
+                            border-radius: 28px;
+                            background: Theme.accent-soft;
+                            border-width: 2px;
+                            border-color: Theme.accent;
+
+                            Image {
+                                source: @image-url("../assets/icons/sync.svg");
+                                width: 28px;
+                                height: 28px;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                colorize: Theme.accent;
+                                transform-rotation: Theme.reduced-motion ? 0deg : (Math.mod(animation-tick() / 1ms, 1000) * 0.36deg);
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: AppState.stream-picker-ftp-status != "" ? AppState.stream-picker-ftp-status : "Searching FTP servers...";
+                        color: Theme.text-primary;
+                        font-size: 16px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+
+                    Text {
+                        text: "Results will appear immediately as each server responds";
+                        color: Theme.text-muted;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            if AppState.stream-picker-source-tab == 0 && !AppState.stream-picker-ftp-loading && AppState.stream-picker-ftp-streams.length == 0 : Rectangle {
                 vertical-stretch: 1;
 
                 VerticalLayout {
@@ -181,7 +229,7 @@ export component StreamPickerModal inherits Rectangle {
                     }
 
                     Text {
-                        text: "Switch to Torrents to stream from your enabled Stremio addons.";
+                        text: "Switch to Torrents, or click Index on slow FTP servers in the Servers tab for instant matching.";
                         color: Theme.text-secondary;
                         font-size: 13px;
                         horizontal-alignment: center;
@@ -196,6 +244,45 @@ export component StreamPickerModal inherits Rectangle {
                             btn-height: 36px;
                             clicked => { AppState.stream-picker-source-tab = 1; }
                         }
+                    }
+                }
+            }
+
+            if AppState.stream-picker-source-tab == 0 && AppState.stream-picker-ftp-loading && AppState.stream-picker-ftp-streams.length > 0 : Rectangle {
+                height: 36px;
+                border-radius: Theme.radius-sm;
+                background: Theme.accent-soft;
+                border-width: 1px;
+                border-color: Theme.accent;
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 10px;
+                    alignment: start;
+
+                    Rectangle {
+                        width: 18px;
+                        height: 18px;
+                        y: (parent.height - self.height) / 2;
+
+                        Image {
+                            source: @image-url("../assets/icons/sync.svg");
+                            width: 16px;
+                            height: 16px;
+                            x: 1px;
+                            y: 1px;
+                            colorize: Theme.accent;
+                            transform-rotation: Theme.reduced-motion ? 0deg : (Math.mod(animation-tick() / 1ms, 1000) * 0.36deg);
+                        }
+                    }
+
+                    Text {
+                        text: AppState.stream-picker-ftp-status != "" ? AppState.stream-picker-ftp-status : "Still searching slower FTP servers...";
+                        color: Theme.accent;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        vertical-alignment: center;
                     }
                 }
             }
