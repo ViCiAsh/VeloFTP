@@ -189,6 +189,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let intro_secs = settings.skip_intro_seconds.clamp(5, 600);
         state.set_skip_intro_seconds(intro_secs);
         state.set_skip_intro_secs_text(intro_secs.to_string().into());
+        state.set_aniskip_enabled(settings.aniskip_enabled);
+        state.set_aniskip_auto_skip(settings.aniskip_auto_skip);
         state.set_show_chapter_markers(settings.show_chapter_markers);
         state.set_autoplay_next(settings.autoplay_next);
         state.set_hw_accel(settings.hw_accel);
@@ -5516,6 +5518,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 st.set_skip_intro_secs_text(
                                     restored.skip_intro_seconds.clamp(5, 600).to_string().into(),
                                 );
+                                st.set_aniskip_enabled(restored.aniskip_enabled);
+                                st.set_aniskip_auto_skip(restored.aniskip_auto_skip);
                                 st.set_show_chapter_markers(restored.show_chapter_markers);
                                 st.set_autoplay_next(restored.autoplay_next);
                                 st.set_hw_accel(restored.hw_accel);
@@ -7290,6 +7294,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             let skip_seconds = state.get_skip_seconds();
             let show_skip_intro = state.get_show_skip_intro();
             let skip_intro_seconds = state.get_skip_intro_seconds().clamp(5, 600);
+            let aniskip_enabled = state.get_aniskip_enabled();
+            let aniskip_auto_skip = state.get_aniskip_auto_skip();
             let show_chapter_markers = state.get_show_chapter_markers();
             let autoplay_next = state.get_autoplay_next();
             let hw_accel = state.get_hw_accel();
@@ -7371,6 +7377,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                     skip_seconds,
                     show_skip_intro,
                     skip_intro_seconds,
+                    aniskip_enabled,
+                    aniskip_auto_skip,
                     show_chapter_markers,
                     autoplay_next,
                     hw_accel,

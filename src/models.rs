@@ -174,6 +174,10 @@ pub struct AppSettings {
     pub show_skip_intro: bool,
     #[serde(default = "default_skip_intro_seconds")]
     pub skip_intro_seconds: i32,
+    #[serde(default = "default_aniskip_enabled")]
+    pub aniskip_enabled: bool,
+    #[serde(default)]
+    pub aniskip_auto_skip: bool,
     #[serde(default = "default_show_chapter_markers")]
     pub show_chapter_markers: bool,
     pub autoplay_next: bool,
@@ -264,6 +268,8 @@ impl Default for AppSettings {
             skip_seconds: 10,
             show_skip_intro: true,
             skip_intro_seconds: 85,
+            aniskip_enabled: true,
+            aniskip_auto_skip: false,
             show_chapter_markers: true,
             autoplay_next: true,
             hw_accel: true,
@@ -334,6 +340,10 @@ fn default_sub_bottom_offset() -> i32 {
 }
 
 fn default_show_skip_intro() -> bool {
+    true
+}
+
+fn default_aniskip_enabled() -> bool {
     true
 }
 
