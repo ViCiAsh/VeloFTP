@@ -1704,6 +1704,59 @@ export component PlayerView inherits Rectangle {
             }
         }
 
+        // AniSkip Dynamic Skip Intro / Skip Outro Pill
+        Rectangle {
+            x: parent.width - self.width - 24px;
+            y: parent.height - self.height - 128px;
+            width: skip-seg-row.preferred-width + 28px;
+            height: 42px;
+            border-radius: 21px;
+            background: skip-seg-ta.has-hover ? Theme.accent : #101018F2;
+            border-width: 1.5px;
+            border-color: Theme.accent;
+            opacity: AppState.player.skip-segment-visible && !AppState.player.up-next-visible && !AppState.player.locked && !drawer.drawer-open ? 1.0 : 0.0;
+            visible: self.opacity > 0.01;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #00000090;
+
+            animate background { duration: Theme.dur-fast; easing: ease-out; }
+            animate opacity { duration: Theme.dur-normal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
+            skip-seg-ta := TouchArea {
+                enabled: AppState.player.skip-segment-visible && !AppState.player.up-next-visible && !AppState.player.locked && !drawer.drawer-open;
+                mouse-cursor: pointer;
+                clicked => {
+                    Actions.player-skip-intro();
+                    key-scope.focus();
+                }
+            }
+
+            skip-seg-row := HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 8px;
+                alignment: center;
+
+                Text {
+                    text: AppState.player.skip-segment-label != "" ? AppState.player.skip-segment-label : "Skip Intro";
+                    color: skip-seg-ta.has-hover ? Theme.accent-text : #FFFFFF;
+                    font-size: 13px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../assets/icons/next.svg");
+                        width: 15px;
+                        height: 15px;
+                        colorize: skip-seg-ta.has-hover ? Theme.accent-text : Theme.accent;
+                    }
+                }
+            }
+        }
+
         // Netflix-style Up-Next Countdown Overlay (final 15s of TV/Anime episodes)
         Rectangle {
             x: parent.width - self.width - 24px;
