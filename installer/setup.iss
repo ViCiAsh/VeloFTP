@@ -3,7 +3,7 @@
 ; License: GNU General Public License v3.0 (GPLv3)
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.5"
+  #define MyAppVersion "1.2.0"
 #endif
 
 #ifndef SourceExePath
@@ -26,7 +26,7 @@
 #define MyAppPublisher "ViCiAsh"
 #define MyAppURL "https://github.com/ViCiAsh/VeloFTP"
 #define MyAppExeName "veloftp.exe"
-#define MyAppDescription "Fast desktop cinema browser and streamer for FTP and HTTP media servers"
+#define MyAppDescription "Fast desktop cinema browser and streamer for FTP, HTTP, and Stremio/Torrent media sources"
 
 [Setup]
 AppId={{8F4C7B2A-6E91-4B3C-A1D2-9C84E5F3A710}
