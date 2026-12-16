@@ -3280,7 +3280,30 @@ fn main() -> Result<(), Box<dyn Error>> {
         actions.on_player_play_episode(move |ep_id| {
             *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             let Some(ui) = ui_weak.upgrade() else { return };
-            if let Ok(Some(item)) = storage_c.get_media(ep_id.as_str()) {
+            let ep_str = ep_id.as_str();
+            if let Some(rest) = ep_str.strip_prefix("torrent-ep:") {
+                let parts: Vec<&str> = rest.split(':').collect();
+                if parts.len() == 4 {
+                    let tmdb_id = parts[0];
+                    let imdb_id = parts[1];
+                    let season = parts[2];
+                    let episode = parts[3];
+                    let show_title = ui.global::<AppState>().get_torrent_detail().title.to_string();
+                    let title = if show_title.trim().is_empty() {
+                        format!("S{season}E{episode}")
+                    } else {
+                        format!("{show_title} · S{season}E{episode}")
+                    };
+                    ui.global::<Actions>().invoke_open_stream_picker(
+                        format!("tv:{tmdb_id}").into(),
+                        format!("{imdb_id}:{season}:{episode}").into(),
+                        title.into(),
+                        "series".into(),
+                    );
+                }
+                return;
+            }
+            if let Ok(Some(item)) = storage_c.get_media(ep_str) {
                 start_builtin_playback(&ui, &ui_weak, &storage_c, &bp, &item, proxy_port);
             }
         });
@@ -3680,7 +3703,20 @@ fn main() -> Result<(), Box<dyn Error>> {
             let pstate = ui.global::<AppState>().get_player();
             let cur_id = pstate.media_id.to_string();
             let local_path = pstate.local_path.to_string();
-            if !cur_id.is_empty() {
+            if cur_id.starts_with("torrent-ep:") {
+                let eps = pstate.season_episodes;
+                if let Some(pos) = (0..eps.row_count()).find(|&i| {
+                    eps.row_data(i)
+                        .map(|e| e.media_id.as_str() == cur_id.as_str())
+                        .unwrap_or(false)
+                }) {
+                    if pos > 0 {
+                        if let Some(prev) = eps.row_data(pos - 1) {
+                            ui.global::<Actions>().invoke_player_play_episode(prev.media_id);
+                        }
+                    }
+                }
+            } else if !cur_id.is_empty() {
                 if let Some(prev_item) = find_adjacent_media(&storage_c, &cur_id, -1) {
                     let t = format_item_title(&prev_item);
                     start_builtin_playback(&ui, &ui_weak, &storage_c, &bp, &prev_item, proxy_port);
@@ -3719,7 +3755,20 @@ fn main() -> Result<(), Box<dyn Error>> {
             let pstate = ui.global::<AppState>().get_player();
             let cur_id = pstate.media_id.to_string();
             let local_path = pstate.local_path.to_string();
-            if !cur_id.is_empty() {
+            if cur_id.starts_with("torrent-ep:") {
+                let eps = pstate.season_episodes;
+                if let Some(pos) = (0..eps.row_count()).find(|&i| {
+                    eps.row_data(i)
+                        .map(|e| e.media_id.as_str() == cur_id.as_str())
+                        .unwrap_or(false)
+                }) {
+                    if pos + 1 < eps.row_count() {
+                        if let Some(next) = eps.row_data(pos + 1) {
+                            ui.global::<Actions>().invoke_player_play_episode(next.media_id);
+                        }
+                    }
+                }
+            } else if !cur_id.is_empty() {
                 if let Some(next_item) = find_adjacent_media(&storage_c, &cur_id, 1) {
                     let t = format_item_title(&next_item);
                     start_builtin_playback(&ui, &ui_weak, &storage_c, &bp, &next_item, proxy_port);
@@ -8175,7 +8224,7 @@ fn start_torrent_builtin_playback(
 ) {
     let mut tdetail = ui.global::<AppState>().get_torrent_detail();
     tdetail.open = false;
-    ui.global::<AppState>().set_torrent_detail(tdetail);
+    ui.global::<AppState>().set_torrent_detail(tdetail.clone());
 
     let resume_pos = storage
         .get_torrent_progress(&progress_key)
@@ -8185,11 +8234,58 @@ fn start_torrent_builtin_playback(
         .map(|p| p.position_secs)
         .unwrap_or(0.0);
 
+    // Populate in-player Season Episodes selector & Prev/Next buttons for torrent series/anime
+    let mut current_ep_media_id = String::new();
+    let mut season_eps: Vec<EpisodeItemData> = Vec::new();
+    let mut has_prev_ep = false;
+    let mut has_next_ep = false;
+
+    let parts: Vec<&str> = progress_key.split(':').collect();
+    if parts.len() == 4 && parts[0] == "tv" && tdetail.is_series && !tdetail.imdb_id.is_empty() {
+        let cur_s = parts[2].parse::<i32>().unwrap_or(-1);
+        let cur_e = parts[3].parse::<i32>().unwrap_or(-1);
+        current_ep_media_id = format!(
+            "torrent-ep:{}:{}:{}:{}",
+            tdetail.tmdb_id, tdetail.imdb_id, cur_s, cur_e
+        );
+        let mut cur_idx: Option<usize> = None;
+        for i in 0..tdetail.episodes.row_count() {
+            if let Some(ep) = tdetail.episodes.row_data(i) {
+                let mid = format!(
+                    "torrent-ep:{}:{}:{}:{}",
+                    tdetail.tmdb_id, tdetail.imdb_id, ep.season, ep.episode
+                );
+                if ep.season == cur_s && ep.episode == cur_e {
+                    cur_idx = Some(season_eps.len());
+                }
+                let ep_label = if ep.name.trim().is_empty() {
+                    format!("S{:02}E{:02}", ep.season, ep.episode)
+                } else {
+                    format!("S{:02}E{:02} · {}", ep.season, ep.episode, ep.name)
+                };
+                season_eps.push(EpisodeItemData {
+                    media_id: mid.into(),
+                    season: ep.season,
+                    episode: ep.episode,
+                    label: ep_label.into(),
+                    file_name: ep.air_date,
+                    server_name: "Torrent".into(),
+                    download_state: 0,
+                    download_progress: 0.0,
+                });
+            }
+        }
+        if let Some(idx) = cur_idx {
+            has_prev_ep = idx > 0;
+            has_next_ep = idx + 1 < season_eps.len();
+        }
+    }
+
     set_active_torrent_progress_key(Some(progress_key));
 
     let mut pstate = ui.global::<AppState>().get_player();
     pstate.open = true;
-    pstate.media_id = SharedString::default();
+    pstate.media_id = current_ep_media_id.into();
     pstate.title = display_title.clone().into();
     pstate.subtitle = subtitle_label.clone().into();
     pstate.tech_badge = tech_badge.into();
@@ -8215,10 +8311,10 @@ fn start_torrent_builtin_playback(
     pstate.up_next_visible = false;
     pstate.hover_time_text = SharedString::default();
     pstate.hover_chapter_text = SharedString::default();
-    pstate.has_prev_episode = false;
-    pstate.has_next_episode = false;
+    pstate.has_prev_episode = has_prev_ep;
+    pstate.has_next_episode = has_next_ep;
     pstate.local_path = SharedString::default();
-    pstate.season_episodes = ModelRc::new(VecModel::from(Vec::<EpisodeItemData>::new()));
+    pstate.season_episodes = ModelRc::new(VecModel::from(season_eps));
     pstate.has_chapters = false;
     pstate.chapter_ratios = ModelRc::new(VecModel::from(Vec::<f32>::new()));
     pstate.online_sub_status = SharedString::default();

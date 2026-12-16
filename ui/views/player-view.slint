@@ -105,7 +105,7 @@ export component PlayerView inherits Rectangle {
         }
 
         key-pressed(event) => {
-            if AppState.external-picker.open || AppState.onboarding-open || AppState.player.locked || AppState.player.active-drawer != 0 {
+            if AppState.external-picker.open || AppState.stream-picker-open || AppState.onboarding-open || AppState.player.locked || AppState.player.active-drawer != 0 {
                 return reject;
             }
             if event.text == " " || event.text == "k" || event.text == "K" {
