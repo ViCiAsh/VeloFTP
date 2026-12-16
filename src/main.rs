@@ -5475,6 +5475,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                     });
                     episodes_marked += 1;
                 }
+                for &tmdb_id in &pull.show_watched_tmdb_ids {
+                    let _ = storage_bg.upsert_torrent_progress(&crate::models::TorrentProgress {
+                        key: format!("tv:{tmdb_id}"),
+                        position_secs: 0.0,
+                        duration_secs: 0.0,
+                        watched: true,
+                        updated_ts: ts,
+                    });
+                }
 
                 // 2. Apply to FTP media items (matched by enriched TMDB ID)
                 let tmdb_map = build_tmdb_map(&storage_bg);
@@ -5491,6 +5500,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                         if let (Some(s), Some(e)) = (m.season, m.episode) {
                             if pull.episode_tmdb_keys.contains(&(tmdb_id, s as u32, e as u32)) {
                                 let _ = storage_bg.set_watched(&format!("ep:{}", m.id), true);
+                            }
+                            if pull.show_watched_tmdb_ids.contains(&tmdb_id) {
+                                let _ = storage_bg.set_watched(&item_group_key(&m), true);
                             }
                         } else if pull.movie_tmdb_ids.contains(&tmdb_id) {
                             let _ = storage_bg.set_watched(&item_group_key(&m), true);

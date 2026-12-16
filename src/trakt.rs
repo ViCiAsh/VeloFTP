@@ -111,6 +111,8 @@ pub struct TraktWatchedShowItem {
 pub struct TraktWatchedPull {
     pub movie_tmdb_ids: HashSet<u64>,
     pub movie_imdb_ids: HashSet<String>,
+    /// Fully-watched show TMDB IDs (all aired non-special seasons completed)
+    pub show_watched_tmdb_ids: HashSet<u64>,
     /// (show_tmdb_id, season, episode)
     pub episode_tmdb_keys: HashSet<(u64, u32, u32)>,
     /// (show_imdb_id, season, episode)
@@ -805,12 +807,86 @@ struct WatchedShowEntry {
 struct WatchedSeasonEntry {
     number: u32,
     #[serde(default)]
+    aired: Option<u32>,
+    #[serde(default)]
+    completed: Option<u32>,
+    #[serde(default)]
     episodes: Vec<WatchedEpisodeEntry>,
 }
 
 #[derive(Debug, Deserialize)]
 struct WatchedEpisodeEntry {
     number: u32,
+    #[serde(default)]
+    completed: Option<bool>,
+    #[serde(default)]
+    plays: Option<u32>,
+}
+
+fn ingest_watched_shows(shows: Vec<WatchedShowEntry>, out: &mut TraktWatchedPull) {
+    for entry in shows {
+        let tmdb_opt = entry.show.ids.tmdb;
+        let imdb_opt = entry.show.ids.imdb.filter(|s| !s.is_empty());
+        let mut show_seasons: Vec<(u32, Vec<u32>)> = Vec::new();
+        let mut total_aired: u32 = 0;
+        let mut total_completed: u32 = 0;
+        let mut saw_progress_counts = false;
+
+        for s in entry.seasons {
+            if s.number > 0 {
+                if let (Some(aired), Some(comp)) = (s.aired, s.completed) {
+                    saw_progress_counts = true;
+                    total_aired = total_aired.saturating_add(aired);
+                    total_completed = total_completed.saturating_add(comp);
+                }
+            }
+            let mut ep_nums = Vec::with_capacity(s.episodes.len());
+            for ep in s.episodes {
+                let is_watched = match (ep.completed, ep.plays) {
+                    (Some(c), _) => c,
+                    (None, Some(p)) => p > 0,
+                    (None, None) => true,
+                };
+                if !is_watched {
+                    continue;
+                }
+                ep_nums.push(ep.number);
+                if let Some(tmdb) = tmdb_opt {
+                    out.episode_tmdb_keys.insert((tmdb, s.number, ep.number));
+                }
+                if let Some(ref imdb) = imdb_opt {
+                    out.episode_imdb_keys
+                        .insert((imdb.clone(), s.number, ep.number));
+                }
+            }
+            if !ep_nums.is_empty() {
+                show_seasons.push((s.number, ep_nums));
+            }
+        }
+
+        if let Some(tmdb) = tmdb_opt {
+            if saw_progress_counts && total_aired > 0 && total_completed >= total_aired {
+                out.show_watched_tmdb_ids.insert(tmdb);
+            }
+        }
+
+        out.shows.push(TraktWatchedShowItem {
+            tmdb_id: tmdb_opt,
+            imdb_id: imdb_opt,
+            title: entry.show.title,
+            year: entry.show.year,
+            seasons: show_seasons,
+        });
+    }
+}
+
+fn pagination_page_count(resp: &reqwest::Response) -> u32 {
+    resp.headers()
+        .get("x-pagination-page-count")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .unwrap_or(1)
+        .clamp(1, 50)
 }
 
 pub async fn pull_watched_history(storage: &Storage) -> Result<TraktWatchedPull> {
@@ -823,84 +899,105 @@ pub async fn pull_watched_history(storage: &Storage) -> Result<TraktWatchedPull>
 
     let mut out = TraktWatchedPull::default();
 
-    // 1. Watched movies
-    let movies_url = format!("{TRAKT_API_BASE}/sync/watched/movies");
-    let mut m_resp = apply_trakt_headers(client.get(&movies_url), &client_id, Some(&access_token))
-        .send()
-        .await
-        .context("Failed to fetch Trakt watched movies")?;
-    if m_resp.status().as_u16() == 401 {
-        if let Some((cid, tok)) = force_refresh_token(&client, storage).await {
-            client_id = cid;
-            access_token = tok;
-            m_resp = apply_trakt_headers(client.get(&movies_url), &client_id, Some(&access_token))
+    // 1. Watched movies (paginated)
+    let mut page = 1u32;
+    loop {
+        let movies_url = format!("{TRAKT_API_BASE}/sync/watched/movies?page={page}&limit=100");
+        let mut m_resp =
+            apply_trakt_headers(client.get(&movies_url), &client_id, Some(&access_token))
                 .send()
                 .await
-                .context("Failed to fetch Trakt watched movies on retry")?;
+                .context("Failed to fetch Trakt watched movies")?;
+        if page == 1 && m_resp.status().as_u16() == 401 {
+            if let Some((cid, tok)) = force_refresh_token(&client, storage).await {
+                client_id = cid;
+                access_token = tok;
+                m_resp =
+                    apply_trakt_headers(client.get(&movies_url), &client_id, Some(&access_token))
+                        .send()
+                        .await
+                        .context("Failed to fetch Trakt watched movies on retry")?;
+            }
         }
-    }
-    if !m_resp.status().is_success() {
-        return Err(anyhow!(
-            "Trakt watched movies failed with HTTP {}",
-            m_resp.status()
-        ));
-    }
-    let movies: Vec<WatchedMovieEntry> = m_resp.json().await.unwrap_or_default();
-    for entry in movies {
-        let tmdb_opt = entry.movie.ids.tmdb;
-        let imdb_opt = entry.movie.ids.imdb.filter(|s| !s.is_empty());
-        if let Some(tmdb) = tmdb_opt {
-            out.movie_tmdb_ids.insert(tmdb);
+        if !m_resp.status().is_success() {
+            return Err(anyhow!(
+                "Trakt watched movies failed with HTTP {}",
+                m_resp.status()
+            ));
         }
-        if let Some(ref imdb) = imdb_opt {
-            out.movie_imdb_ids.insert(imdb.clone());
+        let total_pages = pagination_page_count(&m_resp);
+        let movies: Vec<WatchedMovieEntry> = match m_resp.json().await {
+            Ok(v) => v,
+            Err(e) => {
+                warn!("Failed to parse Trakt watched movies page {page}: {e}");
+                break;
+            }
+        };
+        let count = movies.len();
+        for entry in movies {
+            let tmdb_opt = entry.movie.ids.tmdb;
+            let imdb_opt = entry.movie.ids.imdb.filter(|s| !s.is_empty());
+            if let Some(tmdb) = tmdb_opt {
+                out.movie_tmdb_ids.insert(tmdb);
+            }
+            if let Some(ref imdb) = imdb_opt {
+                out.movie_imdb_ids.insert(imdb.clone());
+            }
+            out.movies.push(TraktWatchedMovieItem {
+                tmdb_id: tmdb_opt,
+                imdb_id: imdb_opt,
+                title: entry.movie.title,
+                year: entry.movie.year,
+            });
         }
-        out.movies.push(TraktWatchedMovieItem {
-            tmdb_id: tmdb_opt,
-            imdb_id: imdb_opt,
-            title: entry.movie.title,
-            year: entry.movie.year,
-        });
+        if page >= total_pages || count == 0 {
+            break;
+        }
+        page += 1;
     }
 
-    // 2. Watched shows & episodes
-    let shows_url = format!("{TRAKT_API_BASE}/sync/watched/shows");
-    let s_resp = apply_trakt_headers(client.get(&shows_url), &client_id, Some(&access_token))
-        .send()
-        .await
-        .context("Failed to fetch Trakt watched shows")?;
-    if !s_resp.status().is_success() {
-        return Err(anyhow!(
-            "Trakt watched shows failed with HTTP {}",
-            s_resp.status()
-        ));
-    }
-    let shows: Vec<WatchedShowEntry> = s_resp.json().await.unwrap_or_default();
-    for entry in shows {
-        let tmdb_opt = entry.show.ids.tmdb;
-        let imdb_opt = entry.show.ids.imdb.filter(|s| !s.is_empty());
-        let mut show_seasons: Vec<(u32, Vec<u32>)> = Vec::new();
-        for s in entry.seasons {
-            let mut ep_nums = Vec::with_capacity(s.episodes.len());
-            for ep in s.episodes {
-                ep_nums.push(ep.number);
-                if let Some(tmdb) = tmdb_opt {
-                    out.episode_tmdb_keys.insert((tmdb, s.number, ep.number));
-                }
-                if let Some(ref imdb) = imdb_opt {
-                    out.episode_imdb_keys
-                        .insert((imdb.clone(), s.number, ep.number));
-                }
+    // 2. Watched shows & episodes (Trakt requires extended=progress to include seasons/episodes)
+    let mut page = 1u32;
+    loop {
+        let shows_url = format!(
+            "{TRAKT_API_BASE}/sync/watched/shows?extended=progress&page={page}&limit=100"
+        );
+        let mut s_resp =
+            apply_trakt_headers(client.get(&shows_url), &client_id, Some(&access_token))
+                .send()
+                .await
+                .context("Failed to fetch Trakt watched shows")?;
+        if page == 1 && s_resp.status().as_u16() == 401 {
+            if let Some((cid, tok)) = force_refresh_token(&client, storage).await {
+                client_id = cid;
+                access_token = tok;
+                s_resp =
+                    apply_trakt_headers(client.get(&shows_url), &client_id, Some(&access_token))
+                        .send()
+                        .await
+                        .context("Failed to fetch Trakt watched shows on retry")?;
             }
-            show_seasons.push((s.number, ep_nums));
         }
-        out.shows.push(TraktWatchedShowItem {
-            tmdb_id: tmdb_opt,
-            imdb_id: imdb_opt,
-            title: entry.show.title,
-            year: entry.show.year,
-            seasons: show_seasons,
-        });
+        if !s_resp.status().is_success() {
+            return Err(anyhow!(
+                "Trakt watched shows failed with HTTP {}",
+                s_resp.status()
+            ));
+        }
+        let total_pages = pagination_page_count(&s_resp);
+        let shows: Vec<WatchedShowEntry> = match s_resp.json().await {
+            Ok(v) => v,
+            Err(e) => {
+                warn!("Failed to parse Trakt watched shows page {page}: {e}");
+                break;
+            }
+        };
+        let count = shows.len();
+        ingest_watched_shows(shows, &mut out);
+        if page >= total_pages || count == 0 {
+            break;
+        }
+        page += 1;
     }
 
     Ok(out)
@@ -916,6 +1013,61 @@ mod tests {
         let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
         let challenge = base64url_no_pad(&sha256_bytes(verifier.as_bytes()));
         assert_eq!(challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    }
+
+    #[test]
+    fn test_parse_watched_shows_extended_progress() {
+        let raw = r#"[
+            {
+                "plays": 2,
+                "show": {
+                    "title": "Breaking Bad",
+                    "year": 2008,
+                    "ids": { "tmdb": 1396, "imdb": "tt0903747" }
+                },
+                "seasons": [
+                    {
+                        "number": 1,
+                        "aired": 2,
+                        "completed": 2,
+                        "episodes": [
+                            { "number": 1, "completed": true },
+                            { "number": 2, "completed": true }
+                        ]
+                    }
+                ]
+            },
+            {
+                "plays": 1,
+                "show": {
+                    "title": "Attack on Titan",
+                    "year": 2013,
+                    "ids": { "tmdb": 1429, "imdb": "tt2560140" }
+                },
+                "seasons": [
+                    {
+                        "number": 1,
+                        "aired": 2,
+                        "completed": 1,
+                        "episodes": [
+                            { "number": 1, "completed": true },
+                            { "number": 2, "completed": false }
+                        ]
+                    }
+                ]
+            }
+        ]"#;
+        let entries: Vec<WatchedShowEntry> = serde_json::from_str(raw).unwrap();
+        let mut pull = TraktWatchedPull::default();
+        ingest_watched_shows(entries, &mut pull);
+
+        assert_eq!(pull.shows.len(), 2);
+        assert!(pull.show_watched_tmdb_ids.contains(&1396));
+        assert!(!pull.show_watched_tmdb_ids.contains(&1429));
+        assert!(pull.episode_tmdb_keys.contains(&(1396, 1, 1)));
+        assert!(pull.episode_tmdb_keys.contains(&(1396, 1, 2)));
+        assert!(pull.episode_tmdb_keys.contains(&(1429, 1, 1)));
+        assert!(!pull.episode_tmdb_keys.contains(&(1429, 1, 2)));
     }
 
     #[test]
