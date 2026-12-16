@@ -1,6 +1,12 @@
 use anyhow::{Context, Result};
+use crate::models::{TorrentAddon};
+use crate::storage::Storage;
+use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::task::JoinSet;
 use url::Url;
 
 const STREMIO_PROTOCOL: &str = "stremio://";
@@ -244,6 +250,8 @@ pub struct ParsedStream {
     pub description: Option<String>,
     pub source: StreamSource,
     pub behavior_hints: Option<StreamBehaviorHints>,
+    #[allow(dead_code)]
+    pub addon_id: Option<String>,
 }
 
 impl ParsedStream {
@@ -320,6 +328,7 @@ fn parse_single_stream(stream: Stream) -> ParsedStream {
         description,
         source,
         behavior_hints,
+        addon_id: None,
     }
 }
 
@@ -397,6 +406,119 @@ pub fn parse_media_id(id: &str) -> Option<(String, Option<u32>, Option<u32>)> {
             Some((parts[0].to_string(), Some(season), Some(episode)))
         }
         _ => None,
+    }
+}
+
+// T16: Concurrent addon stream resolver
+
+#[allow(dead_code)]
+pub async fn resolve_streams(
+    _storage: Arc<Storage>,
+    addons: Vec<TorrentAddon>,
+    media_id: &str,
+) -> Result<Vec<ParsedStream>> {
+    let client = Client::builder()
+        .timeout(Duration::from_secs(12))
+        .build()?;
+
+    let mut tasks = JoinSet::new();
+
+    for addon in addons {
+        if !addon.enabled {
+            continue;
+        }
+
+        let manifest_url = addon.manifest_url.clone();
+        let media_id = media_id.to_string();
+        let client = client.clone();
+
+        tasks.spawn(async move {
+            let result = fetch_addon_streams(&client, &manifest_url, &media_id).await;
+            (addon.id, result)
+        });
+    }
+
+    let mut all_streams = Vec::new();
+    while let Some(res) = tasks.join_next().await {
+        match res {
+            Ok((addon_id, Ok(streams))) => {
+                for mut stream in streams {
+                    stream.addon_id = Some(addon_id.clone());
+                    all_streams.push(stream);
+                }
+            }
+            Ok((addon_id, Err(e))) => {
+                // Add error as unsupported stream with addon context
+                all_streams.push(ParsedStream {
+                    name: format!("{} (error)", addon_id),
+                    description: Some(e.to_string()),
+                    source: StreamSource::Unsupported { reason: e.to_string() },
+                    behavior_hints: None,
+                    addon_id: Some(addon_id),
+                });
+            }
+            Err(_) => {
+                // Task panicked, skip
+            }
+        }
+    }
+
+    // Deduplicate by dedup_key, keeping first occurrence
+    let mut seen = HashSet::new();
+    all_streams.retain(|s| seen.insert(s.dedup_key()));
+
+    // Sort: recognized quality, seeders desc, addon_id
+    all_streams.sort_by(|a, b| {
+        let a_q = quality_rank(&a.name);
+        let b_q = quality_rank(&b.name);
+        b_q.cmp(&a_q)
+            .then_with(|| b.seeders().cmp(&a.seeders()))
+            .then_with(|| a.addon_id.cmp(&b.addon_id))
+    });
+
+    Ok(all_streams)
+}
+
+#[allow(dead_code)]
+async fn fetch_addon_streams(
+    client: &Client,
+    manifest_url: &str,
+    media_id: &str,
+) -> Result<Vec<ParsedStream>> {
+    let url = format!("{}/stream/{}/{}", manifest_url.trim_end_matches('/'), media_id.split(':').next().unwrap_or("movie"), media_id);
+
+    let resp = client.get(&url)
+        .timeout(Duration::from_secs(12))
+        .send()
+        .await?;
+
+    if !resp.status().is_success() {
+        return Err(anyhow::anyhow!("Addon stream HTTP {}", resp.status()));
+    }
+
+    let json = resp.text().await?;
+    let streams = parse_stream_response(&json)?;
+
+    Ok(streams)
+}
+
+#[allow(dead_code)]
+fn quality_rank(name: &str) -> u8 {
+    let n = name.to_lowercase();
+    if n.contains("4k") || n.contains("2160p") || n.contains("remux") { 5 }
+    else if n.contains("1080p") || n.contains("bluray") { 4 }
+    else if n.contains("720p") || n.contains("web-dl") || n.contains("webrip") { 3 }
+    else if n.contains("480p") || n.contains("hdrip") { 2 }
+    else if n.contains("sd") || n.contains("dvd") { 1 }
+    else { 0 }
+}
+
+impl ParsedStream {
+    #[allow(dead_code)]
+    pub fn seeders(&self) -> u32 {
+        // This would need to be added to StreamSource or BehaviorHints
+        // For now return 0 as placeholder
+        0
     }
 }
 
