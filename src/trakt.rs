@@ -103,6 +103,7 @@ pub struct TraktWatchedShowItem {
     pub title: String,
     pub year: Option<u32>,
     /// (season_number, watched_episode_numbers)
+    #[allow(dead_code)]
     pub seasons: Vec<(u32, Vec<u32>)>,
 }
 

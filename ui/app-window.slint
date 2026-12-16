@@ -568,7 +568,7 @@ export component AppWindow inherits Window {
                         spacing: 4px;
 
                         NavButton { label: "Home"; compact: root.compact-nav; icon: @image-url("assets/icons/home.svg"); active: AppState.active-tab == 0; clicked => { Actions.switch-tab(0); } }
-                        NavButton { label: "Library"; badge: "\{AppState.watchlist-items.length + AppState.torrent-library-items.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/bookmark.svg"); active: AppState.active-tab == 9; clicked => { Actions.switch-tab(9); } }
+                        NavButton { label: "Library"; badge: "\{AppState.library-combined-items.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/bookmark.svg"); active: AppState.active-tab == 9; clicked => { Actions.switch-tab(9); } }
                         NavButton { label: "Movies"; badge: "\{AppState.movies-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/film.svg"); active: AppState.active-tab == 1; clicked => { Actions.switch-tab(1); } }
                         NavButton { label: "TV Shows"; badge: "\{AppState.shows-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/tv.svg"); active: AppState.active-tab == 2; clicked => { Actions.switch-tab(2); } }
                         NavButton { label: "Anime"; badge: "\{AppState.anime-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/anime.svg"); active: AppState.active-tab == 7; clicked => { Actions.switch-tab(7); } }
@@ -1045,7 +1045,7 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Tab 9: Library (FTP & Torrent Saved Sections + Custom Playlists)
+            // Tab 9: Library (Unified Saved + Currently Watching with Source Sort)
             if AppState.active-tab == 9 : VerticalLayout {
                 vertical-stretch: 1;
                 spacing: 14px;
@@ -1066,92 +1066,81 @@ export component AppWindow inherits Window {
                             vertical-alignment: center;
                         }
 
-                        // Source Section Switcher: FTP | Torrent
+                        // Section Switcher: Saved | Currently Watching
                         HorizontalLayout {
                             spacing: 6px;
                             alignment: end;
 
                             ChoicePill {
-                                label: "FTP (\{AppState.watchlist-items.length})";
+                                label: "Saved (\{AppState.library-combined-items.length})";
                                 active: AppState.library-section == 0;
                                 clicked => { AppState.library-section = 0; }
                             }
 
                             ChoicePill {
-                                label: "Torrent (\{AppState.torrent-library-items.length})";
+                                label: "Currently Watching (\{AppState.currently-watching-items.length})";
                                 active: AppState.library-section == 1;
                                 clicked => { AppState.library-section = 1; }
                             }
                         }
                     }
 
-                    // FTP Playlists bar (only in FTP section)
-                    if AppState.library-section == 0 : HorizontalLayout {
-                        spacing: 10px;
+                    // Source Sort Bar: All | FTP First | Torrent First
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
 
-                        FlexboxLayout {
-                            horizontal-stretch: 1;
-                            spacing: 6px;
-
-                            ChoicePill {
-                                label: "Saved (\{AppState.watchlist-items.length})";
-                                active: AppState.selected-playlist-id == "";
-                                clicked => { Actions.select-playlist(""); }
-                            }
-
-                            for pl in AppState.playlists : ChoicePill {
-                                label: "\{pl.name} (\{pl.count})";
-                                active: AppState.selected-playlist-id == pl.id;
-                                clicked => { Actions.select-playlist(pl.id); }
-                            }
-
-                            if AppState.selected-playlist-id != "" : AppButton {
-                                label: "Delete Playlist";
-                                variant: "danger";
-                                btn-height: 30px;
-                                clicked => { Actions.delete-playlist(AppState.selected-playlist-id); }
-                            }
+                        Text {
+                            text: "Sort:";
+                            color: Theme.text-secondary;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
                         }
 
-                        StyledInput {
-                            width: 185px;
-                            input-height: 32px;
-                            placeholder: "New playlist...";
-                            text <=> root.new-playlist-name;
-                            accepted(name) => {
-                                Actions.create-playlist(name);
-                                root.new-playlist-name = "";
-                            }
-                        }
-
-                        AppButton {
-                            label: "+ Playlist";
-                            variant: "secondary";
-                            btn-height: 32px;
+                        ChoicePill {
+                            label: "All";
+                            active: AppState.library-sort == "All";
                             clicked => {
-                                Actions.create-playlist(root.new-playlist-name);
-                                root.new-playlist-name = "";
+                                AppState.library-sort = "All";
+                                Actions.library-sort-changed("All");
+                            }
+                        }
+
+                        ChoicePill {
+                            label: "FTP First";
+                            active: AppState.library-sort == "FTP First";
+                            clicked => {
+                                AppState.library-sort = "FTP First";
+                                Actions.library-sort-changed("FTP First");
+                            }
+                        }
+
+                        ChoicePill {
+                            label: "Torrent First";
+                            active: AppState.library-sort == "Torrent First";
+                            clicked => {
+                                AppState.library-sort = "Torrent First";
+                                Actions.library-sort-changed("Torrent First");
                             }
                         }
                     }
                 }
 
-                // FTP Saved Grid
+                // Saved Grid (Unified FTP + Torrent + Trakt History)
                 if AppState.library-section == 0 : VirtualizedMediaGrid {
                     vertical-stretch: 1;
                     side-padding: root.width < 720px ? 14px : 28px;
-                    items: AppState.selected-playlist-id == "" ? AppState.watchlist-items : AppState.playlist-items;
-                    empty-text: AppState.selected-playlist-id == ""
-                        ? "No FTP shows or movies saved yet. Open any title from your servers and click Library to save it here."
-                        : "This playlist is empty. Open any title and click '+ Playlist' to add it.";
+                    items: AppState.library-combined-items;
+                    empty-text: "Your Library is empty. Save any FTP or Torrent title, or pull your watch history from Trakt in Settings.";
                 }
 
-                // Torrent Saved Grid
+                // Currently Watching Grid
                 if AppState.library-section == 1 : VirtualizedMediaGrid {
                     vertical-stretch: 1;
                     side-padding: root.width < 720px ? 14px : 28px;
-                    items: AppState.torrent-library-items;
-                    empty-text: "No Torrent movies, series, or anime saved yet. Open any title in Torrents and click Save to Library.";
+                    items: AppState.currently-watching-items;
+                    empty-text: "No shows or movies marked as Currently Watching yet. Open any title and click '+ Currently Watching' to track it here.";
                 }
             }
 

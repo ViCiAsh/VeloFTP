@@ -211,6 +211,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         {
             let cards = build_torrent_library_cards(&storage);
             state.set_torrent_library_items(ModelRc::new(VecModel::from(cards)));
+            refresh_library_views(&ui, &storage);
             cache_torrent_library_posters_async(ui.as_weak(), storage.clone(), rt.clone());
         }
         // Populate Addon list
@@ -726,9 +727,106 @@ fn main() -> Result<(), Box<dyn Error>> {
                 );
                 ui.global::<AppState>().set_status_banner(
                     if added {
-                        "Added to My List"
+                        "Added to Library"
                     } else {
-                        "Removed from My List"
+                        "Removed from Library"
+                    }
+                    .into(),
+                );
+            }
+        });
+    }
+
+    // Library Source Sort Changed (All | FTP First | Torrent First)
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_library_sort_changed(move |_sort_mode| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            refresh_library_views(&ui, &storage_c);
+        });
+    }
+
+    // Toggle Currently Watching (FTP item_key or Torrent "torrent:movie:{id}" / "torrent:tv:{id}")
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_toggle_currently_watching(move |raw_key| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let key = raw_key.to_string();
+            let cw_key = format!("cw:{key}");
+            if let Ok(added) = storage_c.toggle_watched(&cw_key) {
+                if added && key.starts_with("torrent:") {
+                    let lib_key = key.trim_start_matches("torrent:").to_string();
+                    if storage_c
+                        .get_torrent_library_entry(&lib_key)
+                        .ok()
+                        .flatten()
+                        .is_none()
+                    {
+                        let td = ui.global::<AppState>().get_torrent_detail();
+                        let cur_key = format!(
+                            "{}:{}",
+                            if td.is_series { "tv" } else { "movie" },
+                            td.tmdb_id
+                        );
+                        if cur_key == lib_key && td.tmdb_id > 0 {
+                            let ts = now_unix_ts();
+                            let _ = storage_c.upsert_torrent_library_entry(
+                                &crate::models::TorrentLibraryEntry {
+                                    key: lib_key.clone(),
+                                    tmdb_id: td.tmdb_id as u64,
+                                    imdb_id: if td.imdb_id.is_empty() {
+                                        None
+                                    } else {
+                                        Some(td.imdb_id.to_string())
+                                    },
+                                    media_type: if td.is_series { "tv" } else { "movie" }
+                                        .to_string(),
+                                    title: td.title.to_string(),
+                                    overview: td.overview.to_string(),
+                                    poster_path: None,
+                                    backdrop_path: None,
+                                    release_year: None,
+                                    rating: None,
+                                    seasons: Vec::new(),
+                                    added_ts: ts,
+                                    refreshed_ts: 0,
+                                },
+                            );
+                            backfill_trakt_library_metadata_async(
+                                ui_weak.clone(),
+                                storage_c.clone(),
+                                rt_c.clone(),
+                            );
+                        }
+                    }
+                }
+
+                let mut detail = ui.global::<AppState>().get_detail();
+                if detail.item_key.as_str() == key.as_str() {
+                    detail.in_currently_watching = added;
+                    ui.global::<AppState>().set_detail(detail);
+                }
+
+                let mut td = ui.global::<AppState>().get_torrent_detail();
+                let td_key = format!(
+                    "torrent:{}:{}",
+                    if td.is_series { "tv" } else { "movie" },
+                    td.tmdb_id
+                );
+                if td_key == key {
+                    td.in_currently_watching = added;
+                    ui.global::<AppState>().set_torrent_detail(td);
+                }
+
+                refresh_library_views(&ui, &storage_c);
+                ui.global::<AppState>().set_status_banner(
+                    if added {
+                        "Added to Currently Watching"
+                    } else {
+                        "Removed from Currently Watching"
                     }
                     .into(),
                 );
@@ -971,6 +1069,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let cards = build_torrent_library_cards(&storage_c);
             ui.global::<AppState>()
                 .set_torrent_library_items(ModelRc::new(VecModel::from(cards)));
+            refresh_library_views(&ui, &storage_c);
             refresh_history(&ui, &storage_c);
         });
     }
@@ -1098,6 +1197,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let cards = build_torrent_library_cards(&storage_c);
             ui.global::<AppState>()
                 .set_torrent_library_items(ModelRc::new(VecModel::from(cards)));
+            refresh_library_views(&ui, &storage_c);
             refresh_history(&ui, &storage_c);
             ui.global::<AppState>().set_status_banner(
                 if watched {
@@ -1441,8 +1541,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                         let cards = build_torrent_library_cards(&storage_bg);
                         ui.global::<AppState>()
                             .set_torrent_library_items(ModelRc::new(VecModel::from(cards)));
+                        refresh_library_views(&ui, &storage_bg);
                         ui.global::<AppState>()
-                            .set_status_banner("Added to Torrent Library".into());
+                            .set_status_banner("Added to Library".into());
                     }
                 });
             });
@@ -1484,6 +1585,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     let cards = build_torrent_library_cards(&storage_c);
                     ui.global::<AppState>()
                         .set_torrent_library_items(ModelRc::new(VecModel::from(cards)));
+                    refresh_library_views(&ui, &storage_c);
                 }
             });
         });
@@ -2281,6 +2383,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             detail.episodes = ModelRc::new(VecModel::from(Vec::<TorrentEpisodeData>::new()));
             detail.imdb_id = "".into();
             detail.in_library = false;
+            detail.in_currently_watching = storage_c
+                .list_watched()
+                .map(|w| w.contains(&format!("cw:torrent:{key}")))
+                .unwrap_or(false);
             detail.is_watched = storage_c
                 .get_torrent_progress(&key)
                 .ok()
@@ -5393,9 +5499,76 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
 
-                let summary = format!(
-                    "✓ Synced from Trakt: {movies_marked} movies & {episodes_marked} episodes marked watched"
-                );
+                // 3. Save pulled Trakt watched movies & shows into Library (if not already saved)
+                let mut library_added = 0usize;
+                for m in &pull.movies {
+                    let Some(tmdb_id) = m.tmdb_id else { continue };
+                    let key = format!("movie:{tmdb_id}");
+                    if storage_bg
+                        .get_torrent_library_entry(&key)
+                        .ok()
+                        .flatten()
+                        .is_none()
+                    {
+                        let _ = storage_bg.upsert_torrent_library_entry(
+                            &crate::models::TorrentLibraryEntry {
+                                key,
+                                tmdb_id,
+                                imdb_id: m.imdb_id.clone(),
+                                media_type: "movie".to_string(),
+                                title: m.title.clone(),
+                                overview: String::new(),
+                                poster_path: None,
+                                backdrop_path: None,
+                                release_year: m.year.map(|y| y.to_string()),
+                                rating: None,
+                                seasons: Vec::new(),
+                                added_ts: ts,
+                                refreshed_ts: 0,
+                            },
+                        );
+                        library_added += 1;
+                    }
+                }
+                for sh in &pull.shows {
+                    let Some(tmdb_id) = sh.tmdb_id else { continue };
+                    let key = format!("tv:{tmdb_id}");
+                    if storage_bg
+                        .get_torrent_library_entry(&key)
+                        .ok()
+                        .flatten()
+                        .is_none()
+                    {
+                        let _ = storage_bg.upsert_torrent_library_entry(
+                            &crate::models::TorrentLibraryEntry {
+                                key,
+                                tmdb_id,
+                                imdb_id: sh.imdb_id.clone(),
+                                media_type: "tv".to_string(),
+                                title: sh.title.clone(),
+                                overview: String::new(),
+                                poster_path: None,
+                                backdrop_path: None,
+                                release_year: sh.year.map(|y| y.to_string()),
+                                rating: None,
+                                seasons: Vec::new(),
+                                added_ts: ts,
+                                refreshed_ts: 0,
+                            },
+                        );
+                        library_added += 1;
+                    }
+                }
+
+                let summary = if library_added > 0 {
+                    format!(
+                        "✓ Synced from Trakt: {movies_marked} movies & {episodes_marked} episodes watched ({library_added} saved to Library)"
+                    )
+                } else {
+                    format!(
+                        "✓ Synced from Trakt: {movies_marked} movies & {episodes_marked} episodes watched"
+                    )
+                };
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_w.upgrade() {
                         ui.global::<AppState>().set_trakt_syncing(false);
@@ -5404,7 +5577,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                         let cards = build_torrent_library_cards(&storage_bg);
                         ui.global::<AppState>()
                             .set_torrent_library_items(ModelRc::new(VecModel::from(cards)));
+                        refresh_library_views(&ui, &storage_bg);
                         refresh_history(&ui, &storage_bg);
+                        if library_added > 0 {
+                            backfill_trakt_library_metadata_async(
+                                ui_w.clone(),
+                                storage_bg.clone(),
+                                rt_bg.clone(),
+                            );
+                        }
                         refresh_ui_models_async(ui_w.clone(), storage_bg, health_bg, rt_bg);
                     }
                 });
@@ -8706,7 +8887,7 @@ fn refresh_ui_models_async(
                     return;
                 }
                 if let Some(ui) = ui_apply.upgrade() {
-                    apply_computed_ui_snapshot(&ui, snap, &health, &rt_bg);
+                    apply_computed_ui_snapshot(&ui, &storage, snap, &health, &rt_bg);
                 }
             });
         });
@@ -8769,6 +8950,8 @@ fn spawn_background_poster_loader(
                 let m_anime = state.get_anime_list();
                 let m_others = state.get_others_list();
                 let m_pl = state.get_playlist_items();
+                let m_lib = state.get_library_combined_items();
+                let m_cw = state.get_currently_watching_items();
 
                 for (path, buf) in decoded {
                     let img = Image::from_rgba8(buf);
@@ -8790,6 +8973,10 @@ fn spawn_background_poster_loader(
                                 PosterModelSlot::PlaylistItems => &m_pl,
                             };
                             patch_card_poster_in_model(target, idx, &img);
+                            if let Some(card_id) = target.row_data(idx).map(|c| c.id) {
+                                patch_card_poster_by_id(&m_lib, card_id.as_str(), &img);
+                                patch_card_poster_by_id(&m_cw, card_id.as_str(), &img);
+                            }
                         }
                     }
                 }
@@ -8798,8 +8985,23 @@ fn spawn_background_poster_loader(
     });
 }
 
+fn patch_card_poster_by_id(model: &ModelRc<MediaCardData>, id: &str, img: &Image) {
+    if let Some(vec_model) = model.as_any().downcast_ref::<VecModel<MediaCardData>>() {
+        for idx in 0..vec_model.row_count() {
+            if let Some(mut card) = vec_model.row_data(idx) {
+                if !card.has_poster && card.id.as_str() == id {
+                    card.poster = img.clone();
+                    card.has_poster = true;
+                    vec_model.set_row_data(idx, card);
+                }
+            }
+        }
+    }
+}
+
 fn apply_computed_ui_snapshot(
     ui: &AppWindow,
+    storage: &Storage,
     snap: ComputedUiSnapshot,
     health: &ServerHealthMap,
     rt: &Arc<tokio::runtime::Runtime>,
@@ -8862,6 +9064,7 @@ fn apply_computed_ui_snapshot(
     state.set_shows_list(to_model(PosterModelSlot::Shows, snap.shows));
     state.set_anime_list(to_model(PosterModelSlot::Anime, snap.anime));
     state.set_others_list(to_model(PosterModelSlot::Others, snap.others));
+    refresh_library_views(ui, storage);
 
     let pl_models: Vec<PlaylistItemData> = snap
         .playlists_raw
@@ -9154,7 +9357,7 @@ fn build_torrent_library_cards(storage: &Storage) -> Vec<MediaCardData> {
                 kind: if e.media_type == "movie" { "Movie" } else { "Show" }.into(),
                 category_badge: if e.media_type == "movie" { "Movie" } else { "Series" }.into(),
                 quality: "".into(),
-                server_name: "Saved".into(),
+                server_name: "Torrent".into(),
                 rating: rating_str.into(),
                 poster,
                 has_poster,
@@ -9208,6 +9411,185 @@ fn cache_torrent_library_posters_async(
                     let cards = build_torrent_library_cards(&storage);
                     ui.global::<AppState>()
                         .set_torrent_library_items(ModelRc::new(VecModel::from(cards)));
+                    refresh_library_views(&ui, &storage);
+                }
+            });
+        }
+    });
+}
+
+fn sort_library_cards(cards: &mut [MediaCardData], sort_mode: &str) {
+    match sort_mode {
+        "FTP First" => cards.sort_by(|a, b| {
+            let a_tor = a.id.starts_with("torrent:");
+            let b_tor = b.id.starts_with("torrent:");
+            a_tor
+                .cmp(&b_tor)
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+        }),
+        "Torrent First" => cards.sort_by(|a, b| {
+            let a_tor = a.id.starts_with("torrent:");
+            let b_tor = b.id.starts_with("torrent:");
+            b_tor
+                .cmp(&a_tor)
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+        }),
+        _ => cards.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase())),
+    }
+}
+
+fn refresh_library_views(ui: &AppWindow, storage: &Storage) {
+    let state = ui.global::<AppState>();
+    let sort_mode = state.get_library_sort().to_string();
+
+    // 1. Unified Saved Library: FTP watchlist items + Torrent library items
+    let mut ftp_cards: Vec<MediaCardData> = Vec::new();
+    let watch_model = state.get_watchlist_items();
+    for i in 0..watch_model.row_count() {
+        if let Some(c) = watch_model.row_data(i) {
+            ftp_cards.push(c);
+        }
+    }
+    let torrent_cards = build_torrent_library_cards(storage);
+
+    let mut combined = Vec::with_capacity(ftp_cards.len() + torrent_cards.len());
+    combined.extend(ftp_cards.iter().cloned());
+    combined.extend(torrent_cards.iter().cloned());
+    sort_library_cards(&mut combined, &sort_mode);
+    state.set_library_combined_items(ModelRc::new(VecModel::from(combined)));
+
+    // 2. Currently Watching section ("cw:{key}" stored in watched table)
+    let watched_set = storage.list_watched().unwrap_or_default();
+    let cw_keys: Vec<String> = watched_set
+        .iter()
+        .filter_map(|k| k.strip_prefix("cw:").map(|s| s.to_string()))
+        .collect();
+
+    let mut cw_cards: Vec<MediaCardData> = Vec::new();
+    if !cw_keys.is_empty() {
+        let mut by_id: HashMap<String, MediaCardData> = HashMap::new();
+        for c in &ftp_cards {
+            by_id.insert(c.id.to_string(), c.clone());
+        }
+        for c in &torrent_cards {
+            by_id.insert(c.id.to_string(), c.clone());
+        }
+        for model in [
+            state.get_movies_list(),
+            state.get_shows_list(),
+            state.get_anime_list(),
+            state.get_others_list(),
+        ] {
+            for i in 0..model.row_count() {
+                if let Some(c) = model.row_data(i) {
+                    by_id.entry(c.id.to_string()).or_insert(c);
+                }
+            }
+        }
+        for key in cw_keys {
+            if let Some(card) = by_id.get(&key) {
+                cw_cards.push(card.clone());
+            }
+        }
+        sort_library_cards(&mut cw_cards, &sort_mode);
+    }
+    state.set_currently_watching_items(ModelRc::new(VecModel::from(cw_cards)));
+}
+
+fn backfill_trakt_library_metadata_async(
+    ui_weak: Weak<AppWindow>,
+    storage: Storage,
+    rt: Arc<tokio::runtime::Runtime>,
+) {
+    rt.spawn(async move {
+        let api_key = storage
+            .get_settings()
+            .ok()
+            .map(|s| s.tmdb_api_key)
+            .unwrap_or_default();
+        if api_key.trim().is_empty() {
+            return;
+        }
+        let entries: Vec<crate::models::TorrentLibraryEntry> = storage
+            .list_torrent_library()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| e.poster_path.is_none() && e.tmdb_id > 0)
+            .take(40)
+            .collect();
+        if entries.is_empty() {
+            return;
+        }
+        let Ok(client) = reqwest::Client::builder()
+            .timeout(Duration::from_secs(12))
+            .build()
+        else {
+            return;
+        };
+        let posters_dir = storage.posters_dir();
+        let mut updated_any = false;
+        for mut entry in entries {
+            if entry.media_type == "movie" {
+                if let Ok(det) = tmdb::get_movie_details(&api_key, entry.tmdb_id).await {
+                    entry.poster_path = det.poster_path.clone();
+                    entry.backdrop_path = det.backdrop_path.clone();
+                    if entry.overview.is_empty() {
+                        entry.overview = det.overview;
+                    }
+                    if entry.rating.is_none() {
+                        entry.rating = det.vote_average;
+                    }
+                    if entry.imdb_id.is_none() {
+                        entry.imdb_id = det.imdb_id;
+                    }
+                    if entry.release_year.is_none() {
+                        entry.release_year = det
+                            .release_date
+                            .as_deref()
+                            .and_then(|d| d.get(0..4))
+                            .map(|y| y.to_string());
+                    }
+                    entry.refreshed_ts = now_unix_ts();
+                    let _ = storage.upsert_torrent_library_entry(&entry);
+                    if let Some(ref p) = entry.poster_path {
+                        let _ = tmdb::cache_tmdb_image(&client, &posters_dir, "w342", p).await;
+                    }
+                    updated_any = true;
+                }
+            } else if let Ok(det) = tmdb::get_series_details(&api_key, entry.tmdb_id).await {
+                entry.poster_path = det.poster_path.clone();
+                entry.backdrop_path = det.backdrop_path.clone();
+                if entry.overview.is_empty() {
+                    entry.overview = det.overview;
+                }
+                if entry.rating.is_none() {
+                    entry.rating = det.vote_average;
+                }
+                if entry.imdb_id.is_none() {
+                    entry.imdb_id = det.imdb_id;
+                }
+                if entry.release_year.is_none() {
+                    entry.release_year = det
+                        .first_air_date
+                        .as_deref()
+                        .and_then(|d| d.get(0..4))
+                        .map(|y| y.to_string());
+                }
+                entry.refreshed_ts = now_unix_ts();
+                let _ = storage.upsert_torrent_library_entry(&entry);
+                if let Some(ref p) = entry.poster_path {
+                    let _ = tmdb::cache_tmdb_image(&client, &posters_dir, "w342", p).await;
+                }
+                updated_any = true;
+            }
+        }
+        if updated_any {
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    let cards = build_torrent_library_cards(&storage);
+                    ui.global::<AppState>()
+                        .set_torrent_library_items(ModelRc::new(VecModel::from(cards)));
+                    refresh_library_views(&ui, &storage);
                 }
             });
         }
@@ -10486,6 +10868,7 @@ struct PreparedDetail {
     is_show: bool,
     item_key: String,
     in_watchlist: bool,
+    in_currently_watching: bool,
     is_watched: bool,
     category_badge: String,
     title: String,
@@ -10612,6 +10995,7 @@ fn compute_detail_bg(
             is_show: true,
             item_key: id.to_string(),
             in_watchlist: watchlist.contains(id),
+            in_currently_watching: watched.contains(&format!("cw:{id}")),
             is_watched: watched.contains(id),
             category_badge: category_badge_for(cat).to_string(),
             title,
@@ -10699,6 +11083,7 @@ fn compute_detail_bg(
             is_show: false,
             item_key: key.clone(),
             in_watchlist: watchlist.contains(&key),
+            in_currently_watching: watched.contains(&format!("cw:{key}")),
             is_watched: watched.contains(&key),
             category_badge: category_badge_for(cat).to_string(),
             title,
@@ -10793,6 +11178,7 @@ fn open_detail_modal_async(
                     is_show: prep.is_show,
                     item_key: item_key.clone().into(),
                     in_watchlist: prep.in_watchlist,
+                    in_currently_watching: prep.in_currently_watching,
                     is_watched: prep.is_watched,
                     category_badge: prep.category_badge.into(),
                     title: prep.title.into(),

@@ -161,12 +161,22 @@ export component DetailModal inherits Rectangle {
                         }
 
                         AppButton {
-                            label: AppState.detail.in-watchlist ? "In My List" : "My List";
+                            label: AppState.detail.in-watchlist ? "In Library" : "Library";
                             icon: @image-url("../assets/icons/bookmark.svg");
                             has-icon: true;
                             variant: AppState.detail.in-watchlist ? "secondary" : "ghost";
                             clicked => {
                                 Actions.toggle-watchlist(AppState.detail.item-key);
+                            }
+                        }
+
+                        AppButton {
+                            label: AppState.detail.in-currently-watching ? "Currently Watching" : "+ Currently Watching";
+                            icon: @image-url("../assets/icons/play.svg");
+                            has-icon: true;
+                            variant: AppState.detail.in-currently-watching ? "secondary" : "ghost";
+                            clicked => {
+                                Actions.toggle-currently-watching(AppState.detail.item-key);
                             }
                         }
 
@@ -231,12 +241,22 @@ export component DetailModal inherits Rectangle {
                         spacing: 8px;
 
                         AppButton {
-                            label: AppState.detail.in-watchlist ? "In My List" : "My List";
+                            label: AppState.detail.in-watchlist ? "In Library" : "Library";
                             icon: @image-url("../assets/icons/bookmark.svg");
                             has-icon: true;
                             variant: AppState.detail.in-watchlist ? "secondary" : "ghost";
                             clicked => {
                                 Actions.toggle-watchlist(AppState.detail.item-key);
+                            }
+                        }
+
+                        AppButton {
+                            label: AppState.detail.in-currently-watching ? "Currently Watching" : "+ Currently Watching";
+                            icon: @image-url("../assets/icons/play.svg");
+                            has-icon: true;
+                            variant: AppState.detail.in-currently-watching ? "secondary" : "ghost";
+                            clicked => {
+                                Actions.toggle-currently-watching(AppState.detail.item-key);
                             }
                         }
 

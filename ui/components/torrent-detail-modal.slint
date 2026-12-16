@@ -202,6 +202,19 @@ export component TorrentDetailModal inherits Rectangle {
                                 }
                             }
 
+                            AppButton {
+                                label: AppState.torrent-detail.in-currently-watching ? "Currently Watching" : "+ Currently Watching";
+                                icon: @image-url("../assets/icons/play.svg");
+                                has-icon: true;
+                                variant: AppState.torrent-detail.in-currently-watching ? "secondary" : "ghost";
+                                btn-height: 38px;
+                                clicked => {
+                                    Actions.toggle-currently-watching(
+                                        (AppState.torrent-detail.is-series ? "torrent:tv:" : "torrent:movie:") + AppState.torrent-detail.tmdb-id
+                                    );
+                                }
+                            }
+
                             if !AppState.torrent-detail.is-series : AppButton {
                                 label: AppState.torrent-detail.is-watched ? "Watched" : "Mark Watched";
                                 icon: AppState.torrent-detail.is-watched ? @image-url("../assets/icons/eye.svg") : @image-url("../assets/icons/eye-off.svg");

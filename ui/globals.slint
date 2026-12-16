@@ -89,6 +89,7 @@ export struct DetailData {
     is-show: bool,
     item-key: string,
     in-watchlist: bool,
+    in-currently-watching: bool,
     is-watched: bool,
     category-badge: string,
     title: string,
@@ -147,6 +148,7 @@ export struct TorrentDetailData {
     meta-line: string,
     overview: string,
     in-library: bool,
+    in-currently-watching: bool,
     is-watched: bool,
     poster: image,
     has-poster: bool,
@@ -437,7 +439,10 @@ export global AppState {
     in-out property <string> sort-mode: "Title A-Z";
     in-out property <string> selected-genre-filter: "All Genres";
     in-out property <bool> unwatched-only: false;
-    in-out property <int> library-section: 0; // 0 = FTP, 1 = Torrent
+    in-out property <int> library-section: 0; // 0 = Saved, 1 = Currently Watching
+    in-out property <string> library-sort: "All"; // "All", "FTP First", "Torrent First"
+    in property <[MediaCardData]> library-combined-items: [];
+    in property <[MediaCardData]> currently-watching-items: [];
     in-out property <int> torrent-section: 0; // 0 = Discover
     in-out property <string> torrent-search-query: "";
     in-out property <int> torrent-search-type: 0; // 0 = All, 1 = Movies, 2 = Series
@@ -592,6 +597,8 @@ export global Actions {
     callback filter-changed(string, string);
     callback open-detail(string, string);
     callback toggle-watchlist(string);
+    callback toggle-currently-watching(string);
+    callback library-sort-changed(string);
     callback toggle-watched(string);
     callback toggle-ftp-episode-watched(string); // media_id
     callback mark-ftp-show-all-watched(string, bool); // item_key, watched
