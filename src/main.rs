@@ -5375,6 +5375,21 @@ fn make_playback_callbacks(
                 }
             }
 
+            // T26: Torrent-specific progress
+            if let Some(ref item) = item_prog {
+                let media_id = item.id.clone();
+                if media_id.starts_with("http://127.0.0.1:") && media_id.contains("/torrent-playback/") {
+                    let key = format!("torrent:{}", media_id.split("/torrent-playback/").last().unwrap_or(""));
+                    let _ = storage_prog.upsert_torrent_progress(&crate::models::TorrentProgress {
+                        key,
+                        position_secs: pos,
+                        duration_secs: dur,
+                        watched: dur > 60.0 && pos / dur >= 0.90,
+                        updated_ts: now_unix_ts(),
+                    });
+                }
+            }
+
             let ui_w = ui_prog.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_w.upgrade() {
