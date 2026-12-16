@@ -114,11 +114,15 @@ export struct DetailData {
 }
 
 export struct StreamPickerData {
+    stream-index: int,
     addon-id: string,
     addon-name: string,
+    title: string,
     quality: string,
     size: string,
     seeders: string,
+    source-badge: string,
+    is-p2p: bool,
     supported: bool,
     unsupported-reason: string,
 }
@@ -129,6 +133,8 @@ export struct TorrentEpisodeData {
     name: string,
     overview: string,
     air-date: string,
+    progress: float,
+    watched: bool,
 }
 
 export struct TorrentDetailData {
@@ -428,15 +434,21 @@ export global AppState {
     in-out property <string> sort-mode: "Title A-Z";
     in-out property <string> selected-genre-filter: "All Genres";
     in-out property <bool> unwatched-only: false;
-    in-out property <int> search-source: 0; // 0 = Media Servers, 1 = Torrents
-    in-out property <int> torrent-section: 0; // 0 = Library, 1 = Search
+    in-out property <int> torrent-section: 0; // 0 = Discover, 1 = Library
     in-out property <string> torrent-search-query: "";
     in-out property <int> torrent-search-type: 0; // 0 = All, 1 = Movies, 2 = Series
+    in-out property <bool> torrent-search-loading: false;
+    in-out property <string> torrent-search-status: "";
     in property <[MediaCardData]> torrent-search-results: [];
+    in property <[MediaCardData]> torrent-trending-items: [];
     in property <[MediaCardData]> torrent-library-items: [];
+    in-out property <bool> torrent-detail-loading: false;
     in-out property <bool> torrent-remove-confirm-open: false;
     in-out property <string> torrent-remove-key: "";
+    in-out property <string> torrent-remove-title: "";
     in-out property <bool> stream-picker-open: false;
+    in-out property <bool> stream-picker-loading: false;
+    in-out property <string> stream-picker-title: "";
     in-out property <[StreamPickerData]> stream-picker-streams: [];
     in-out property <string> stream-picker-key: "";
     in-out property <string> stream-picker-imdb-id: "";
@@ -450,6 +462,7 @@ export global AppState {
     in-out property <bool> addon-install-loading: false;
     in property <[AddonItemData]> addon-list: [];
     in-out property <string> addon-remove-id: "";
+    in-out property <string> addon-remove-name: "";
     in-out property <bool> addon-remove-confirm-open: false;
     in property <[string]> server-filter-options: ["All Servers"];
     in property <[string]> genre-filter-options: ["All Genres"];
@@ -562,11 +575,14 @@ export global Actions {
     callback close-detail();
     callback close-torrent-detail();
     callback open-torrent-detail(int, string);
+    callback torrent-select-season(int);
+    callback refresh-torrent-trending();
     callback toggle-torrent-library(int, string, string);
     callback remove-torrent-library-entry(string, bool);
     callback refresh-torrent-library-title(string);
     callback open-stream-picker(string, string, string, string); // key, imdb_id, title, media_type
-    callback select-stream(string, string, string); // key, imdb_id, token
+    callback select-stream(int, bool); // stream_index, external_player
+    callback confirm-p2p-warning(bool); // dont_show_again
     callback play-media(string);
     callback request-external-play(string);
     callback open-external-picker(string);

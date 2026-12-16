@@ -430,13 +430,14 @@ export component AppWindow inherits Window {
         : AppState.active-tab == 2 ? 126px
         : AppState.active-tab == 7 ? 168px
         : AppState.active-tab == 8 ? 210px
-        : AppState.active-tab == 3 ? 252px
-        : (AppState.active-tab == 4 || AppState.active-tab == 10) ? 315px
-        : AppState.active-tab == 13 ? 357px
-        : AppState.active-tab == 6 ? 399px
-        : AppState.active-tab == 12 ? 441px
-        : AppState.active-tab == 5 ? 483px
-        : 525px;
+        : AppState.active-tab == 14 ? 252px
+        : AppState.active-tab == 3 ? 294px
+        : (AppState.active-tab == 4 || AppState.active-tab == 10) ? 357px
+        : AppState.active-tab == 13 ? 399px
+        : AppState.active-tab == 6 ? 441px
+        : AppState.active-tab == 12 ? 483px
+        : AppState.active-tab == 5 ? 525px
+        : 567px;
 
     // Server Add/Edit form state
     private property <string> editing-srv-id: "";
@@ -535,7 +536,7 @@ export component AppWindow inherits Window {
 
                 // Navigation Stack with Shared Traveling Sliding Pill & Accent Bar
                 Rectangle {
-                    height: 521px;
+                    height: 605px;
                     background: transparent;
 
                     // Traveling Active Tab Surface Pill + Left Accent Bar
@@ -571,6 +572,7 @@ export component AppWindow inherits Window {
                         NavButton { label: "TV Shows"; badge: "\{AppState.shows-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/tv.svg"); active: AppState.active-tab == 2; clicked => { Actions.switch-tab(2); } }
                         NavButton { label: "Anime"; badge: "\{AppState.anime-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/anime.svg"); active: AppState.active-tab == 7; clicked => { Actions.switch-tab(7); } }
                         NavButton { label: "Docs & Others"; badge: "\{AppState.others-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/other.svg"); active: AppState.active-tab == 8; clicked => { Actions.switch-tab(8); } }
+                        NavButton { label: "Torrents"; badge: "\{AppState.torrent-library-items.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/torrent.svg"); active: AppState.active-tab == 14; clicked => { Actions.switch-tab(14); } }
                         NavButton { label: "Search"; compact: root.compact-nav; icon: @image-url("assets/icons/search.svg"); active: AppState.active-tab == 3; clicked => { Actions.switch-tab(3); } }
 
                         // 17px divider + 4px top/bottom spacing = 25px exact offset (290 + 25 = 315px)
@@ -1359,153 +1361,261 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Tab 3: Search (with Media Servers | Torrents switch)
-            if AppState.active-tab == 3 : VerticalLayout {
+            // Tab 14: Dedicated Torrents Hub (Search + Trending Discovery + Saved Library)
+            if AppState.active-tab == 14 : VerticalLayout {
                 vertical-stretch: 1;
-                spacing: 14px;
+                spacing: 16px;
 
-                // Source switch
+                // Top Header + Integrated Search Bar
                 VerticalLayout {
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
-                    spacing: 12px;
+                    spacing: 14px;
 
                     HorizontalLayout {
-                        spacing: 8px;
-
-                        ChoicePill {
-                            label: "Media Servers";
-                            active: AppState.search-source == 0;
-                            clicked => { AppState.search-source = 0; }
-                        }
-
-                        ChoicePill {
-                            label: "Torrents";
-                            active: AppState.search-source == 1;
-                            clicked => { AppState.search-source = 1; }
-                        }
-                    }
-                }
-
-                // Media Servers content (existing search)
-                if AppState.search-source == 0 : VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 14px;
-
-                    VerticalLayout {
-                        padding-left: root.width < 720px ? 14px : 28px;
-                        padding-right: root.width < 720px ? 14px : 28px;
-                        Text { text: "Search Results (\{AppState.search-results.length})"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
-                    }
-
-                    VirtualizedMediaGrid {
-                        vertical-stretch: 1;
-                        side-padding: root.width < 720px ? 14px : 28px;
-                        items: AppState.search-results;
-                        empty-text: "Type in the search bar above to find movies, shows, anime, or files.";
-                    }
-                }
-
-                // Torrents content (Library | Search)
-                if AppState.search-source == 1 : VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 14px;
-
-                    VerticalLayout {
-                        padding-left: root.width < 720px ? 14px : 28px;
-                        padding-right: root.width < 720px ? 14px : 28px;
                         spacing: 12px;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+
+                            Text {
+                                text: "Torrents";
+                                color: Theme.text-primary;
+                                font-size: 24px;
+                                font-weight: 800;
+                            }
+
+                            Text {
+                                text: AppState.addon-list.length == 0
+                                    ? "Install a Stremio addon in Plugins to stream torrents & direct links"
+                                    : "\{AppState.addon-list.length} plugin\{AppState.addon-list.length == 1 ? "" : "s"} installed  ·  Built-in pure-Rust BitTorrent engine";
+                                color: Theme.text-muted;
+                                font-size: 12.5px;
+                                overflow: elide;
+                            }
+                        }
 
                         HorizontalLayout {
                             spacing: 8px;
+                            alignment: end;
 
                             ChoicePill {
-                                label: "Library";
-                                active: AppState.torrent-section == 0;
-                                clicked => { AppState.torrent-section = 0; }
+                                label: "Discover";
+                                active: AppState.torrent-section == 0 && AppState.torrent-search-query == "";
+                                clicked => {
+                                    AppState.torrent-section = 0;
+                                    if AppState.torrent-search-query != "" {
+                                        AppState.torrent-search-query = "";
+                                        Actions.torrent-search-changed("");
+                                    }
+                                    if AppState.torrent-trending-items.length == 0 {
+                                        Actions.refresh-torrent-trending();
+                                    }
+                                }
                             }
 
                             ChoicePill {
-                                label: "Search";
-                                active: AppState.torrent-section == 1;
-                                clicked => { AppState.torrent-section = 1; }
+                                label: "Saved (\{AppState.torrent-library-items.length})";
+                                active: AppState.torrent-section == 1 && AppState.torrent-search-query == "";
+                                clicked => {
+                                    AppState.torrent-section = 1;
+                                    if AppState.torrent-search-query != "" {
+                                        AppState.torrent-search-query = "";
+                                        Actions.torrent-search-changed("");
+                                    }
+                                }
+                            }
+
+                            AppButton {
+                                label: "Plugins";
+                                icon: @image-url("assets/icons/plugin.svg");
+                                has-icon: true;
+                                variant: "secondary";
+                                btn-height: 32px;
+                                clicked => { Actions.switch-tab(13); }
                             }
                         }
                     }
 
-                    // Library section
-                    if AppState.torrent-section == 0 : VerticalLayout {
-                        vertical-stretch: 1;
-                        spacing: 14px;
+                    // Search & Type Filter Card
+                    Rectangle {
+                        border-radius: Theme.radius-md;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
 
                         VerticalLayout {
-                            padding-left: root.width < 720px ? 14px : 28px;
-                            padding-right: root.width < 720px ? 14px : 28px;
-                            Text { text: "Torrent Library (\{AppState.torrent-library-items.length})"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
-                        }
-
-                        VirtualizedMediaGrid {
-                            vertical-stretch: 1;
-                            side-padding: root.width < 720px ? 14px : 28px;
-                            items: AppState.torrent-library-items;
-                            empty-text: "Your saved torrents will appear here. Use Search to find and add movies and series.";
-                        }
-                    }
-
-                    // Search section (dedicated input)
-                    if AppState.torrent-section == 1 : VerticalLayout {
-                        vertical-stretch: 1;
-                        spacing: 14px;
-
-                        VerticalLayout {
-                            padding-left: root.width < 720px ? 14px : 28px;
-                            padding-right: root.width < 720px ? 14px : 28px;
+                            padding: 14px;
                             spacing: 12px;
 
-                            Text { text: "Torrent Search"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
+                            HorizontalLayout {
+                                spacing: 10px;
 
-                            StyledInput {
-                                width: 100%;
-                                placeholder: "Search movies and series on TMDB...";
-                                text: AppState.torrent-search-query;
-                                edited(t) => {
-                                    AppState.torrent-search-query = t;
-                                    Actions.torrent-search-changed(t);
+                                StyledInput {
+                                    horizontal-stretch: 1;
+                                    placeholder: "Search movies & TV shows to stream via torrents or addons...";
+                                    text: AppState.torrent-search-query;
+                                    edited(t) => {
+                                        AppState.torrent-search-query = t;
+                                        Actions.torrent-search-changed(t);
+                                    }
+                                }
+
+                                if AppState.torrent-search-query != "" : AppButton {
+                                    label: "Clear";
+                                    variant: "ghost";
+                                    btn-height: 36px;
+                                    clicked => {
+                                        AppState.torrent-search-query = "";
+                                        Actions.torrent-search-changed("");
+                                    }
                                 }
                             }
 
                             HorizontalLayout {
                                 spacing: 8px;
 
-                                Text { text: "Type:"; color: Theme.text-secondary; font-size: 13px; vertical-alignment: center; }
-
                                 ChoicePill {
                                     label: "All";
                                     active: AppState.torrent-search-type == 0;
-                                    clicked => { AppState.torrent-search-type = 0; }
+                                    clicked => {
+                                        AppState.torrent-search-type = 0;
+                                        if AppState.torrent-search-query != "" {
+                                            Actions.torrent-search-changed(AppState.torrent-search-query);
+                                        } else {
+                                            Actions.refresh-torrent-trending();
+                                        }
+                                    }
                                 }
 
                                 ChoicePill {
                                     label: "Movies";
                                     active: AppState.torrent-search-type == 1;
-                                    clicked => { AppState.torrent-search-type = 1; }
+                                    clicked => {
+                                        AppState.torrent-search-type = 1;
+                                        if AppState.torrent-search-query != "" {
+                                            Actions.torrent-search-changed(AppState.torrent-search-query);
+                                        } else {
+                                            Actions.refresh-torrent-trending();
+                                        }
+                                    }
                                 }
 
                                 ChoicePill {
                                     label: "Series";
                                     active: AppState.torrent-search-type == 2;
-                                    clicked => { AppState.torrent-search-type = 2; }
+                                    clicked => {
+                                        AppState.torrent-search-type = 2;
+                                        if AppState.torrent-search-query != "" {
+                                            Actions.torrent-search-changed(AppState.torrent-search-query);
+                                        } else {
+                                            Actions.refresh-torrent-trending();
+                                        }
+                                    }
+                                }
+
+                                Rectangle { horizontal-stretch: 1; }
+
+                                if AppState.torrent-search-status != "" : Text {
+                                    text: AppState.torrent-search-status;
+                                    color: Theme.text-muted;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                }
+
+                                if AppState.torrent-search-query == "" && AppState.torrent-section == 0 : AppButton {
+                                    label: "Refresh";
+                                    icon: @image-url("assets/icons/sync.svg");
+                                    has-icon: true;
+                                    variant: "ghost";
+                                    btn-height: 28px;
+                                    clicked => { Actions.refresh-torrent-trending(); }
                                 }
                             }
                         }
+                    }
+                }
 
-                        VirtualizedMediaGrid {
-                            vertical-stretch: 1;
-                            side-padding: root.width < 720px ? 14px : 28px;
-                            items: AppState.torrent-search-results;
-                            empty-text: AppState.torrent-search-query != "" ? "No results found." : "Search TMDB for movies and series. Select a result to view details and stream options.";
+                // Active Search Results
+                if AppState.torrent-search-query != "" : VirtualizedMediaGrid {
+                    vertical-stretch: 1;
+                    side-padding: root.width < 720px ? 14px : 28px;
+                    items: AppState.torrent-search-results;
+                    empty-text: AppState.torrent-search-loading
+                        ? "Searching TMDB..."
+                        : (AppState.torrent-search-status != "" ? AppState.torrent-search-status : "No matching movies or series found.");
+                }
+
+                // Discover (Trending This Week)
+                if AppState.torrent-search-query == "" && AppState.torrent-section == 0 : VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        padding-left: root.width < 720px ? 14px : 28px;
+                        padding-right: root.width < 720px ? 14px : 28px;
+                        Text {
+                            text: "Trending This Week";
+                            color: Theme.text-primary;
+                            font-size: 16px;
+                            font-weight: 700;
+                            horizontal-stretch: 1;
                         }
                     }
+
+                    VirtualizedMediaGrid {
+                        vertical-stretch: 1;
+                        side-padding: root.width < 720px ? 14px : 28px;
+                        items: AppState.torrent-trending-items;
+                        empty-text: AppState.tmdb-api-key == ""
+                            ? "Configure your TMDB API key in Settings to browse trending titles and search torrents."
+                            : "Loading trending movies and series...";
+                    }
+                }
+
+                // Saved Torrent Library
+                if AppState.torrent-search-query == "" && AppState.torrent-section == 1 : VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        padding-left: root.width < 720px ? 14px : 28px;
+                        padding-right: root.width < 720px ? 14px : 28px;
+                        Text {
+                            text: "Saved Library (\{AppState.torrent-library-items.length})";
+                            color: Theme.text-primary;
+                            font-size: 16px;
+                            font-weight: 700;
+                            horizontal-stretch: 1;
+                        }
+                    }
+
+                    VirtualizedMediaGrid {
+                        vertical-stretch: 1;
+                        side-padding: root.width < 720px ? 14px : 28px;
+                        items: AppState.torrent-library-items;
+                        empty-text: "Your saved movies and series will appear here. Click any title in Discover or Search to save it.";
+                    }
+                }
+            }
+
+            // Tab 3: Search (Media Servers only)
+            if AppState.active-tab == 3 : VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 14px;
+
+                VerticalLayout {
+                    padding-left: root.width < 720px ? 14px : 28px;
+                    padding-right: root.width < 720px ? 14px : 28px;
+                    Text { text: "Search Results (\{AppState.search-results.length})"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
+                }
+
+                VirtualizedMediaGrid {
+                    vertical-stretch: 1;
+                    side-padding: root.width < 720px ? 14px : 28px;
+                    items: AppState.search-results;
+                    empty-text: "Type in the search bar above to find movies, shows, anime, or files on your media servers.";
                 }
             }
 
@@ -2442,6 +2552,7 @@ export component AppWindow inherits Window {
                                             btn-height: 32px;
                                             clicked => {
                                                 AppState.addon-remove-id = addon.id;
+                                                AppState.addon-remove-name = addon.name;
                                                 AppState.addon-remove-confirm-open = true;
                                             }
                                         }
@@ -3742,6 +3853,7 @@ export component AppWindow inherits Window {
 
     TorrentLibraryRemoveConfirm {
         open: AppState.torrent-remove-confirm-open;
+        title: AppState.torrent-remove-title;
         x: 0px;
         y: 0px;
         width: 100%;
@@ -3806,6 +3918,7 @@ export component AppWindow inherits Window {
 
     AddonRemoveConfirm {
         open: AppState.addon-remove-confirm-open;
+        addon-name: AppState.addon-remove-name;
         x: 0px;
         y: 0px;
         width: 100%;

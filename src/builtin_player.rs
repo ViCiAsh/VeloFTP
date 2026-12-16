@@ -178,6 +178,8 @@ impl BuiltinPlayer {
             st.ab_start = None;
             st.ab_end = None;
             st.sub_delay_secs = 0.0;
+            st.selected_sub_id = "off".to_string();
+            st.sub_enabled = false;
             st.sub_cues.lock().unwrap_or_else(|e| e.into_inner()).clear();
             st.paused.store(false, Ordering::Relaxed);
             st.generation
@@ -1029,11 +1031,18 @@ fn start_streams(
         (same, same && st.loop_playback)
     };
 
-    if should_loop {
+    if should_loop && frame_idx > 0 {
         seek_secs = 0.0;
         continue 'restart;
     } else if same_gen {
-        (callbacks.on_ended)();
+        if frame_idx == 0 {
+            (callbacks.on_state)(
+                false,
+                "Playback failed — stream could not be decoded or timed out".to_string(),
+            );
+        } else {
+            (callbacks.on_ended)();
+        }
     }
 
     return Ok(());

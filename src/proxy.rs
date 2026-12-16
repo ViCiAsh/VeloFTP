@@ -1,33 +1,33 @@
 use crate::models::ServerKind;
 use crate::sources::ftp::FtpSource;
 use crate::storage::Storage;
-use crate::stremio::{StreamSource, StreamBehaviorHints};
+use crate::stremio::{StreamBehaviorHints, StreamSource};
+use crate::torrent_engine::{content_type_for_filename, TorrentEngine};
 use anyhow::Result;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use serde::Deserialize;
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use reqwest::Client;
+use serde::Deserialize;
 use std::collections::HashMap;
-use std::sync::Arc;
-use tokio::io::AsyncReadExt;
+use std::io::SeekFrom;
+use std::sync::{Arc, RwLock};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::net::TcpListener;
 use tokio_util::io::ReaderStream;
 use tracing::{error, info};
 
-#[cfg(feature = "torrent-engine")]
-use crate::torrent_engine::{TorrentEngine, EngineConfig};
+pub type TorrentSessions = Arc<RwLock<HashMap<String, TorrentProxySession>>>;
 
 #[derive(Clone)]
 struct ProxyState {
     storage: Storage,
     http_client: Client,
-    torrent_sessions: Arc<tokio::sync::RwLock<HashMap<String, TorrentProxySession>>>,
-    #[cfg(feature = "torrent-engine")]
-    torrent_engine: Option<Arc<TorrentEngine>>,
+    torrent_sessions: TorrentSessions,
+    torrent_engine: Arc<TorrentEngine>,
 }
 
 #[derive(Clone)]
@@ -39,18 +39,12 @@ pub struct TorrentProxySession {
     pub created_at: std::time::Instant,
 }
 
-pub async fn start_proxy(storage: Storage) -> Result<u16> {
+pub async fn start_proxy(storage: Storage) -> Result<(u16, TorrentSessions, Arc<TorrentEngine>)> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
 
-    #[cfg(feature = "torrent-engine")]
-    let torrent_engine = {
-        let config = EngineConfig::default();
-        TorrentEngine::new(config).ok().map(Arc::new)
-    };
-
-    #[cfg(not(feature = "torrent-engine"))]
-    let _torrent_engine: Option<Arc<()>> = None;
+    let torrent_sessions: TorrentSessions = Arc::new(RwLock::new(HashMap::new()));
+    let torrent_engine = Arc::new(TorrentEngine::new(TorrentEngine::default_cache_dir()));
 
     let state = Arc::new(ProxyState {
         storage,
@@ -58,16 +52,15 @@ pub async fn start_proxy(storage: Storage) -> Result<u16> {
             .danger_accept_invalid_certs(true)
             .connect_timeout(std::time::Duration::from_secs(15))
             .build()?,
-        torrent_sessions: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
-        #[cfg(feature = "torrent-engine")]
-        torrent_engine: _torrent_engine,
+        torrent_sessions: torrent_sessions.clone(),
+        torrent_engine: torrent_engine.clone(),
     });
 
     let app = Router::new()
         .route("/stream/{media_id}", get(stream_media))
         .route("/stream-direct/{server_id}", get(stream_direct))
         .route("/subtitle/{media_id}", get(stream_subtitle))
-        .route("/torrent-playback/{token}", get(torrent_playback))
+        .route("/torrent-playback/{token}", get(torrent_playback).head(torrent_playback))
         .with_state(state);
 
     tokio::spawn(async move {
@@ -77,7 +70,7 @@ pub async fn start_proxy(storage: Storage) -> Result<u16> {
         }
     });
 
-    Ok(port)
+    Ok((port, torrent_sessions, torrent_engine))
 }
 
 async fn stream_media(
@@ -359,22 +352,25 @@ fn parse_byte_range(header: &str, total_size: u64) -> RangeParse {
     RangeParse::Valid(start, clamped_end)
 }
 
-// T18: Torrent playback opaque proxy route
+// T18: Torrent playback opaque proxy route (supports multi-request Range seeking & HEAD)
 
-#[allow(unused_variables)]
 async fn torrent_playback(
     State(state): State<Arc<ProxyState>>,
     Path(token): Path<String>,
+    method: Method,
     headers: HeaderMap,
 ) -> Response {
-    let _range_header = headers
+    let range_header = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
 
-    // Get session from token
+    // Look up session from token (keep alive across multiple Range/HEAD requests!)
     let session = {
-        let sessions = state.torrent_sessions.read().await;
+        let sessions = state
+            .torrent_sessions
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
         sessions.get(&token).cloned()
     };
 
@@ -382,14 +378,26 @@ async fn torrent_playback(
         return (StatusCode::NOT_FOUND, "Invalid or expired playback token").into_response();
     };
 
-    // Remove session after use (one-time token)
-    state.torrent_sessions.write().await.remove(&token);
+    // Expire sessions older than 6 hours
+    if session.created_at.elapsed() > std::time::Duration::from_secs(6 * 3600) {
+        if let Ok(mut sessions) = state.torrent_sessions.write() {
+            sessions.remove(&token);
+        }
+        return (StatusCode::GONE, "Playback token expired").into_response();
+    }
 
     match &session.source {
         crate::stremio::StreamSource::DirectHttp { url } => {
-            // Forward to direct HTTP with validated headers
-            let mut req = state.http_client.get(url.clone());
-            
+            let mut req = if method == Method::HEAD {
+                state.http_client.head(url.clone())
+            } else {
+                state.http_client.get(url.clone())
+            };
+
+            if let Some(ref rng) = range_header {
+                req = req.header(header::RANGE, rng);
+            }
+
             // Apply validated proxy headers if present
             if let Some(hints) = &session.behavior_hints {
                 if let Some(proxy_h) = &hints.proxy_headers {
@@ -402,14 +410,16 @@ async fn torrent_playback(
             let resp = match req.send().await {
                 Ok(r) => r,
                 Err(e) => {
-                    return (StatusCode::BAD_GATEWAY, format!("Upstream error: {e}")).into_response();
+                    return (StatusCode::BAD_GATEWAY, format!("Upstream error: {e}"))
+                        .into_response();
                 }
             };
-            
-            let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::OK);
-            let mut builder = Response::builder().status(status).header(header::CACHE_CONTROL, "no-store");
 
-            // Forward relevant headers
+            let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::OK);
+            let mut builder = Response::builder()
+                .status(status)
+                .header(header::CACHE_CONTROL, "no-store");
+
             for name in [
                 header::CONTENT_TYPE,
                 header::CONTENT_LENGTH,
@@ -421,122 +431,134 @@ async fn torrent_playback(
                 }
             }
 
+            if method == Method::HEAD {
+                return builder
+                    .body(Body::empty())
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+            }
+
             let stream = resp.bytes_stream();
             builder
                 .body(Body::from_stream(stream))
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
         }
-        crate::stremio::StreamSource::Magnet { info_hash, file_idx, trackers } |
-        crate::stremio::StreamSource::TorrentV1 { info_hash, file_idx, trackers } |
-        crate::stremio::StreamSource::TorrentV2 { info_hash, file_idx, trackers } => {
-            #[cfg(feature = "torrent-engine")]
+        crate::stremio::StreamSource::Magnet {
+            info_hash,
+            file_idx,
+            trackers,
+        }
+        | crate::stremio::StreamSource::TorrentV1 {
+            info_hash,
+            file_idx,
+            trackers,
+        }
+        | crate::stremio::StreamSource::TorrentV2 {
+            info_hash,
+            file_idx,
+            trackers,
+        } => {
+            let prepared = match state
+                .torrent_engine
+                .prepare_torrent(info_hash, *file_idx, trackers)
+                .await
             {
-                // Torrent sources via libtorrent engine
-                let Some(engine) = &state.torrent_engine else {
-                    return (StatusCode::NOT_IMPLEMENTED, "Torrent engine not available").into_response();
-                };
-
-                // Add torrent if not already active
-                let torrent_id = match engine.add_info_hash(info_hash, *file_idx, trackers.clone()) {
-                    Ok(id) => id,
-                    Err(e) => {
-                        return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to add torrent: {}", e)).into_response();
-                    }
-                };
-
-                // Wait for metadata (30 second timeout)
-                let metadata = match engine.wait_for_metadata(&torrent_id, 30).await {
-                    Ok(m) => m,
-                    Err(e) => {
-                        engine.remove_torrent(&torrent_id);
-                        return (StatusCode::GATEWAY_TIMEOUT, format!("Metadata timeout: {}", e)).into_response();
-                    }
-                };
-
-                // Select file
-                let selected_index = match engine.select_file(&torrent_id, *file_idx) {
-                    Ok(idx) => idx,
-                    Err(e) => {
-                        engine.remove_torrent(&torrent_id);
-                        return (StatusCode::BAD_REQUEST, format!("File selection failed: {}", e)).into_response();
-                    }
-                };
-
-                // Get file info
-                let file = &metadata.files[selected_index as usize];
-                let total_size = file.size;
-
-                // Parse Range header
-                let range_header = headers
-                    .get(header::RANGE)
-                    .and_then(|v| v.to_str().ok())
-                    .map(|s| s.to_string());
-
-                let (start, end, is_partial) = match range_header.as_deref() {
-                    Some(hdr) => match parse_byte_range(hdr, total_size) {
-                        RangeParse::Valid(s, e) => (s, e, true),
-                        RangeParse::Unsatisfiable => {
-                            let mut rb = Response::builder().status(StatusCode::RANGE_NOT_SATISFIABLE);
-                            rb = rb.header(header::CONTENT_RANGE, format!("bytes */{}", total_size));
-                            engine.remove_torrent(&torrent_id);
-                            return rb.body(Body::empty()).unwrap_or_else(|_| StatusCode::RANGE_NOT_SATISFIABLE.into_response());
-                        }
-                        RangeParse::Invalid => (0, total_size.saturating_sub(1), false),
-                    },
-                    None => (0, total_size.saturating_sub(1), false),
-                };
-
-                if start > end {
-                    engine.remove_torrent(&torrent_id);
-                    return (StatusCode::RANGE_NOT_SATISFIABLE, "Invalid range").into_response();
+                Ok(p) => p,
+                Err(e) => {
+                    error!("Torrent prepare error for {}: {e:#}", info_hash);
+                    return (
+                        StatusCode::BAD_GATEWAY,
+                        format!("Torrent initialization failed: {e}"),
+                    )
+                        .into_response();
                 }
+            };
 
-                // Create range reader
-                let length = end - start + 1;
-                let mut reader = match engine.create_range_reader(&torrent_id, selected_index, start, length) {
-                    Ok(r) => r,
-                    Err(e) => {
-                        engine.remove_torrent(&torrent_id);
-                        return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to create reader: {}", e)).into_response();
-                    }
-                };
+            let total_size = prepared.file_size;
+            let content_type = content_type_for_filename(&prepared.file_name);
 
-                // Read data
-                let mut data = vec![0u8; length as usize];
-                let read = match reader.read_at(start, &mut data) {
-                    Ok(n) => n,
-                    Err(e) => {
-                        engine.remove_torrent(&torrent_id);
-                        return (StatusCode::INTERNAL_SERVER_ERROR, format!("Read failed: {}", e)).into_response();
-                    }
-                };
-
-                let mut builder = Response::builder()
-                    .status(if is_partial { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
-                    .header(header::CONTENT_TYPE, "application/octet-stream")
-                    .header(header::CONTENT_LENGTH, read.to_string())
-                    .header(header::ACCEPT_RANGES, "bytes");
-
-                if is_partial {
-                    builder = builder.header(header::CONTENT_RANGE, format!("bytes {}-{}/{}", start, start + read as u64 - 1, total_size));
-                }
-
-                engine.remove_torrent(&torrent_id);
-                builder.body(Body::from(data)).unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+            if total_size == 0 {
+                return (StatusCode::BAD_GATEWAY, "Selected torrent file is empty")
+                    .into_response();
             }
 
-            #[cfg(not(feature = "torrent-engine"))]
-            {
-                (StatusCode::NOT_IMPLEMENTED, "Torrent engine not available (enable torrent-engine feature)").into_response()
+            let (start, end, is_partial) = match range_header.as_deref() {
+                Some(hdr) => match parse_byte_range(hdr, total_size) {
+                    RangeParse::Valid(s, e) => (s, e, true),
+                    RangeParse::Unsatisfiable => {
+                        return Response::builder()
+                            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                            .header(header::CONTENT_RANGE, format!("bytes */{total_size}"))
+                            .body(Body::empty())
+                            .unwrap_or_else(|_| {
+                                StatusCode::RANGE_NOT_SATISFIABLE.into_response()
+                            });
+                    }
+                    RangeParse::Invalid => (0, total_size - 1, false),
+                },
+                None => (0, total_size - 1, false),
+            };
+
+            let content_length = end - start + 1;
+
+            let mut builder = Response::builder()
+                .status(if is_partial {
+                    StatusCode::PARTIAL_CONTENT
+                } else {
+                    StatusCode::OK
+                })
+                .header(header::CONTENT_TYPE, content_type)
+                .header(header::CONTENT_LENGTH, content_length.to_string())
+                .header(header::ACCEPT_RANGES, "bytes")
+                .header(header::CACHE_CONTROL, "no-store");
+
+            if is_partial {
+                builder = builder.header(
+                    header::CONTENT_RANGE,
+                    format!("bytes {start}-{end}/{total_size}"),
+                );
             }
+
+            if method == Method::HEAD {
+                return builder
+                    .body(Body::empty())
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+            }
+
+            let mut file_stream = match TorrentEngine::open_stream(&prepared).await {
+                Ok(s) => s,
+                Err(e) => {
+                    error!("Failed to open torrent FileStream: {e:#}");
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        format!("Failed to stream torrent file: {e}"),
+                    )
+                        .into_response();
+                }
+            };
+
+            if start > 0 {
+                if let Err(e) = file_stream.seek(SeekFrom::Start(start)).await {
+                    error!("Torrent stream seek to {start} failed: {e:#}");
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        format!("Seek failed: {e}"),
+                    )
+                        .into_response();
+                }
+            }
+
+            let limited = file_stream.take(content_length);
+            let body_stream = ReaderStream::with_capacity(limited, 64 * 1024);
+
+            builder
+                .body(Body::from_stream(body_stream))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
         }
         crate::stremio::StreamSource::Unsupported { reason } => {
-            (StatusCode::BAD_REQUEST, format!("Unsupported stream: {}", reason)).into_response()
+            (StatusCode::BAD_REQUEST, format!("Unsupported stream: {reason}")).into_response()
         }
     }
 }
-
-pub type TorrentSessions = Arc<tokio::sync::RwLock<HashMap<String, TorrentProxySession>>>;
 
 pub fn create_playback_token(
     sessions: &TorrentSessions,
@@ -550,7 +572,11 @@ pub fn create_playback_token(
         behavior_hints,
         created_at: std::time::Instant::now(),
     };
-    sessions.blocking_write().insert(token.clone(), session);
+    let mut map = sessions.write().unwrap_or_else(|e| e.into_inner());
+    // Prune sessions older than 6 hours
+    let cutoff = std::time::Duration::from_secs(6 * 3600);
+    map.retain(|_, v| v.created_at.elapsed() <= cutoff);
+    map.insert(token.clone(), session);
     token
 }
 
@@ -560,9 +586,16 @@ mod tests {
 
     #[test]
     fn test_create_playback_token() {
-        let sessions = Arc::new(tokio::sync::RwLock::new(HashMap::new()));
-        let token = create_playback_token(&sessions, crate::stremio::StreamSource::DirectHttp { url: "https://example.com/video.mp4".parse().unwrap() }, None);
+        let sessions = Arc::new(RwLock::new(HashMap::new()));
+        let token = create_playback_token(
+            &sessions,
+            crate::stremio::StreamSource::DirectHttp {
+                url: "https://example.com/video.mp4".parse().unwrap(),
+            },
+            None,
+        );
         assert!(!token.is_empty());
         assert_eq!(token.len(), 36); // UUID format
+        assert!(sessions.read().unwrap().contains_key(&token));
     }
 }

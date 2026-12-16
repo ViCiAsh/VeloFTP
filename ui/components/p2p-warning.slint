@@ -3,7 +3,6 @@ import { AppButton } from "app-button.slint";
 
 export component P2PWarningModal inherits Rectangle {
     in property <bool> open: false;
-    in property <string> callback-action: "";
 
     background: #000000B8;
     opacity: root.open ? 1.0 : 0.0;
@@ -19,8 +18,8 @@ export component P2PWarningModal inherits Rectangle {
     Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2 + (Theme.reduced-motion || root.open ? 0px : 18px);
-        width: Math.min(parent.width - 40px, 520px);
-        height: 280px;
+        width: Math.min(parent.width - 40px, 500px);
+        height: 276px;
         border-radius: Theme.radius-lg;
         background: Theme.surface;
         border-width: 1px;
@@ -38,11 +37,12 @@ export component P2PWarningModal inherits Rectangle {
 
             HorizontalLayout {
                 spacing: 12px;
+                alignment: start;
 
                 Image {
                     source: @image-url("../assets/icons/warning.svg");
-                    width: 32px;
-                    height: 32px;
+                    width: 28px;
+                    height: 28px;
                     colorize: Theme.warning;
                 }
 
@@ -51,53 +51,48 @@ export component P2PWarningModal inherits Rectangle {
                     color: Theme.text-primary;
                     font-size: 18px;
                     font-weight: 700;
+                    vertical-alignment: center;
                 }
             }
 
             Text {
                 width: 100%;
-                text: "This stream uses P2P (peer-to-peer) technology. Your IP address will be visible to other peers in the swarm. This is how BitTorrent works.\n\nOnly proceed if you understand and accept this.";
+                text: "This stream uses BitTorrent (P2P). Your IP address will be visible to other peers in the swarm while streaming.\n\nProceed only if you understand and accept this.";
                 color: Theme.text-secondary;
                 font-size: 13px;
                 wrap: word-wrap;
+                vertical-stretch: 1;
             }
 
             HorizontalLayout {
-                spacing: 12px;
+                spacing: 10px;
 
                 AppButton {
-                    label: "I Understand - Proceed";
-                    variant: "primary";
-                    btn-height: 38px;
-                    horizontal-stretch: 1;
-                    clicked => {
-                        let action = root.callback-action;
-                        if action == "open-stream-picker" {
-                            // Re-open stream picker
-                        } else if action == "play-torrent" {
-                            // Proceed with torrent playback
-                        }
-                        AppState.p2p-warning-open = false;
-                    }
-                }
-
-                AppButton {
-                    label: "Cancel";
+                    label: "Proceed Once";
                     variant: "secondary";
                     btn-height: 38px;
                     horizontal-stretch: 1;
                     clicked => {
-                        AppState.p2p-warning-open = false;
+                        Actions.confirm-p2p-warning(false);
+                    }
+                }
+
+                AppButton {
+                    label: "Proceed & Don't Ask Again";
+                    variant: "primary";
+                    btn-height: 38px;
+                    horizontal-stretch: 1;
+                    clicked => {
+                        Actions.confirm-p2p-warning(true);
                     }
                 }
             }
 
             AppButton {
-                label: "Don't show again";
+                label: "Cancel";
                 variant: "ghost";
                 btn-height: 32px;
                 clicked => {
-                    // T04: Save to TorrentSettings
                     AppState.p2p-warning-open = false;
                 }
             }

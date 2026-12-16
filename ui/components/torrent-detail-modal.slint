@@ -6,7 +6,7 @@ import { ChoicePill } from "controls.slint";
 export component TorrentDetailModal inherits Rectangle {
     in property <bool> open: false;
 
-    background: #000000B8;
+    background: #000000C4;
     opacity: root.open ? 1.0 : 0.0;
     visible: self.opacity > 0.01;
 
@@ -20,8 +20,8 @@ export component TorrentDetailModal inherits Rectangle {
     Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2 + (Theme.reduced-motion || root.open ? 0px : 18px);
-        width: Math.min(parent.width - 28px, 860px);
-        height: Math.min(parent.height - 28px, 640px);
+        width: Math.min(parent.width - 28px, 900px);
+        height: Math.min(parent.height - 28px, 680px);
         border-radius: Theme.radius-lg;
         background: Theme.surface;
         border-width: 1px;
@@ -34,12 +34,12 @@ export component TorrentDetailModal inherits Rectangle {
 
         TouchArea {}
 
-        // Backdrop
+        // Hero Backdrop with smooth vertical gradient fade
         if AppState.torrent-detail.has-backdrop : Rectangle {
             x: 0px;
             y: 0px;
             width: 100%;
-            height: 260px;
+            height: 290px;
             clip: true;
 
             Image {
@@ -50,11 +50,9 @@ export component TorrentDetailModal inherits Rectangle {
             }
 
             Rectangle {
-                y: parent.height - 120px;
                 width: 100%;
-                height: 120px;
-                background: Theme.surface;
-                opacity: 0.85;
+                height: 100%;
+                background: @linear-gradient(180deg, #00000033 0%, #00000088 55%, Theme.surface 100%);
             }
         }
 
@@ -63,148 +61,312 @@ export component TorrentDetailModal inherits Rectangle {
             y: 0px;
             width: 100%;
             height: 100%;
+            content-width: self.visible-width;
 
             VerticalLayout {
-                padding: 24px;
-                padding-top: AppState.torrent-detail.has-backdrop ? 140px : 24px;
-                spacing: 18px;
+                width: parent.visible-width;
+                padding: 26px;
+                padding-top: AppState.torrent-detail.has-backdrop ? 120px : 26px;
+                spacing: 20px;
 
-                // Title & Meta
-                VerticalLayout {
-                    spacing: 6px;
-                    Text {
-                        text: AppState.torrent-detail.title;
-                        color: Theme.text-primary;
-                        font-size: 24px;
-                        font-weight: 800;
-                        wrap: word-wrap;
-                    }
-
-                    Text {
-                        text: AppState.torrent-detail.meta-line;
-                        color: Theme.text-secondary;
-                        font-size: 13px;
-                        wrap: word-wrap;
-                    }
-                }
-
-                // Overview
-                Text {
-                    text: AppState.torrent-detail.overview;
-                    color: Theme.text-secondary;
-                    font-size: 14px;
-                    wrap: word-wrap;
-                    max-height: 120px;
-                }
-
-                // Library Actions
+                // Top Hero Row: Poster + Title/Meta/Actions
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: 20px;
+                    alignment: start;
 
-                    AppButton {
-                        label: AppState.torrent-detail.in-library ? "Remove from Library" : "Add to Library";
-                        variant: AppState.torrent-detail.in-library ? "secondary" : "primary";
-                        btn-height: 36px;
-                        clicked => {
-                            if AppState.torrent-detail.in-library {
-                                AppState.torrent-remove-key = (AppState.torrent-detail.is-series ? "tv:" : "movie:") + AppState.torrent-detail.tmdb-id;
-                                AppState.torrent-remove-confirm-open = true;
-                            } else {
-                                Actions.toggle-torrent-library(AppState.torrent-detail.tmdb-id, AppState.torrent-detail.is-series ? "tv" : "movie", AppState.torrent-detail.title);
-                            }
+                    if AppState.torrent-detail.has-poster : Rectangle {
+                        width: 126px;
+                        height: 186px;
+                        border-radius: Theme.radius-md;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        clip: true;
+                        background: Theme.surface-elevated;
+
+                        Image {
+                            source: AppState.torrent-detail.poster;
+                            width: 100%;
+                            height: 100%;
+                            image-fit: cover;
                         }
                     }
 
-                    if AppState.torrent-detail.imdb-id != "" : Text {
-                        text: "IMDb: " + AppState.torrent-detail.imdb-id;
-                        color: Theme.text-muted;
-                        font-size: 12px;
-                        vertical-alignment: center;
-                    }
-                }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 10px;
+                        alignment: end;
 
-                // Season selector for series
-                if AppState.torrent-detail.is-series && AppState.torrent-detail.seasons.length > 0 : HorizontalLayout {
-                    spacing: 8px;
+                        // Type + IMDb pill row
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
 
-                    Text {
-                        text: "Season:";
-                        color: Theme.text-secondary;
-                        font-size: 13px;
-                        vertical-alignment: center;
-                    }
-
-                    for s in AppState.torrent-detail.seasons : ChoicePill {
-                        label: s == 0 ? "Specials" : "S" + s;
-                        active: AppState.torrent-detail.selected-season == s;
-                        clicked => { AppState.torrent-detail.selected-season = s; }
-                    }
-                }
-
-                // Episodes list
-                if AppState.torrent-detail.is-series : VerticalLayout {
-                    spacing: 10px;
-
-                    Text {
-                        text: "Episodes";
-                        color: Theme.text-primary;
-                        font-size: 16px;
-                        font-weight: 700;
-                    }
-
-                    for ep in AppState.torrent-detail.episodes : Rectangle {
-                        width: 100%;
-                        border-radius: Theme.radius-sm;
-                        background: ep.season == AppState.torrent-detail.selected-season ? Theme.surface-hover : transparent;
-                        border-width: 1px;
-                        border-color: Theme.border;
-
-                        VerticalLayout {
-                            padding: 12px;
-                            spacing: 6px;
-
-                            HorizontalLayout {
-                                spacing: 10px;
-
-                                Text {
-                                    text: "S" + ep.season + "E" + ep.episode;
-                                    color: Theme.text-primary;
-                                    font-size: 13px;
-                                    font-weight: 600;
-                                    min-width: 50px;
+                            Rectangle {
+                                height: 22px;
+                                border-radius: 5px;
+                                background: Theme.accent-soft;
+                                border-width: 1px;
+                                border-color: Theme.accent;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    Text {
+                                        text: AppState.torrent-detail.is-series ? "TV SERIES" : "MOVIE";
+                                        color: Theme.accent;
+                                        font-size: 10.5px;
+                                        font-weight: 800;
+                                        vertical-alignment: center;
+                                    }
                                 }
+                            }
 
-                                Text {
-                                    text: ep.name;
-                                    color: Theme.text-primary;
-                                    font-size: 14px;
-                                    font-weight: 500;
-                                    horizontal-stretch: 1;
-                                    overflow: elide;
+                            if AppState.torrent-detail.imdb-id != "" : Rectangle {
+                                height: 22px;
+                                border-radius: 5px;
+                                background: Theme.surface-elevated;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    Text {
+                                        text: "IMDb " + AppState.torrent-detail.imdb-id;
+                                        color: Theme.text-secondary;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
                                 }
+                            }
+                        }
 
-                                AppButton {
-                                    label: "Stream";
-                                    variant: "primary";
-                                    btn-height: 28px;
-                                    clicked => {
-                                        let media_id = AppState.torrent-detail.is-series
-                                            ? AppState.torrent-detail.imdb-id + ":" + ep.season + ":" + ep.episode
-                                            : AppState.torrent-detail.imdb-id;
-                                        Actions.open-stream-picker(
-                                            (AppState.torrent-detail.is-series ? "tv:" : "movie:") + AppState.torrent-detail.tmdb-id,
-                                            media_id,
-                                            AppState.torrent-detail.title,
-                                            AppState.torrent-detail.is-series ? "tv" : "movie"
+                        Text {
+                            text: AppState.torrent-detail.title;
+                            color: Theme.text-primary;
+                            font-size: 26px;
+                            font-weight: 800;
+                            wrap: word-wrap;
+                        }
+
+                        if AppState.torrent-detail.meta-line != "" : Text {
+                            text: AppState.torrent-detail.meta-line;
+                            color: Theme.text-secondary;
+                            font-size: 13.5px;
+                            font-weight: 500;
+                            wrap: word-wrap;
+                        }
+
+                        // Action Buttons Row
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: start;
+
+                            if !AppState.torrent-detail.is-series : AppButton {
+                                label: AppState.torrent-detail.imdb-id != "" ? "Find Streams" : "Loading IMDb ID...";
+                                icon: @image-url("../assets/icons/play.svg");
+                                has-icon: true;
+                                variant: "primary";
+                                btn-height: 38px;
+                                enabled: AppState.torrent-detail.imdb-id != "";
+                                clicked => {
+                                    Actions.open-stream-picker(
+                                        "movie:" + AppState.torrent-detail.tmdb-id,
+                                        AppState.torrent-detail.imdb-id,
+                                        AppState.torrent-detail.title,
+                                        "movie"
+                                    );
+                                }
+                            }
+
+                            AppButton {
+                                label: AppState.torrent-detail.in-library ? "Saved in Library" : "Save to Library";
+                                icon: @image-url("../assets/icons/bookmark.svg");
+                                has-icon: true;
+                                variant: AppState.torrent-detail.in-library ? "secondary" : (AppState.torrent-detail.is-series ? "primary" : "secondary");
+                                btn-height: 38px;
+                                clicked => {
+                                    if AppState.torrent-detail.in-library {
+                                        AppState.torrent-remove-key = (AppState.torrent-detail.is-series ? "tv:" : "movie:") + AppState.torrent-detail.tmdb-id;
+                                        AppState.torrent-remove-title = AppState.torrent-detail.title;
+                                        AppState.torrent-remove-confirm-open = true;
+                                    } else {
+                                        Actions.toggle-torrent-library(
+                                            AppState.torrent-detail.tmdb-id,
+                                            AppState.torrent-detail.is-series ? "tv" : "movie",
+                                            AppState.torrent-detail.title
                                         );
                                     }
                                 }
                             }
 
-                            if ep.air-date != "" : Text {
-                                text: ep.air-date;
-                                color: Theme.text-muted;
-                                font-size: 12px;
+                            if AppState.torrent-detail.in-library : AppButton {
+                                label: "Refresh";
+                                icon: @image-url("../assets/icons/sync.svg");
+                                has-icon: true;
+                                variant: "ghost";
+                                btn-height: 38px;
+                                clicked => {
+                                    Actions.refresh-torrent-library-title(
+                                        (AppState.torrent-detail.is-series ? "tv:" : "movie:") + AppState.torrent-detail.tmdb-id
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Overview
+                if AppState.torrent-detail.overview != "" : Text {
+                    text: AppState.torrent-detail.overview;
+                    color: Theme.text-secondary;
+                    font-size: 13.5px;
+                    wrap: word-wrap;
+                }
+
+                // Season selector for series
+                if AppState.torrent-detail.is-series && AppState.torrent-detail.seasons.length > 0 : VerticalLayout {
+                    spacing: 10px;
+
+                    Rectangle { height: 1px; background: Theme.border; }
+
+                    FlexboxLayout {
+                        spacing: 8px;
+                        flex-wrap: wrap;
+
+                        for s in AppState.torrent-detail.seasons : ChoicePill {
+                            label: s == 0 ? "Specials" : "Season \{s}";
+                            active: AppState.torrent-detail.selected-season == s;
+                            clicked => {
+                                Actions.torrent-select-season(s);
+                            }
+                        }
+                    }
+                }
+
+                // Episodes list (filtered to selected season)
+                if AppState.torrent-detail.is-series : VerticalLayout {
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        Text {
+                            text: "Episodes (\{AppState.torrent-detail.episodes.length})";
+                            color: Theme.text-primary;
+                            font-size: 16px;
+                            font-weight: 700;
+                            horizontal-stretch: 1;
+                        }
+
+                        if AppState.torrent-detail-loading : Text {
+                            text: "Loading episodes...";
+                            color: Theme.text-muted;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if AppState.torrent-detail.episodes.length == 0 && !AppState.torrent-detail-loading : Rectangle {
+                        height: 80px;
+                        border-radius: Theme.radius-md;
+                        background: Theme.surface-hover;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        Text {
+                            text: "No episodes available for this season.";
+                            color: Theme.text-muted;
+                            font-size: 13px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    for ep in AppState.torrent-detail.episodes : Rectangle {
+                        width: 100%;
+                        border-radius: Theme.radius-md;
+                        background: ep-ta.has-hover ? Theme.surface-elevated : Theme.surface-hover;
+                        border-width: 1px;
+                        border-color: ep-ta.has-hover ? Theme.accent : Theme.border;
+                        clip: true;
+
+                        animate background { duration: Theme.dur-fast; easing: ease-out; }
+                        animate border-color { duration: Theme.dur-fast; easing: ease-out; }
+
+                        ep-ta := TouchArea {
+                            enabled: AppState.torrent-detail.imdb-id != "";
+                            mouse-cursor: AppState.torrent-detail.imdb-id != "" ? pointer : default;
+                            clicked => {
+                                if AppState.torrent-detail.imdb-id != "" {
+                                    Actions.open-stream-picker(
+                                        "tv:" + AppState.torrent-detail.tmdb-id,
+                                        AppState.torrent-detail.imdb-id + ":" + ep.season + ":" + ep.episode,
+                                        AppState.torrent-detail.title + " · S" + ep.season + "E" + ep.episode,
+                                        "series"
+                                    );
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 6px;
+
+                            HorizontalLayout {
+                                spacing: 12px;
+
+                                // Episode number pill
+                                Rectangle {
+                                    min-width: 58px;
+                                    height: 26px;
+                                    border-radius: 6px;
+                                    background: ep.watched ? #22C55E22 : Theme.accent-soft;
+                                    border-width: 1px;
+                                    border-color: ep.watched ? #22C55E66 : Theme.accent;
+
+                                    Text {
+                                        text: "S\{ep.season}E\{ep.episode}";
+                                        color: ep.watched ? #4ADE80 : Theme.accent;
+                                        font-size: 11.5px;
+                                        font-weight: 800;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: ep.name != "" ? ep.name : "Episode \{ep.episode}";
+                                        color: Theme.text-primary;
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+
+                                    if ep.air-date != "" : Text {
+                                        text: ep.watched ? "\{ep.air-date}  ·  Watched" : ep.air-date;
+                                        color: ep.watched ? #4ADE80 : Theme.text-muted;
+                                        font-size: 11.5px;
+                                    }
+                                }
+
+                                AppButton {
+                                    label: "Streams";
+                                    icon: @image-url("../assets/icons/play.svg");
+                                    has-icon: true;
+                                    variant: "primary";
+                                    btn-height: 30px;
+                                    enabled: AppState.torrent-detail.imdb-id != "";
+                                    clicked => {
+                                        Actions.open-stream-picker(
+                                            "tv:" + AppState.torrent-detail.tmdb-id,
+                                            AppState.torrent-detail.imdb-id + ":" + ep.season + ":" + ep.episode,
+                                            AppState.torrent-detail.title + " · S" + ep.season + "E" + ep.episode,
+                                            "series"
+                                        );
+                                    }
+                                }
                             }
 
                             if ep.overview != "" : Text {
@@ -212,39 +374,43 @@ export component TorrentDetailModal inherits Rectangle {
                                 color: Theme.text-secondary;
                                 font-size: 12px;
                                 wrap: word-wrap;
-                                max-height: 60px;
+                                max-height: 48px;
+                            }
+
+                            // Subtle progress bar if partially watched
+                            if ep.progress > 0.01 && !ep.watched : Rectangle {
+                                height: 3px;
+                                width: 100%;
+                                border-radius: 1.5px;
+                                background: Theme.border;
+
+                                Rectangle {
+                                    x: 0px;
+                                    y: 0px;
+                                    height: 100%;
+                                    width: parent.width * ep.progress;
+                                    border-radius: 1.5px;
+                                    background: Theme.accent;
+                                }
                             }
                         }
-                    }
-                }
-
-                // Stream button for movies
-                if !AppState.torrent-detail.is-series : AppButton {
-                    label: "Find Streams";
-                    variant: "primary";
-                    btn-height: 40px;
-                    clicked => {
-                        Actions.open-stream-picker(
-                            "movie:" + AppState.torrent-detail.tmdb-id,
-                            AppState.torrent-detail.imdb-id,
-                            AppState.torrent-detail.title,
-                            "movie"
-                        );
                     }
                 }
             }
         }
 
-        // Close button
+        // Floating Close button
         Rectangle {
-            x: parent.width - 40px;
-            y: 12px;
-            width: 28px;
-            height: 28px;
-            border-radius: 14px;
-            background: Theme.surface-hover;
+            x: parent.width - 42px;
+            y: 14px;
+            width: 30px;
+            height: 30px;
+            border-radius: 15px;
+            background: close-ta.has-hover ? Theme.surface-elevated : #00000088;
+            border-width: 1px;
+            border-color: Theme.border;
 
-            TouchArea {
+            close-ta := TouchArea {
                 mouse-cursor: pointer;
                 clicked => { Actions.close-torrent-detail(); }
             }

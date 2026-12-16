@@ -19,6 +19,8 @@ struct SearchResp {
 struct SearchHit {
     id: u64,
     #[serde(default)]
+    media_type: Option<String>,
+    #[serde(default)]
     title: Option<String>,
     #[serde(default)]
     name: Option<String>,
@@ -274,7 +276,7 @@ async fn fetch_and_cache(
     Ok(true)
 }
 
-async fn send_tmdb_get(
+pub async fn send_tmdb_get(
     client: &Client,
     url: &str,
     api_key: &str,
@@ -289,7 +291,7 @@ async fn send_tmdb_get(
     }
 }
 
-async fn download_image(client: &Client, url: &str, dest: &Path) -> Option<String> {
+pub async fn download_image(client: &Client, url: &str, dest: &Path) -> Option<String> {
     if dest.exists() {
         return Some(dest.to_string_lossy().to_string());
     }
@@ -300,6 +302,36 @@ async fn download_image(client: &Client, url: &str, dest: &Path) -> Option<Strin
     let bytes = resp.bytes().await.ok()?;
     tokio::fs::write(dest, &bytes).await.ok()?;
     Some(dest.to_string_lossy().to_string())
+}
+
+/// Download and cache a TMDB image (e.g. `size = "w342"` or `"w780"`, `tmdb_path = "/abc.jpg"`)
+/// into `posters_dir` and return the local file path.
+pub async fn cache_tmdb_image(
+    client: &Client,
+    posters_dir: &Path,
+    size: &str,
+    tmdb_path: &str,
+) -> Option<String> {
+    let trimmed = tmdb_path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let clean_name: String = trimmed
+        .trim_start_matches('/')
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    if clean_name.is_empty() {
+        return None;
+    }
+    let _ = tokio::fs::create_dir_all(posters_dir).await;
+    let dest = posters_dir.join(format!("tmdb_{size}_{clean_name}"));
+    let url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else {
+        format!("{TMDB_IMG_BASE}/{size}{trimmed}")
+    };
+    download_image(client, &url, &dest).await
 }
 
 #[derive(Debug, Clone)]
@@ -554,6 +586,12 @@ pub async fn search_tmdb_paginated(
         .results
         .into_iter()
         .filter(|hit| {
+            // Filter out person/collection hits from /search/multi
+            if let Some(ref mt) = hit.media_type {
+                if mt != "movie" && mt != "tv" {
+                    return false;
+                }
+            }
             if search_type == TmdbSearchType::Movies && hit.title.is_none() {
                 return false;
             }
@@ -563,10 +601,21 @@ pub async fn search_tmdb_paginated(
             true
         })
         .map(|hit| {
-            let (media_type_str, title) = if hit.title.is_some() {
-                ("movie".to_string(), hit.title.unwrap_or_default())
+            let media_type_str = match hit.media_type.as_deref() {
+                Some("movie") => "movie".to_string(),
+                Some("tv") => "tv".to_string(),
+                _ => {
+                    if search_type == TmdbSearchType::Movies || hit.title.is_some() {
+                        "movie".to_string()
+                    } else {
+                        "tv".to_string()
+                    }
+                }
+            };
+            let title = if media_type_str == "movie" {
+                hit.title.or(hit.name).unwrap_or_default()
             } else {
-                ("tv".to_string(), hit.name.unwrap_or_default())
+                hit.name.or(hit.title).unwrap_or_default()
             };
 
             TmdbSearchResult {
@@ -590,6 +639,75 @@ pub async fn search_tmdb_paginated(
         total_pages: search.total_pages,
         total_results: search.total_results,
     })
+}
+
+pub async fn fetch_tmdb_trending(
+    api_key: &str,
+    search_type: TmdbSearchType,
+) -> Result<Vec<TmdbSearchResult>> {
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return Err(anyhow::anyhow!("TMDB API key not configured"));
+    }
+
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()?;
+
+    let path_type = match search_type {
+        TmdbSearchType::All => "all",
+        TmdbSearchType::Movies => "movie",
+        TmdbSearchType::Series => "tv",
+    };
+    let url = format!("{TMDB_API_BASE}/trending/{path_type}/week");
+
+    let resp = send_tmdb_get(&client, &url, api_key).await?;
+    if !resp.status().is_success() {
+        return Err(anyhow::anyhow!("TMDB trending HTTP {}", resp.status()));
+    }
+
+    let search: SearchResp = resp.json().await?;
+    let results = search
+        .results
+        .into_iter()
+        .filter(|hit| match hit.media_type.as_deref() {
+            Some("movie") | Some("tv") => true,
+            Some(_) => false,
+            None => true,
+        })
+        .map(|hit| {
+            let media_type_str = match hit.media_type.as_deref() {
+                Some("movie") => "movie".to_string(),
+                Some("tv") => "tv".to_string(),
+                _ => {
+                    if search_type == TmdbSearchType::Movies || hit.title.is_some() {
+                        "movie".to_string()
+                    } else {
+                        "tv".to_string()
+                    }
+                }
+            };
+            let title = if media_type_str == "movie" {
+                hit.title.or(hit.name).unwrap_or_default()
+            } else {
+                hit.name.or(hit.title).unwrap_or_default()
+            };
+            TmdbSearchResult {
+                tmdb_id: hit.id,
+                media_type: media_type_str,
+                title,
+                overview: hit.overview,
+                release_date: hit.release_date,
+                first_air_date: hit.first_air_date,
+                vote_average: hit.vote_average,
+                poster_path: hit.poster_path,
+                backdrop_path: hit.backdrop_path,
+                original_language: hit.original_language,
+            }
+        })
+        .collect();
+
+    Ok(results)
 }
 
 #[cfg(test)]

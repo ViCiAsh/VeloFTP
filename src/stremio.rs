@@ -211,6 +211,8 @@ pub struct StreamResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Stream {
     pub name: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
     pub description: Option<String>,
     pub url: Option<String>,
     #[serde(default, rename = "infoHash")]
@@ -252,13 +254,11 @@ pub enum StreamSource {
 #[derive(Debug, Clone)]
 pub struct ParsedStream {
     pub name: String,
-    #[allow(dead_code)]
     pub description: Option<String>,
     pub source: StreamSource,
-    #[allow(dead_code)]
     pub behavior_hints: Option<StreamBehaviorHints>,
-    #[allow(dead_code)]
     pub addon_id: Option<String>,
+    pub addon_name: Option<String>,
 }
 
 impl ParsedStream {
@@ -292,7 +292,14 @@ pub fn parse_stream_response(json: &str) -> Result<Vec<ParsedStream>> {
 
 fn parse_single_stream(stream: Stream) -> ParsedStream {
     let name = stream.name.clone().unwrap_or_else(|| "Unnamed Stream".to_string());
-    let description = stream.description.clone();
+    let description = match (stream.description.clone(), stream.title.clone()) {
+        (Some(d), Some(t)) if !d.trim().is_empty() && !t.trim().is_empty() && d != t => {
+            Some(format!("{t}\n{d}"))
+        }
+        (Some(d), _) if !d.trim().is_empty() => Some(d),
+        (_, Some(t)) if !t.trim().is_empty() => Some(t),
+        _ => None,
+    };
     let behavior_hints = stream.behavior_hints.clone();
 
     let source = if let Some(url_str) = stream.url {
@@ -336,6 +343,7 @@ fn parse_single_stream(stream: Stream) -> ParsedStream {
         source,
         behavior_hints,
         addon_id: None,
+        addon_name: None,
     }
 }
 
@@ -420,14 +428,20 @@ pub fn parse_media_id(id: &str) -> Option<(String, Option<u32>, Option<u32>)> {
 
 // T16: Concurrent addon stream resolver
 
-#[allow(dead_code)]
 pub async fn resolve_streams(
     _storage: Arc<Storage>,
     addons: Vec<TorrentAddon>,
+    media_type: &str,
     media_id: &str,
 ) -> Result<Vec<ParsedStream>> {
+    let stremio_type = match media_type {
+        "tv" | "series" => "series",
+        _ => "movie",
+    };
+
     let client = Client::builder()
-        .timeout(Duration::from_secs(12))
+        .timeout(Duration::from_secs(15))
+        .user_agent("VeloFTP/1.1")
         .build()?;
 
     let mut tasks = JoinSet::new();
@@ -437,38 +451,53 @@ pub async fn resolve_streams(
             continue;
         }
 
+        let manifest = Manifest::parse(&addon.manifest_json).ok();
+        if let Some(ref m) = manifest {
+            if !m.resource_supports_type("stream", stremio_type) {
+                continue;
+            }
+            if !m.resource_supports_id_prefix("stream", media_id) {
+                continue;
+            }
+        }
+
+        let addon_name = manifest
+            .as_ref()
+            .map(|m| m.name.clone())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| addon.id.clone());
         let manifest_url = addon.manifest_url.clone();
         let media_id = media_id.to_string();
+        let stremio_type = stremio_type.to_string();
         let client = client.clone();
 
         tasks.spawn(async move {
-            let result = fetch_addon_streams(&client, &manifest_url, &media_id).await;
-            (addon.id, result)
+            let result = fetch_addon_streams(&client, &manifest_url, &stremio_type, &media_id).await;
+            (addon.id, addon_name, result)
         });
     }
 
     let mut all_streams = Vec::new();
     while let Some(res) = tasks.join_next().await {
         match res {
-            Ok((addon_id, Ok(streams))) => {
+            Ok((addon_id, addon_name, Ok(streams))) => {
                 for mut stream in streams {
                     stream.addon_id = Some(addon_id.clone());
+                    stream.addon_name = Some(addon_name.clone());
                     all_streams.push(stream);
                 }
             }
-            Ok((addon_id, Err(e))) => {
-                // Add error as unsupported stream with addon context
+            Ok((addon_id, addon_name, Err(e))) => {
                 all_streams.push(ParsedStream {
-                    name: format!("{} (error)", addon_id),
+                    name: format!("{} (error)", addon_name),
                     description: Some(e.to_string()),
                     source: StreamSource::Unsupported { reason: e.to_string() },
                     behavior_hints: None,
                     addon_id: Some(addon_id),
+                    addon_name: Some(addon_name),
                 });
             }
-            Err(_) => {
-                // Task panicked, skip
-            }
+            Err(_) => {}
         }
     }
 
@@ -476,28 +505,32 @@ pub async fn resolve_streams(
     let mut seen = HashSet::new();
     all_streams.retain(|s| seen.insert(s.dedup_key()));
 
-    // Sort: recognized quality, seeders desc, addon_id
+    // Sort: supported first, quality rank desc, direct/cached boost, seeders desc, addon_name
     all_streams.sort_by(|a, b| {
-        let a_q = quality_rank(&a.name);
-        let b_q = quality_rank(&b.name);
-        b_q.cmp(&a_q)
+        b.is_supported()
+            .cmp(&a.is_supported())
+            .then_with(|| quality_rank(&b.combined_text()).cmp(&quality_rank(&a.combined_text())))
+            .then_with(|| b.is_direct_http().cmp(&a.is_direct_http()))
             .then_with(|| b.seeders().cmp(&a.seeders()))
-            .then_with(|| a.addon_id.cmp(&b.addon_id))
+            .then_with(|| a.addon_name.cmp(&b.addon_name))
     });
 
     Ok(all_streams)
 }
 
-#[allow(dead_code)]
 async fn fetch_addon_streams(
     client: &Client,
     manifest_url: &str,
+    stremio_type: &str,
     media_id: &str,
 ) -> Result<Vec<ParsedStream>> {
-    let url = format!("{}/stream/{}/{}", manifest_url.trim_end_matches('/'), media_id.split(':').next().unwrap_or("movie"), media_id);
+    let parsed_manifest_url = normalize_url(manifest_url)?;
+    let resource_id = format!("{media_id}.json");
+    let url = build_resource_url(&parsed_manifest_url, "stream", stremio_type, &resource_id)?;
 
-    let resp = client.get(&url)
-        .timeout(Duration::from_secs(12))
+    let resp = client
+        .get(url.as_str())
+        .timeout(Duration::from_secs(15))
         .send()
         .await?;
 
@@ -511,23 +544,130 @@ async fn fetch_addon_streams(
     Ok(streams)
 }
 
-#[allow(dead_code)]
-fn quality_rank(name: &str) -> u8 {
-    let n = name.to_lowercase();
-    if n.contains("4k") || n.contains("2160p") || n.contains("remux") { 5 }
-    else if n.contains("1080p") || n.contains("bluray") { 4 }
-    else if n.contains("720p") || n.contains("web-dl") || n.contains("webrip") { 3 }
-    else if n.contains("480p") || n.contains("hdrip") { 2 }
-    else if n.contains("sd") || n.contains("dvd") { 1 }
-    else { 0 }
+fn quality_rank(text: &str) -> u8 {
+    let n = text.to_lowercase();
+    if n.contains("2160p") || n.contains("4k") || n.contains("uhd") || n.contains("remux") {
+        5
+    } else if n.contains("1080p") || n.contains("bluray") || n.contains("bdrip") {
+        4
+    } else if n.contains("720p") || n.contains("web-dl") || n.contains("webdl") || n.contains("webrip") {
+        3
+    } else if n.contains("480p") || n.contains("hdrip") {
+        2
+    } else if n.contains("sd") || n.contains("dvd") {
+        1
+    } else {
+        0
+    }
 }
 
 impl ParsedStream {
-    #[allow(dead_code)]
+    pub fn combined_text(&self) -> String {
+        match &self.description {
+            Some(d) => format!("{} {}", self.name, d),
+            None => self.name.clone(),
+        }
+    }
+
+    pub fn is_direct_http(&self) -> bool {
+        matches!(self.source, StreamSource::DirectHttp { .. })
+    }
+
+    pub fn is_p2p(&self) -> bool {
+        matches!(
+            self.source,
+            StreamSource::Magnet { .. }
+                | StreamSource::TorrentV1 { .. }
+                | StreamSource::TorrentV2 { .. }
+        )
+    }
+
+    pub fn quality_badge(&self) -> String {
+        let low = self.combined_text().to_lowercase();
+        let res = if low.contains("2160p") || low.contains("4k") || low.contains("uhd") {
+            "4K"
+        } else if low.contains("1080p") {
+            "1080p"
+        } else if low.contains("720p") {
+            "720p"
+        } else if low.contains("480p") {
+            "480p"
+        } else if low.contains("cam") || low.contains("ts ") {
+            "CAM"
+        } else {
+            ""
+        };
+        let mut tags = Vec::new();
+        if !res.is_empty() {
+            tags.push(res);
+        }
+        if low.contains("remux") {
+            tags.push("REMUX");
+        } else if low.contains("hdr") || low.contains("dolby vision") || low.contains("dv") {
+            tags.push("HDR");
+        }
+        if tags.is_empty() {
+            self.name
+                .lines()
+                .last()
+                .unwrap_or(&self.name)
+                .trim()
+                .chars()
+                .take(16)
+                .collect()
+        } else {
+            tags.join(" ")
+        }
+    }
+
+    pub fn size_text(&self) -> String {
+        let text = self.combined_text();
+        let re = regex::Regex::new(r"(?i)(\d+(?:\.\d+)?)\s*(TB|GB|MB)").ok();
+        if let Some(re) = re {
+            if let Some(cap) = re.captures(&text) {
+                return format!("{} {}", &cap[1], cap[2].to_uppercase());
+            }
+        }
+        String::new()
+    }
+
     pub fn seeders(&self) -> u32 {
-        // This would need to be added to StreamSource or BehaviorHints
-        // For now return 0 as placeholder
+        let text = self.combined_text();
+        // Match common Torrentio / MediaFusion / Comet patterns: "👤 142", "S: 142", "Seeders: 142"
+        let patterns = [
+            r"👤\s*(\d+)",
+            r"(?i)seeders?[:\s]+(\d+)",
+            r"(?i)\bS:\s*(\d+)",
+        ];
+        for pat in patterns {
+            if let Ok(re) = regex::Regex::new(pat) {
+                if let Some(cap) = re.captures(&text) {
+                    if let Ok(n) = cap[1].parse::<u32>() {
+                        return n;
+                    }
+                }
+            }
+        }
         0
+    }
+
+    pub fn display_title(&self) -> String {
+        if let Some(ref desc) = self.description {
+            if let Some(first) = desc.lines().map(|l| l.trim()).find(|l| !l.is_empty()) {
+                return first.to_string();
+            }
+        }
+        self.name.replace('\n', " · ")
+    }
+
+    pub fn source_badge(&self) -> String {
+        match &self.source {
+            StreamSource::DirectHttp { .. } => "Direct".to_string(),
+            StreamSource::Magnet { .. }
+            | StreamSource::TorrentV1 { .. }
+            | StreamSource::TorrentV2 { .. } => "P2P".to_string(),
+            StreamSource::Unsupported { .. } => "Unsupported".to_string(),
+        }
     }
 }
 
