@@ -329,8 +329,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                 && remaining > 0.4
             {
                 if !p.up_next_visible {
-                    if let Some(next_ep) = find_next_episode(&storage_c, p.media_id.as_str()) {
-                        p.up_next_title = format_item_title(&next_ep).into();
+                    let next_title = find_next_episode(&storage_c, p.media_id.as_str())
+                        .map(|next_ep| format_item_title(&next_ep))
+                        .or_else(|| {
+                            let next_idx = (p.current_episode_index + 1).max(0) as usize;
+                            p.season_episodes
+                                .row_data(next_idx)
+                                .map(|ep| {
+                                    if ep.file_name.is_empty() {
+                                        ep.label.to_string()
+                                    } else {
+                                        format!("{} · {}", ep.label, ep.file_name)
+                                    }
+                                })
+                        });
+                    if let Some(title) = next_title {
+                        p.up_next_title = title.into();
                         p.up_next_visible = true;
                         p.up_next_countdown = remaining.ceil() as i32;
                         state.set_player(p.clone());
@@ -4233,7 +4247,22 @@ fn main() -> Result<(), Box<dyn Error>> {
             let mut pstate = ui.global::<AppState>().get_player();
             pstate.selected_audio_idx = idx;
             let cur_id = pstate.media_id.to_string();
+            let cur_title = pstate.title.to_string();
+            let chosen_label = pstate
+                .audio_tracks
+                .row_data(idx.max(0) as usize)
+                .map(|t| t.label.to_string())
+                .unwrap_or_default();
             ui.global::<AppState>().set_player(pstate);
+
+            if !chosen_label.is_empty() {
+                let show_key = player_show_pref_key(&storage_c, &cur_id, &cur_title);
+                if let Ok(mut s) = storage_c.get_settings() {
+                    let entry = s.show_track_prefs.entry(show_key).or_default();
+                    entry.0 = chosen_label;
+                    let _ = storage_c.save_settings(&s);
+                }
+            }
 
             let item_opt = storage_c.get_media(&cur_id).ok().flatten();
             let cbs = make_playback_callbacks(
@@ -4244,6 +4273,63 @@ fn main() -> Result<(), Box<dyn Error>> {
                 proxy_port,
             );
             bp.select_audio_track(idx.max(0) as usize, cbs);
+        });
+    }
+    // Switch Source directly from the Player HUD
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let act = last_hud_activity.clone();
+        actions.on_player_switch_source(move || {
+            *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let state = ui.global::<AppState>();
+            let pstate = state.get_player();
+            let cur_id = pstate.media_id.to_string();
+            let sp_key = state.get_stream_picker_key().to_string();
+            let sp_imdb = state.get_stream_picker_imdb_id().to_string();
+            let sp_title = state.get_stream_picker_title().to_string();
+            let sp_mtype = state.get_stream_picker_media_type().to_string();
+
+            if !sp_key.is_empty() && (cur_id.is_empty() || cur_id.starts_with("torrent-ep:")) {
+                ui.global::<Actions>().invoke_open_stream_picker(
+                    sp_key.into(),
+                    sp_imdb.into(),
+                    if sp_title.is_empty() {
+                        pstate.title.clone()
+                    } else {
+                        sp_title.into()
+                    },
+                    if sp_mtype.is_empty() {
+                        "movie".into()
+                    } else {
+                        sp_mtype.into()
+                    },
+                );
+                return;
+            }
+            if let Ok(Some(item)) = storage_c.get_media(&cur_id) {
+                let gkey = item_group_key(&item);
+                ui.global::<Actions>().invoke_open_unified_ftp_streams(
+                    gkey.into(),
+                    item.title.into(),
+                    item.season.unwrap_or(0) as i32,
+                    item.episode.unwrap_or(0) as i32,
+                );
+                return;
+            }
+            if !sp_key.is_empty() {
+                ui.global::<Actions>().invoke_open_stream_picker(
+                    sp_key.into(),
+                    sp_imdb.into(),
+                    pstate.title.clone(),
+                    if sp_mtype.is_empty() {
+                        "movie".into()
+                    } else {
+                        sp_mtype.into()
+                    },
+                );
+            }
         });
     }
     {
@@ -4283,6 +4369,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     {
         let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
         actions.on_player_select_subtitle(move |sub_id| {
@@ -4290,9 +4377,30 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Some(ui) = ui_weak.upgrade() else { return };
             bp.select_subtitle_track(sub_id.as_str());
             let mut pstate = ui.global::<AppState>().get_player();
+            let cur_id = pstate.media_id.to_string();
+            let cur_title = pstate.title.to_string();
+            let chosen_label = if sub_id.as_str() == "off" {
+                "Off".to_string()
+            } else {
+                pstate
+                    .subtitle_tracks
+                    .iter()
+                    .find(|t| t.id == sub_id)
+                    .map(|t| t.label.to_string())
+                    .unwrap_or_default()
+            };
             pstate.selected_sub_id = sub_id;
             pstate.subtitle_text = SharedString::default();
             ui.global::<AppState>().set_player(pstate);
+
+            if !chosen_label.is_empty() {
+                let show_key = player_show_pref_key(&storage_c, &cur_id, &cur_title);
+                if let Ok(mut s) = storage_c.get_settings() {
+                    let entry = s.show_track_prefs.entry(show_key).or_default();
+                    entry.1 = chosen_label;
+                    let _ = storage_c.save_settings(&s);
+                }
+            }
         });
     }
     {
@@ -6412,6 +6520,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     trakt_scrobble_enabled,
                     last_used_source_label: existing.last_used_source_label,
                     last_used_source_tab: existing.last_used_source_tab,
+                    show_track_prefs: existing.show_track_prefs,
                 };
 
                 let startup_changed = start_at_startup != existing.start_at_startup
@@ -7865,6 +7974,7 @@ fn make_playback_callbacks(
     let ui_end = ui_weak;
 
     let storage_prog = storage.clone();
+    let storage_tracks_outer = storage.clone();
     let item_prog = item_opt.clone();
     let last_saved_sec = Arc::new(AtomicI64::new(-1));
 
@@ -7960,6 +8070,7 @@ fn make_playback_callbacks(
         }),
         on_tracks: Arc::new(move |tech: MediaTechInfo| {
             let ui_w = ui_tracks.clone();
+            let storage_tracks = storage_tracks_outer.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_w.upgrade() {
                     let mut p = ui.global::<AppState>().get_player();
@@ -7990,8 +8101,21 @@ fn make_playback_callbacks(
                             stracks.push(existing);
                         }
                     }
-                    let pref_sub = ui.global::<AppState>().get_preferred_sub_lang().to_string();
-                    let pref_audio = ui.global::<AppState>().get_preferred_audio_lang().to_string();
+                    let mut pref_sub = ui.global::<AppState>().get_preferred_sub_lang().to_string();
+                    let mut pref_audio = ui.global::<AppState>().get_preferred_audio_lang().to_string();
+                    let show_pref_key =
+                        player_show_pref_key(&storage_tracks, p.media_id.as_str(), p.title.as_str());
+                    if let Ok(s) = storage_tracks.get_settings() {
+                        if let Some((saved_audio, saved_sub)) = s.show_track_prefs.get(&show_pref_key)
+                        {
+                            if !saved_audio.is_empty() {
+                                pref_audio = saved_audio.clone();
+                            }
+                            if !saved_sub.is_empty() {
+                                pref_sub = saved_sub.clone();
+                            }
+                        }
+                    }
 
                     let default_sub = if had_local_file_sub {
                         prev_sel_sub
@@ -7999,10 +8123,9 @@ fn make_playback_callbacks(
                         "off".into()
                     } else {
                         let sub_match = if pref_sub != "Default" {
-                            let needle = lang_match_token(&pref_sub);
                             stracks.iter().find(|t| {
                                 t.id.as_str() != "off"
-                                    && t.label.as_str().to_lowercase().contains(needle)
+                                    && lang_matches_label(&pref_sub, t.label.as_str())
                             })
                         } else {
                             None
@@ -8025,11 +8148,10 @@ fn make_playback_callbacks(
                     };
 
                     let auto_audio_idx: Option<i32> = if pref_audio != "Default" {
-                        let needle = lang_match_token(&pref_audio);
                         atracks
                             .iter()
                             .enumerate()
-                            .find(|(_, t)| t.label.as_str().to_lowercase().contains(needle))
+                            .find(|(_, t)| lang_matches_label(&pref_audio, t.label.as_str()))
                             .and_then(|(aidx, _)| {
                                 if aidx != 0 && p.selected_audio_idx == 0 {
                                     Some(aidx as i32)
@@ -13299,4 +13421,35 @@ fn lang_match_token(lang: &str) -> &'static str {
         "French" => "fre",
         _ => "",
     }
+}
+
+fn lang_matches_label(pref: &str, track_label: &str) -> bool {
+    let low_label = track_label.to_lowercase();
+    let tok = lang_match_token(pref);
+    if !tok.is_empty() && low_label.contains(tok) {
+        return true;
+    }
+    let low_pref = pref.trim().to_lowercase();
+    !low_pref.is_empty() && low_pref != "default" && low_label.contains(&low_pref)
+}
+
+fn player_show_pref_key(storage: &Storage, media_id: &str, title: &str) -> String {
+    if !media_id.is_empty() {
+        if let Ok(Some(item)) = storage.get_media(media_id) {
+            return item_group_key(&item);
+        }
+        if let Some(rest) = media_id.strip_prefix("torrent-ep:") {
+            let parts: Vec<&str> = rest.split(':').collect();
+            if parts.len() >= 2 {
+                return format!("torrent:tv:{}", parts[1]);
+            }
+        }
+    }
+    let clean = title
+        .split('·')
+        .next()
+        .unwrap_or(title)
+        .trim()
+        .to_lowercase();
+    format!("show:{clean}")
 }

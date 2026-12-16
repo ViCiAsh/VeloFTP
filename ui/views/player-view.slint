@@ -468,6 +468,15 @@ export component PlayerView inherits Rectangle {
                     }
                 }
 
+                if !AppState.player.pip-mode && root.width >= 560px : HudIconBtn {
+                    icon: @image-url("../assets/icons/server.svg");
+                    label: root.width >= 880px ? "Sources" : "";
+                    clicked => {
+                        key-scope.focus();
+                        Actions.player-switch-source();
+                    }
+                }
+
                 if !AppState.player.pip-mode && root.width >= 560px && AppState.player.season-episodes.length > 1 : HudIconBtn {
                     icon: @image-url("../assets/icons/tv.svg");
                     label: root.width >= 820px ? "Episodes" : "";
