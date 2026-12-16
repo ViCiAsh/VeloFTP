@@ -167,6 +167,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_trakt_connected(!settings.trakt_access_token.trim().is_empty());
         state.set_trakt_username(settings.trakt_username.clone().into());
         state.set_trakt_scrobble_enabled(settings.trakt_scrobble_enabled);
+        state.set_trakt_auto_sync_startup(settings.trakt_auto_sync_startup);
         state.set_player_path(settings.player_path.clone().into());
         state.set_download_dir(settings.download_dir.clone().into());
         state.set_auto_launch_windows_default(settings.auto_launch_windows_default);
@@ -225,6 +226,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         spawn_update_check(ui.as_weak(), rt.clone(), false);
         // Check Currently Watching shows for newly aired episodes (Windows + in-app notification)
         spawn_currently_watching_release_checker(ui.as_weak(), storage.clone(), rt.clone());
+        if !settings.trakt_access_token.trim().is_empty() && settings.trakt_auto_sync_startup {
+            let ui_trakt_boot = ui.as_weak();
+            rt.spawn(async move {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_trakt_boot.upgrade() {
+                        if ui.global::<AppState>().get_trakt_connected()
+                            && !ui.global::<AppState>().get_trakt_syncing()
+                        {
+                            ui.global::<Actions>().invoke_trakt_pull_watched();
+                        }
+                    }
+                });
+            });
+        }
 
         let ui_w_init = ui.as_weak();
         let configured_p = settings.player_path.clone();
@@ -897,6 +913,161 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     .into(),
                 );
+            }
+        });
+    }
+
+    // Set Full Watchlist Status (Currently Watching / Plan to Watch / Completed / On Hold / Dropped)
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_set_library_status(move |item_key, status| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let key = item_key.to_string();
+            let st_str = status.to_string();
+            if let Ok(mut s) = storage_c.get_settings() {
+                if st_str.is_empty() {
+                    s.library_statuses.remove(&key);
+                } else {
+                    s.library_statuses.insert(key.clone(), st_str.clone());
+                }
+                let _ = storage_c.save_settings(&s);
+            }
+
+            // Keep cw:{key} synced when status is "watching"
+            let cw_key = format!("cw:{key}");
+            let is_watching = st_str == "watching";
+            let _ = storage_c.set_watched(&cw_key, is_watching);
+
+            // Update active DetailData if open
+            let mut detail = ui.global::<AppState>().get_detail();
+            if detail.item_key.as_str() == key.as_str() {
+                detail.library_status = st_str.clone().into();
+                detail.in_currently_watching = is_watching;
+                ui.global::<AppState>().set_detail(detail);
+            }
+
+            // Update active TorrentDetailData if open
+            let mut td = ui.global::<AppState>().get_torrent_detail();
+            let td_key = format!(
+                "torrent:{}:{}",
+                if td.is_series { "tv" } else { "movie" },
+                td.tmdb_id
+            );
+            if td_key == key {
+                td.library_status = st_str.clone().into();
+                td.in_currently_watching = is_watching;
+                ui.global::<AppState>().set_torrent_detail(td);
+            }
+
+            refresh_library_views(&ui, &storage_c);
+            let label = match st_str.as_str() {
+                "watching" => "Marked as Currently Watching",
+                "plan" => "Marked as Plan to Watch",
+                "completed" => "Marked as Completed",
+                "on_hold" => "Marked as On Hold",
+                "dropped" => "Marked as Dropped",
+                _ => "Cleared list status",
+            };
+            ui.global::<AppState>().set_status_banner(label.into());
+        });
+    }
+
+    // Rate a Movie or Series (1..=10 stars, 0 to clear) and sync to Trakt
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_rate_on_trakt(move |item_key, score| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let key = item_key.to_string();
+            let rating = score.clamp(0, 10) as u8;
+            if let Ok(mut s) = storage_c.get_settings() {
+                if rating == 0 {
+                    s.user_ratings.remove(&key);
+                } else {
+                    s.user_ratings.insert(key.clone(), rating);
+                }
+                let _ = storage_c.save_settings(&s);
+            }
+
+            // Build Trakt target from active detail modal
+            let mut target_opt: Option<trakt::TraktMediaTarget> = None;
+
+            let mut detail = ui.global::<AppState>().get_detail();
+            if detail.item_key.as_str() == key.as_str() {
+                detail.user_rating = rating as i32;
+                let title = detail.title.to_string();
+                let tmdb_id = (detail.tmdb_id > 0).then_some(detail.tmdb_id as u64);
+                let is_show = detail.is_show;
+                ui.global::<AppState>().set_detail(detail);
+                target_opt = Some(if is_show {
+                    trakt::TraktMediaTarget::ShowAll {
+                        show_tmdb_id: tmdb_id,
+                        show_imdb_id: None,
+                        show_title: title,
+                        show_year: None,
+                    }
+                } else {
+                    trakt::TraktMediaTarget::Movie {
+                        tmdb_id,
+                        imdb_id: None,
+                        title,
+                        year: None,
+                    }
+                });
+            }
+
+            let mut td = ui.global::<AppState>().get_torrent_detail();
+            let td_key = format!(
+                "torrent:{}:{}",
+                if td.is_series { "tv" } else { "movie" },
+                td.tmdb_id
+            );
+            if td_key == key {
+                td.user_rating = rating as i32;
+                let title = td.title.to_string();
+                let tmdb_id = (td.tmdb_id > 0).then_some(td.tmdb_id as u64);
+                let imdb_id = (!td.imdb_id.is_empty()).then(|| td.imdb_id.to_string());
+                let is_series = td.is_series;
+                ui.global::<AppState>().set_torrent_detail(td);
+                target_opt = Some(if is_series {
+                    trakt::TraktMediaTarget::ShowAll {
+                        show_tmdb_id: tmdb_id,
+                        show_imdb_id: imdb_id,
+                        show_title: title,
+                        show_year: None,
+                    }
+                } else {
+                    trakt::TraktMediaTarget::Movie {
+                        tmdb_id,
+                        imdb_id,
+                        title,
+                        year: None,
+                    }
+                });
+            }
+
+            if rating > 0 {
+                ui.global::<AppState>()
+                    .set_status_banner(format!("★ Saved {rating}/10 rating").into());
+            } else {
+                ui.global::<AppState>()
+                    .set_status_banner("Cleared rating".into());
+            }
+
+            if let Some(target) = target_opt {
+                let st_bg = storage_c.clone();
+                let ui_w = ui_weak.clone();
+                rt_c.spawn(async move {
+                    if let Ok(Some(msg)) = trakt::sync_rating(&st_bg, &target, rating).await {
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_w.upgrade() {
+                                ui.global::<AppState>().set_status_banner(msg.into());
+                            }
+                        });
+                    }
+                });
             }
         });
     }
@@ -2930,6 +3101,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .list_watched()
                 .map(|w| w.contains(&format!("cw:torrent:{key}")))
                 .unwrap_or(false);
+            if let Ok(s) = storage_c.get_settings() {
+                let full_key = format!("torrent:{key}");
+                let saved_st = s
+                    .library_statuses
+                    .get(&full_key)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        if detail.in_currently_watching {
+                            "watching".to_string()
+                        } else {
+                            String::new()
+                        }
+                    });
+                detail.library_status = saved_st.into();
+                detail.user_rating = s.user_ratings.get(&full_key).copied().unwrap_or(0) as i32;
+            } else {
+                detail.library_status = "".into();
+                detail.user_rating = 0;
+            }
             detail.is_watched = storage_c
                 .get_torrent_progress(&key)
                 .ok()
@@ -6434,6 +6624,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let discord_rpc_enabled = state.get_discord_rpc();
             let preferred_audio_lang = state.get_preferred_audio_lang().to_string();
             let preferred_sub_lang = state.get_preferred_sub_lang().to_string();
+            let trakt_auto_sync_startup = state.get_trakt_auto_sync_startup();
             discord_rpc_save.set_enabled(discord_rpc_enabled);
             if state.get_player().open {
                 let cbs = make_playback_callbacks(
@@ -6521,6 +6712,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     last_used_source_label: existing.last_used_source_label,
                     last_used_source_tab: existing.last_used_source_tab,
                     show_track_prefs: existing.show_track_prefs,
+                    trakt_auto_sync_startup,
+                    library_statuses: existing.library_statuses,
+                    user_ratings: existing.user_ratings,
                 };
 
                 let startup_changed = start_at_startup != existing.start_at_startup
@@ -10899,12 +11093,15 @@ fn refresh_library_views(ui: &AppWindow, storage: &Storage) {
     let state = ui.global::<AppState>();
     let sort_mode = state.get_library_sort().to_string();
     let category = state.get_library_category().to_string();
+    let status_filter = state.get_library_status_filter().to_string();
     let active_tab = state.get_active_tab();
     let lib_query = if active_tab == 9 {
         state.get_search_query().trim().to_lowercase()
     } else {
         String::new()
     };
+    let settings = storage.get_settings().unwrap_or_default();
+    let watched_set = storage.list_watched().unwrap_or_default();
 
     // 1. Unified Saved Library: FTP watchlist items + Torrent library items
     let mut ftp_cards: Vec<MediaCardData> = Vec::new();
@@ -10916,10 +11113,35 @@ fn refresh_library_views(ui: &AppWindow, storage: &Storage) {
     }
     let torrent_cards = build_torrent_library_cards(storage);
 
+    let target_status = match status_filter.as_str() {
+        "Plan to Watch" => Some("plan"),
+        "Completed" => Some("completed"),
+        "On Hold" => Some("on_hold"),
+        "Dropped" => Some("dropped"),
+        _ => None,
+    };
+
     let mut combined: Vec<MediaCardData> = ftp_cards
         .iter()
         .chain(torrent_cards.iter())
         .filter(|c| matches_library_category(c, &category))
+        .filter(|c| {
+            if let Some(want) = target_status {
+                let id_str = c.id.to_string();
+                let st = settings
+                    .library_statuses
+                    .get(&id_str)
+                    .map(|s| s.as_str())
+                    .unwrap_or("");
+                if want == "completed" {
+                    st == "completed" || c.is_watched
+                } else {
+                    st == want
+                }
+            } else {
+                true
+            }
+        })
         .filter(|c| {
             lib_query.is_empty()
                 || c.title.to_lowercase().contains(&lib_query)
@@ -10932,7 +11154,6 @@ fn refresh_library_views(ui: &AppWindow, storage: &Storage) {
     state.set_library_combined_items(ModelRc::new(VecModel::from(combined)));
 
     // 2. Currently Watching section ("cw:{key}" stored in watched table)
-    let watched_set = storage.list_watched().unwrap_or_default();
     let cw_keys: Vec<String> = watched_set
         .iter()
         .filter_map(|k| k.strip_prefix("cw:").map(|s| s.to_string()))
@@ -11144,10 +11365,61 @@ fn spawn_currently_watching_release_checker(
                 cw_tv_ids.dedup();
 
                 let today = chrono::Local::now().date_naive();
+                let mut sent_banner = false;
+                let mut upcoming: Vec<(i64, u64, String, String, String, String, Option<String>)> =
+                    Vec::new();
                 for tmdb_id in cw_tv_ids {
                     let Ok(det) = tmdb::get_series_details(&api_key, tmdb_id).await else {
                         continue;
                     };
+
+                    // Collect upcoming airing schedule item if next_episode_to_air is known
+                    if let Some(ref next_ep) = det.next_episode_to_air {
+                        if let Some(next_air_str) =
+                            next_ep.air_date.as_deref().filter(|s| s.len() >= 10)
+                        {
+                            if let Ok(next_date) =
+                                chrono::NaiveDate::parse_from_str(&next_air_str[..10], "%Y-%m-%d")
+                            {
+                                let days_until = (next_date - today).num_days();
+                                if (0..=60).contains(&days_until) {
+                                    let countdown = match days_until {
+                                        0 => "Airs Today".to_string(),
+                                        1 => "Tomorrow".to_string(),
+                                        d => format!("In {d}d"),
+                                    };
+                                    let ep_lbl = if next_ep.name.is_empty() {
+                                        format!(
+                                            "S{}E{}",
+                                            next_ep.season_number, next_ep.episode_number
+                                        )
+                                    } else {
+                                        format!(
+                                            "S{}E{} · {}",
+                                            next_ep.season_number,
+                                            next_ep.episode_number,
+                                            next_ep.name
+                                        )
+                                    };
+                                    let poster_path = storage
+                                        .get_torrent_library_entry(&format!("tv:{tmdb_id}"))
+                                        .ok()
+                                        .flatten()
+                                        .and_then(|e| e.poster_path);
+                                    upcoming.push((
+                                        days_until,
+                                        tmdb_id,
+                                        det.name.clone(),
+                                        ep_lbl,
+                                        next_air_str[..10].to_string(),
+                                        countdown,
+                                        poster_path,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+
                     let Some(ep) = det.last_episode_to_air else {
                         continue;
                     };
@@ -11198,19 +11470,45 @@ fn spawn_currently_watching_release_checker(
                         &ep_sub,
                     );
 
-                    let ui_w = ui_weak.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = ui_w.upgrade() {
-                            let st = ui.global::<AppState>();
-                            st.set_release_notif_title(show_title.into());
-                            st.set_release_notif_subtitle(ep_sub.into());
-                            st.set_release_notif_action_key(action_key.into());
-                            st.set_release_notif_open(true);
-                        }
-                    });
-                    // Show one in-app banner at a time so multiple releases don't overwrite each other
-                    break;
+                    if !sent_banner {
+                        sent_banner = true;
+                        let ui_w = ui_weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_w.upgrade() {
+                                let st = ui.global::<AppState>();
+                                st.set_release_notif_title(show_title.into());
+                                st.set_release_notif_subtitle(ep_sub.into());
+                                st.set_release_notif_action_key(action_key.into());
+                                st.set_release_notif_open(true);
+                            }
+                        });
+                    }
                 }
+
+                // Update Upcoming Airing Schedule strip in Library
+                upcoming.sort_by_key(|u| u.0);
+                let ui_w_air = ui_weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w_air.upgrade() {
+                        let air_models: Vec<AiringItemData> = upcoming
+                            .into_iter()
+                            .map(|(_, tmdb_id, title, ep_lbl, air_date, countdown, poster_path)| {
+                                let (poster, has_poster) = load_image(poster_path.as_deref());
+                                AiringItemData {
+                                    tmdb_id: tmdb_id as i32,
+                                    title: title.into(),
+                                    episode_label: ep_lbl.into(),
+                                    air_date: air_date.into(),
+                                    countdown: countdown.into(),
+                                    has_poster,
+                                    poster,
+                                }
+                            })
+                            .collect();
+                        ui.global::<AppState>()
+                            .set_airing_schedule_items(ModelRc::new(VecModel::from(air_models)));
+                    }
+                });
             }
             tokio::time::sleep(Duration::from_secs(1800)).await;
         }
@@ -12860,6 +13158,7 @@ fn open_detail_modal_async(
             return;
         }
         let pls = storage.list_playlists().unwrap_or_default();
+        let saved_settings = storage.get_settings().unwrap_or_default();
         let _ = slint::invoke_from_event_loop(move || {
             if DETAIL_OPEN_EPOCH.load(Ordering::SeqCst) != my_epoch {
                 return;
@@ -12904,6 +13203,22 @@ fn open_detail_modal_async(
                     .map(CardBlueprint::into_media_card)
                     .collect();
                 let item_key = prep.item_key;
+                let lib_status = saved_settings
+                    .library_statuses
+                    .get(&item_key)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        if prep.in_currently_watching {
+                            "watching".to_string()
+                        } else {
+                            String::new()
+                        }
+                    });
+                let user_rating = saved_settings
+                    .user_ratings
+                    .get(&item_key)
+                    .copied()
+                    .unwrap_or(0) as i32;
                 let detail = DetailData {
                     open: true,
                     is_show: prep.is_show,
@@ -12911,6 +13226,8 @@ fn open_detail_modal_async(
                     tmdb_id: prep.tmdb_id,
                     in_watchlist: prep.in_watchlist,
                     in_currently_watching: prep.in_currently_watching,
+                    library_status: lib_status.into(),
+                    user_rating,
                     is_watched: prep.is_watched,
                     category_badge: prep.category_badge.into(),
                     title: prep.title.into(),

@@ -268,6 +268,96 @@ export component TorrentDetailModal inherits Rectangle {
                     wrap: word-wrap;
                 }
 
+                // Watchlist Status + Trakt 1-10 Star Rating Strip
+                Rectangle {
+                    border-radius: Theme.radius-sm;
+                    background: Theme.surface-elevated;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 10px;
+
+                        FlexboxLayout {
+                            spacing: 6px;
+                            flex-wrap: wrap;
+
+                            Text {
+                                text: "List Status:";
+                                color: Theme.text-secondary;
+                                font-size: 12px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+
+                            for st in [
+                                { id: "watching", label: "Currently Watching" },
+                                { id: "plan", label: "Plan to Watch" },
+                                { id: "completed", label: "Completed" },
+                                { id: "on_hold", label: "On Hold" },
+                                { id: "dropped", label: "Dropped" },
+                            ] : ChoicePill {
+                                label: st.label;
+                                active: AppState.torrent-detail.library-status == st.id;
+                                clicked => {
+                                    Actions.set-library-status(
+                                        (AppState.torrent-detail.is-series ? "torrent:tv:" : "torrent:movie:") + AppState.torrent-detail.tmdb-id,
+                                        AppState.torrent-detail.library-status == st.id ? "" : st.id
+                                    );
+                                }
+                            }
+                        }
+
+                        FlexboxLayout {
+                            spacing: 5px;
+                            flex-wrap: wrap;
+
+                            Text {
+                                text: AppState.torrent-detail.user-rating > 0
+                                    ? "Your Rating: ★ \{AppState.torrent-detail.user-rating}/10"
+                                    : "Rate on Trakt:";
+                                color: AppState.torrent-detail.user-rating > 0 ? #F59E0B : Theme.text-secondary;
+                                font-size: 12px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+
+                            for score in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : Rectangle {
+                                width: 28px;
+                                height: 26px;
+                                border-radius: 6px;
+                                background: AppState.torrent-detail.user-rating >= score
+                                    ? #F59E0B28
+                                    : (rt-ta.has-hover ? Theme.surface-hover : Theme.surface);
+                                border-width: 1px;
+                                border-color: AppState.torrent-detail.user-rating == score
+                                    ? #F59E0B
+                                    : (AppState.torrent-detail.user-rating >= score ? #F59E0B66 : Theme.border);
+
+                                rt-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        Actions.rate-on-trakt(
+                                            (AppState.torrent-detail.is-series ? "torrent:tv:" : "torrent:movie:") + AppState.torrent-detail.tmdb-id,
+                                            AppState.torrent-detail.user-rating == score ? 0 : score
+                                        );
+                                    }
+                                }
+
+                                Text {
+                                    text: "\{score}";
+                                    color: AppState.torrent-detail.user-rating >= score ? #F59E0B : Theme.text-secondary;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Season selector for series
                 if AppState.torrent-detail.is-series && AppState.torrent-detail.seasons.length > 0 : VerticalLayout {
                     spacing: 10px;

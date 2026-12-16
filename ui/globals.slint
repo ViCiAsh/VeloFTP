@@ -95,6 +95,8 @@ export struct DetailData {
     tmdb-id: int,
     in-watchlist: bool,
     in-currently-watching: bool,
+    library-status: string,
+    user-rating: int,
     is-watched: bool,
     category-badge: string,
     title: string,
@@ -166,6 +168,8 @@ export struct TorrentDetailData {
     overview: string,
     in-library: bool,
     in-currently-watching: bool,
+    library-status: string,
+    user-rating: int,
     is-watched: bool,
     is-unreleased: bool,
     poster: image,
@@ -175,6 +179,16 @@ export struct TorrentDetailData {
     seasons: [int],
     selected-season: int,
     episodes: [TorrentEpisodeData],
+}
+
+export struct AiringItemData {
+    tmdb-id: int,
+    title: string,
+    episode-label: string,
+    air-date: string,
+    countdown: string,
+    has-poster: bool,
+    poster: image,
 }
 
 export struct ToastState {
@@ -551,6 +565,9 @@ export global AppState {
     in-out property <bool> trakt-connected: false;
     in-out property <string> trakt-username: "";
     in-out property <bool> trakt-scrobble-enabled: true;
+    in-out property <bool> trakt-auto-sync-startup: true;
+    in-out property <string> library-status-filter: "All";
+    in property <[AiringItemData]> airing-schedule-items: [];
     in-out property <bool> trakt-auth-pending: false;
     in-out property <string> trakt-user-code: "";
     in-out property <string> trakt-verification-url: "";
@@ -630,6 +647,8 @@ export global Actions {
     callback open-detail(string, string);
     callback toggle-watchlist(string);
     callback toggle-currently-watching(string);
+    callback set-library-status(string, string);
+    callback rate-on-trakt(string, int);
     callback library-sort-changed(string);
     callback toggle-watched(string);
     callback toggle-ftp-episode-watched(string); // media_id

@@ -833,6 +833,7 @@ pub struct TmdbSeriesDetails {
     pub number_of_seasons: u32,
     pub number_of_episodes: u32,
     pub last_episode_to_air: Option<TmdbLastEpisode>,
+    pub next_episode_to_air: Option<TmdbLastEpisode>,
 }
 
 #[derive(Debug, Clone)]
@@ -1023,6 +1024,8 @@ pub async fn get_series_details(
         #[serde(default)]
         last_episode_to_air: Option<TmdbLastEpisode>,
         #[serde(default)]
+        next_episode_to_air: Option<TmdbLastEpisode>,
+        #[serde(default)]
         external_ids: Option<ExternalIds>,
     }
 
@@ -1048,6 +1051,7 @@ pub async fn get_series_details(
         number_of_seasons: det.number_of_seasons.unwrap_or(0),
         number_of_episodes: det.number_of_episodes.unwrap_or(0),
         last_episode_to_air: det.last_episode_to_air,
+        next_episode_to_air: det.next_episode_to_air,
     })
 }
 
@@ -1160,6 +1164,7 @@ mod torrent_details_tests {
             number_of_seasons: 3,
             number_of_episodes: 30,
             last_episode_to_air: None,
+            next_episode_to_air: None,
         };
 
         assert_eq!(details.tmdb_id, 12345);

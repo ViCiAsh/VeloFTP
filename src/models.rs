@@ -211,6 +211,12 @@ pub struct AppSettings {
     pub last_used_source_tab: i32,
     #[serde(default)]
     pub show_track_prefs: std::collections::HashMap<String, (String, String)>,
+    #[serde(default = "default_trakt_scrobble_enabled")]
+    pub trakt_auto_sync_startup: bool,
+    #[serde(default)]
+    pub library_statuses: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub user_ratings: std::collections::HashMap<String, u8>,
 }
 
 impl Default for AppSettings {
@@ -265,6 +271,9 @@ impl Default for AppSettings {
             last_used_source_label: String::new(),
             last_used_source_tab: 0,
             show_track_prefs: std::collections::HashMap::new(),
+            trakt_auto_sync_startup: true,
+            library_statuses: std::collections::HashMap::new(),
+            user_ratings: std::collections::HashMap::new(),
         }
     }
 }

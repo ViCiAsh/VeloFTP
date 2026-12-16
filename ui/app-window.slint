@@ -1069,6 +1069,7 @@ export component AppWindow inherits Window {
                 spacing: 14px;
 
                 VerticalLayout {
+                    vertical-stretch: 0;
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
                     spacing: 12px;
@@ -1084,21 +1085,167 @@ export component AppWindow inherits Window {
                             vertical-alignment: center;
                         }
 
-                        // Section Switcher: Saved | Currently Watching
-                        HorizontalLayout {
-                            spacing: 6px;
-                            alignment: end;
+                        // Manual Trakt Sync button right in Library header
+                        if AppState.trakt-connected : AppButton {
+                            label: AppState.trakt-syncing ? "Syncing Trakt..." : "Sync Trakt";
+                            icon: @image-url("assets/icons/sync.svg");
+                            has-icon: true;
+                            variant: "secondary";
+                            btn-height: 34px;
+                            enabled: !AppState.trakt-syncing;
+                            clicked => { Actions.trakt-pull-watched(); }
+                        }
 
-                            ChoicePill {
-                                label: "Saved (\{AppState.library-combined-items.length})";
-                                active: AppState.library-section == 0;
-                                clicked => { AppState.library-section = 0; }
+                        if !AppState.trakt-connected : AppButton {
+                            label: "Connect Trakt";
+                            variant: "ghost";
+                            btn-height: 34px;
+                            clicked => {
+                                Actions.switch-tab(5);
                             }
+                        }
+                    }
 
-                            ChoicePill {
-                                label: "Currently Watching (\{AppState.currently-watching-items.length})";
-                                active: AppState.library-section == 1;
-                                clicked => { AppState.library-section = 1; }
+                    // Watchlist Status Filter Bar
+                    FlexboxLayout {
+                        spacing: 6px;
+
+                        for st in ["All", "Currently Watching", "Plan to Watch", "Completed", "On Hold", "Dropped"] : ChoicePill {
+                            label: st == "All"
+                                ? "All (\{AppState.library-combined-items.length})"
+                                : st == "Currently Watching"
+                                    ? "Currently Watching (\{AppState.currently-watching-items.length})"
+                                    : st;
+                            active: AppState.library-status-filter == st;
+                            clicked => {
+                                AppState.library-status-filter = st;
+                                AppState.library-section = st == "Currently Watching" ? 1 : 0;
+                                Actions.library-sort-changed(AppState.library-sort);
+                            }
+                        }
+                    }
+
+                    // Upcoming Airing Schedule Strip for Currently Watching shows
+                    if AppState.airing-schedule-items.length > 0 : VerticalLayout {
+                        vertical-stretch: 0;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: "Upcoming Episodes";
+                                color: Theme.text-primary;
+                                font-size: 13.5px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: "Airing schedule for your Currently Watching shows";
+                                color: Theme.text-muted;
+                                font-size: 11.5px;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Flickable {
+                            height: 82px;
+                            content-width: airing-row.preferred-width;
+                            content-height: 82px;
+
+                            airing-row := HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+
+                                for air in AppState.airing-schedule-items : Rectangle {
+                                    width: 268px;
+                                    height: 76px;
+                                    border-radius: Theme.radius-sm;
+                                    background: air-ta.has-hover ? Theme.surface-hover : Theme.surface;
+                                    border-width: 1px;
+                                    border-color: air-ta.has-hover ? Theme.accent : Theme.border;
+                                    clip: true;
+
+                                    air-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            Actions.open-torrent-detail(air.tmdb-id, "tv");
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding: 8px;
+                                        spacing: 10px;
+
+                                        Rectangle {
+                                            width: 42px;
+                                            height: 60px;
+                                            border-radius: 5px;
+                                            background: Theme.surface-elevated;
+                                            clip: true;
+
+                                            if air.has-poster : Image {
+                                                source: air.poster;
+                                                width: 100%;
+                                                height: 100%;
+                                                image-fit: cover;
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 3px;
+                                            alignment: center;
+
+                                            Text {
+                                                text: air.title;
+                                                color: Theme.text-primary;
+                                                font-size: 12.5px;
+                                                font-weight: 700;
+                                                overflow: elide;
+                                            }
+
+                                            Text {
+                                                text: air.episode-label;
+                                                color: Theme.text-secondary;
+                                                font-size: 11.5px;
+                                                overflow: elide;
+                                            }
+
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                alignment: start;
+
+                                                Rectangle {
+                                                    height: 18px;
+                                                    border-radius: 4px;
+                                                    background: Theme.accent-soft;
+                                                    border-width: 1px;
+                                                    border-color: Theme.accent;
+
+                                                    HorizontalLayout {
+                                                        padding-left: 6px;
+                                                        padding-right: 6px;
+                                                        Text {
+                                                            text: air.countdown;
+                                                            color: Theme.accent;
+                                                            font-size: 10px;
+                                                            font-weight: 800;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                }
+
+                                                Text {
+                                                    text: air.air-date;
+                                                    color: Theme.text-muted;
+                                                    font-size: 10.5px;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1324,6 +1471,7 @@ export component AppWindow inherits Window {
                 spacing: 14px;
 
                 VerticalLayout {
+                    vertical-stretch: 0;
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
                     spacing: 12px;
@@ -1345,6 +1493,7 @@ export component AppWindow inherits Window {
                 spacing: 14px;
 
                 VerticalLayout {
+                    vertical-stretch: 0;
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
                     spacing: 12px;
@@ -1366,6 +1515,7 @@ export component AppWindow inherits Window {
                 spacing: 14px;
 
                 VerticalLayout {
+                    vertical-stretch: 0;
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
                     spacing: 12px;
@@ -1387,6 +1537,7 @@ export component AppWindow inherits Window {
                 spacing: 14px;
 
                 VerticalLayout {
+                    vertical-stretch: 0;
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
                     spacing: 12px;
@@ -3893,6 +4044,20 @@ export component AppWindow inherits Window {
                                         }
                                         StyledToggle {
                                             checked <=> AppState.trakt-scrobble-enabled;
+                                            toggled => { Actions.save-all-settings(); }
+                                        }
+                                    }
+
+                                    if AppState.trakt-connected : HorizontalLayout {
+                                        spacing: 12px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text { text: "Auto-Sync Trakt on Startup"; color: Theme.text-primary; font-size: 13px; font-weight: 600; }
+                                            Text { text: "Automatically pulls latest watched history from Trakt in the background when the app launches"; color: Theme.text-muted; font-size: 11.5px; }
+                                        }
+                                        StyledToggle {
+                                            checked <=> AppState.trakt-auto-sync-startup;
                                             toggled => { Actions.save-all-settings(); }
                                         }
                                     }

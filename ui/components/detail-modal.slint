@@ -333,6 +333,70 @@ export component DetailModal inherits Rectangle {
                             clicked => { Actions.toggle-playlist-item(pl.id, AppState.detail.item-key); }
                         }
                     }
+
+                    // Watchlist Status + Trakt 1-10 Star Rating Strip
+                    FlexboxLayout {
+                        spacing: 6px;
+
+                        for st in [
+                            { id: "watching", label: "Watching" },
+                            { id: "plan", label: "Plan" },
+                            { id: "completed", label: "Completed" },
+                            { id: "on_hold", label: "On Hold" },
+                            { id: "dropped", label: "Dropped" },
+                        ] : ChoicePill {
+                            label: st.label;
+                            active: AppState.detail.library-status == st.id;
+                            clicked => {
+                                Actions.set-library-status(
+                                    AppState.detail.item-key,
+                                    AppState.detail.library-status == st.id ? "" : st.id
+                                );
+                            }
+                        }
+
+                        Rectangle { width: 8px; height: 1px; }
+
+                        Text {
+                            text: AppState.detail.user-rating > 0 ? "★ \{AppState.detail.user-rating}/10" : "Rate:";
+                            color: AppState.detail.user-rating > 0 ? #F59E0B : Theme.text-secondary;
+                            font-size: 11.5px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+
+                        for score in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : Rectangle {
+                            width: 24px;
+                            height: 24px;
+                            border-radius: 5px;
+                            background: AppState.detail.user-rating >= score
+                                ? #F59E0B28
+                                : (drt-ta.has-hover ? Theme.surface-hover : Theme.surface);
+                            border-width: 1px;
+                            border-color: AppState.detail.user-rating == score
+                                ? #F59E0B
+                                : (AppState.detail.user-rating >= score ? #F59E0B66 : Theme.border);
+
+                            drt-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    Actions.rate-on-trakt(
+                                        AppState.detail.item-key,
+                                        AppState.detail.user-rating == score ? 0 : score
+                                    );
+                                }
+                            }
+
+                            Text {
+                                text: "\{score}";
+                                color: AppState.detail.user-rating >= score ? #F59E0B : Theme.text-secondary;
+                                font-size: 10.5px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
                 }
             }
 

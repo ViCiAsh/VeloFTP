@@ -793,6 +793,111 @@ pub async fn sync_watched(
     Ok(Some(msg))
 }
 
+pub fn build_sync_rating_payload(target: &TraktMediaTarget, rating: u8) -> Option<Value> {
+    let clamped = rating.clamp(1, 10);
+    match target {
+        TraktMediaTarget::Movie {
+            tmdb_id,
+            imdb_id,
+            title,
+            year,
+        } => {
+            let mut obj = build_media_object(*tmdb_id, imdb_id.as_deref(), title, *year);
+            if rating > 0 {
+                if let Some(m) = obj.as_object_mut() {
+                    m.insert("rating".to_string(), json!(clamped));
+                }
+            }
+            Some(json!({ "movies": [obj] }))
+        }
+        TraktMediaTarget::ShowAll {
+            show_tmdb_id,
+            show_imdb_id,
+            show_title,
+            show_year,
+        }
+        | TraktMediaTarget::Episode {
+            show_tmdb_id,
+            show_imdb_id,
+            show_title,
+            show_year,
+            ..
+        }
+        | TraktMediaTarget::ShowEpisodeRange {
+            show_tmdb_id,
+            show_imdb_id,
+            show_title,
+            show_year,
+            ..
+        } => {
+            let mut obj =
+                build_media_object(*show_tmdb_id, show_imdb_id.as_deref(), show_title, *show_year);
+            if rating > 0 {
+                if let Some(m) = obj.as_object_mut() {
+                    m.insert("rating".to_string(), json!(clamped));
+                }
+            }
+            Some(json!({ "shows": [obj] }))
+        }
+    }
+}
+
+pub async fn sync_rating(
+    storage: &Storage,
+    target: &TraktMediaTarget,
+    rating: u8,
+) -> Result<Option<String>> {
+    let client = build_http_client()?;
+    let Some((mut client_id, mut access_token)) =
+        ensure_valid_credentials(&client, storage, true).await?
+    else {
+        return Ok(None);
+    };
+    let Some(payload) = build_sync_rating_payload(target, rating) else {
+        return Ok(None);
+    };
+
+    let endpoint = if rating > 0 {
+        "sync/ratings"
+    } else {
+        "sync/ratings/remove"
+    };
+    let url = format!("{TRAKT_API_BASE}/{endpoint}");
+    let mut resp = apply_trakt_headers(client.post(&url), &client_id, Some(&access_token))
+        .json(&payload)
+        .send()
+        .await
+        .context("Trakt sync/ratings request failed")?;
+
+    if resp.status().as_u16() == 401 {
+        if let Some((cid, tok)) = force_refresh_token(&client, storage).await {
+            client_id = cid;
+            access_token = tok;
+            resp = apply_trakt_headers(client.post(&url), &client_id, Some(&access_token))
+                .json(&payload)
+                .send()
+                .await
+                .context("Trakt sync/ratings retry failed")?;
+        }
+    }
+
+    let label = target.display_label();
+    if !resp.status().is_success() {
+        let code = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        warn!("Trakt {endpoint} returned HTTP {code}: {body}");
+        return Ok(Some(format!("Trakt rating warning (HTTP {code})")));
+    }
+
+    let msg = if rating > 0 {
+        format!("✓ Rated {rating}/10 on Trakt: {label}")
+    } else {
+        format!("✓ Cleared Trakt rating: {label}")
+    };
+    debug!("Trakt: {msg}");
+    Ok(Some(msg))
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 struct TraktIds {
     #[serde(default)]
@@ -1138,5 +1243,18 @@ mod tests {
             .unwrap();
         assert_eq!(eps.len(), 3);
         assert_eq!(eps[2]["number"], 3);
+    }
+
+    #[test]
+    fn test_sync_rating_payload() {
+        let target = TraktMediaTarget::Movie {
+            tmdb_id: Some(693134),
+            imdb_id: Some("tt15239678".to_string()),
+            title: "Dune: Part Two".to_string(),
+            year: Some(2024),
+        };
+        let payload = build_sync_rating_payload(&target, 9).unwrap();
+        assert_eq!(payload["movies"][0]["rating"], 9);
+        assert_eq!(payload["movies"][0]["ids"]["tmdb"], 693134);
     }
 }
