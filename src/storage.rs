@@ -1,6 +1,6 @@
 use crate::models::{
     AppSettings, CustomPlaylist, MediaItem, ServerConfig, TmdbMetadata, TorrentAddon,
-    TorrentSettings, WatchHistoryEntry,
+    TorrentLibraryEntry, TorrentProgress, TorrentSettings, WatchHistoryEntry,
 };
 use anyhow::{Context, Result};
 use redb::{Database, ReadableTable, TableDefinition};
@@ -18,6 +18,8 @@ const WATCHED_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("watche
 const PLAYLISTS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("playlists");
 const TORRENT_ADDONS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("torrent_addons");
 const TORRENT_SETTINGS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("torrent_settings");
+const TORRENT_LIBRARY_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("torrent_library");
+const TORRENT_PROGRESS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("torrent_progress");
 const SETTINGS_KEY: &str = "app_settings";
 const TORRENT_SETTINGS_KEY: &str = "torrent_settings";
 
@@ -60,6 +62,8 @@ impl Storage {
             let _ = write_txn.open_table(PLAYLISTS_TABLE)?;
             let _ = write_txn.open_table(TORRENT_ADDONS_TABLE)?;
             let _ = write_txn.open_table(TORRENT_SETTINGS_TABLE)?;
+            let _ = write_txn.open_table(TORRENT_LIBRARY_TABLE)?;
+            let _ = write_txn.open_table(TORRENT_PROGRESS_TABLE)?;
         }
         write_txn.commit()?;
 
@@ -465,11 +469,82 @@ impl Storage {
     pub fn save_torrent_settings(&self, settings: &TorrentSettings) -> Result<()> {
         self.put_json(TORRENT_SETTINGS_TABLE, TORRENT_SETTINGS_KEY, settings)
     }
+
+    pub fn list_torrent_library(&self) -> Result<Vec<TorrentLibraryEntry>> {
+        self.read_all(TORRENT_LIBRARY_TABLE)
+    }
+
+    pub fn get_torrent_library_entry(&self, key: &str) -> Result<Option<TorrentLibraryEntry>> {
+        self.get_json(TORRENT_LIBRARY_TABLE, key)
+    }
+
+    pub fn upsert_torrent_library_entry(&self, entry: &TorrentLibraryEntry) -> Result<()> {
+        self.put_json(TORRENT_LIBRARY_TABLE, &entry.key, entry)
+    }
+
+    pub fn delete_torrent_library_entry(&self, key: &str) -> Result<()> {
+        let write_txn = self.db.begin_write()?;
+        {
+            let mut table = write_txn.open_table(TORRENT_LIBRARY_TABLE)?;
+            table.remove(key)?;
+        }
+        write_txn.commit()?;
+        Ok(())
+    }
+
+    pub fn list_torrent_progress(&self) -> Result<Vec<TorrentProgress>> {
+        self.read_all(TORRENT_PROGRESS_TABLE)
+    }
+
+    pub fn get_torrent_progress(&self, key: &str) -> Result<Option<TorrentProgress>> {
+        self.get_json(TORRENT_PROGRESS_TABLE, key)
+    }
+
+    pub fn upsert_torrent_progress(&self, progress: &TorrentProgress) -> Result<()> {
+        self.put_json(TORRENT_PROGRESS_TABLE, &progress.key, progress)
+    }
+
+    pub fn delete_torrent_progress(&self, key: &str) -> Result<()> {
+        let write_txn = self.db.begin_write()?;
+        {
+            let mut table = write_txn.open_table(TORRENT_PROGRESS_TABLE)?;
+            table.remove(key)?;
+        }
+        write_txn.commit()?;
+        Ok(())
+    }
+
+    pub fn delete_torrent_progress_for_title(&self, tmdb_id: u64, media_type: &str) -> Result<()> {
+        let prefix = format!("{}:{}", media_type, tmdb_id);
+        let write_txn = self.db.begin_write()?;
+        {
+            let mut table = write_txn.open_table(TORRENT_PROGRESS_TABLE)?;
+            let to_remove: Vec<String> = table
+                .iter()?
+                .filter_map(|entry| {
+                    let (k, _) = entry.ok()?;
+                    let key = k.value();
+                    if key == prefix || key.starts_with(&format!("{}:", prefix)) {
+                        Some(key.to_string())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+
+            for key in to_remove {
+                table.remove(key.as_str())?;
+            }
+        }
+        write_txn.commit()?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod torrent_storage_tests {
     use super::*;
+    use crate::models::{TorrentSeasonSnapshot, TorrentEpisodeSnapshot};
 
     #[test]
     fn test_torrent_addon_crud() {
@@ -576,6 +651,134 @@ mod torrent_storage_tests {
 
         let settings = storage.get_torrent_settings().unwrap();
         assert!(!settings.p2p_warning_acknowledged);
+
+        // Cleanup
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_torrent_library_crud() {
+        let temp_dir = std::env::temp_dir().join("test_torrent_library");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let storage = Storage::open_in(&temp_dir).unwrap();
+
+        let entry = TorrentLibraryEntry {
+            key: "movie:12345".to_string(),
+            tmdb_id: 12345,
+            imdb_id: Some("tt1234567".to_string()),
+            media_type: "movie".to_string(),
+            title: "Test Movie".to_string(),
+            overview: "Test overview".to_string(),
+            poster_path: Some("/poster.jpg".to_string()),
+            backdrop_path: Some("/backdrop.jpg".to_string()),
+            release_year: Some("2023".to_string()),
+            rating: Some(8.5),
+            seasons: vec![],
+            added_ts: 1000,
+            refreshed_ts: 1000,
+        };
+
+        // Test insert
+        storage.upsert_torrent_library_entry(&entry).unwrap();
+
+        // Test get
+        let retrieved = storage.get_torrent_library_entry("movie:12345").unwrap();
+        assert!(retrieved.is_some());
+        let retrieved = retrieved.unwrap();
+        assert_eq!(retrieved.title, "Test Movie");
+        assert_eq!(retrieved.imdb_id, Some("tt1234567".to_string()));
+
+        // Test list
+        let entries = storage.list_torrent_library().unwrap();
+        assert_eq!(entries.len(), 1);
+
+        // Test series with seasons
+        let series_entry = TorrentLibraryEntry {
+            key: "tv:67890".to_string(),
+            tmdb_id: 67890,
+            imdb_id: Some("tt6789012".to_string()),
+            media_type: "tv".to_string(),
+            title: "Test Series".to_string(),
+            overview: "Test series overview".to_string(),
+            poster_path: Some("/series_poster.jpg".to_string()),
+            backdrop_path: Some("/series_backdrop.jpg".to_string()),
+            release_year: Some("2022".to_string()),
+            rating: Some(9.0),
+            seasons: vec![
+                TorrentSeasonSnapshot {
+                    season_number: 1,
+                    episodes: vec![
+                        TorrentEpisodeSnapshot {
+                            season_number: 1,
+                            episode_number: 1,
+                            name: "Pilot".to_string(),
+                            overview: "First episode".to_string(),
+                            air_date: Some("2022-01-01".to_string()),
+                        },
+                    ],
+                },
+            ],
+            added_ts: 2000,
+            refreshed_ts: 2000,
+        };
+        storage.upsert_torrent_library_entry(&series_entry).unwrap();
+
+        let series = storage.get_torrent_library_entry("tv:67890").unwrap().unwrap();
+        assert_eq!(series.seasons.len(), 1);
+        assert_eq!(series.seasons[0].episodes.len(), 1);
+
+        // Test delete
+        storage.delete_torrent_library_entry("movie:12345").unwrap();
+        assert!(storage.get_torrent_library_entry("movie:12345").unwrap().is_none());
+
+        // Cleanup
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_torrent_progress_crud() {
+        let temp_dir = std::env::temp_dir().join("test_torrent_progress");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let storage = Storage::open_in(&temp_dir).unwrap();
+
+        let progress = TorrentProgress {
+            key: "movie:12345".to_string(),
+            position_secs: 120.5,
+            duration_secs: 3600.0,
+            watched: false,
+            updated_ts: 1000,
+        };
+
+        // Test insert
+        storage.upsert_torrent_progress(&progress).unwrap();
+
+        // Test get
+        let retrieved = storage.get_torrent_progress("movie:12345").unwrap();
+        assert!(retrieved.is_some());
+        let retrieved = retrieved.unwrap();
+        assert_eq!(retrieved.position_secs, 120.5);
+        assert_eq!(retrieved.duration_secs, 3600.0);
+
+        // Test episode progress
+        let ep_progress = TorrentProgress {
+            key: "tv:67890:1:1".to_string(),
+            position_secs: 300.0,
+            duration_secs: 1800.0,
+            watched: true,
+            updated_ts: 2000,
+        };
+        storage.upsert_torrent_progress(&ep_progress).unwrap();
+
+        // Test delete all progress for a title
+        storage.delete_torrent_progress_for_title(67890, "tv").unwrap();
+        assert!(storage.get_torrent_progress("tv:67890:1:1").unwrap().is_none());
+
+        // Movie progress should still exist
+        assert!(storage.get_torrent_progress("movie:12345").unwrap().is_some());
 
         // Cleanup
         let _ = std::fs::remove_dir_all(&temp_dir);

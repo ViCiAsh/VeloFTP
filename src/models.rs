@@ -274,6 +274,47 @@ pub struct TorrentSettings {
     pub p2p_warning_acknowledged: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentLibraryEntry {
+    pub key: String, // "movie:{tmdb_id}" or "tv:{tmdb_id}"
+    pub tmdb_id: u64,
+    pub imdb_id: Option<String>,
+    pub media_type: String, // "movie" or "tv"
+    pub title: String,
+    pub overview: String,
+    pub poster_path: Option<String>,
+    pub backdrop_path: Option<String>,
+    pub release_year: Option<String>,
+    pub rating: Option<f32>,
+    pub seasons: Vec<TorrentSeasonSnapshot>,
+    pub added_ts: i64,
+    pub refreshed_ts: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentSeasonSnapshot {
+    pub season_number: u32,
+    pub episodes: Vec<TorrentEpisodeSnapshot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentEpisodeSnapshot {
+    pub season_number: u32,
+    pub episode_number: u32,
+    pub name: String,
+    pub overview: String,
+    pub air_date: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentProgress {
+    pub key: String, // "movie:{tmdb_id}" or "tv:{tmdb_id}:{season}:{episode}"
+    pub position_secs: f64,
+    pub duration_secs: f64,
+    pub watched: bool,
+    pub updated_ts: i64,
+}
+
 pub fn format_bytes(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     const MB: f64 = KB * 1024.0;
