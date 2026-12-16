@@ -124,7 +124,10 @@ pub async fn install_addon(
         ));
     }
 
-    let manifest = validation.manifest.as_ref().unwrap();
+    let manifest = validation
+        .manifest
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("Invalid addon: missing manifest payload"))?;
     let manifest_json = serde_json::to_string(manifest).context("Failed to serialize manifest")?;
 
     let addon = TorrentAddon {
