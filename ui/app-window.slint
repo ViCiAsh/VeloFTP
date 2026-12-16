@@ -568,12 +568,12 @@ export component AppWindow inherits Window {
                         spacing: 4px;
 
                         NavButton { label: "Home"; compact: root.compact-nav; icon: @image-url("assets/icons/home.svg"); active: AppState.active-tab == 0; clicked => { Actions.switch-tab(0); } }
-                        NavButton { label: "My List"; badge: "\{AppState.watchlist-items.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/bookmark.svg"); active: AppState.active-tab == 9; clicked => { Actions.switch-tab(9); } }
+                        NavButton { label: "Library"; badge: "\{AppState.watchlist-items.length + AppState.torrent-library-items.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/bookmark.svg"); active: AppState.active-tab == 9; clicked => { Actions.switch-tab(9); } }
                         NavButton { label: "Movies"; badge: "\{AppState.movies-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/film.svg"); active: AppState.active-tab == 1; clicked => { Actions.switch-tab(1); } }
                         NavButton { label: "TV Shows"; badge: "\{AppState.shows-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/tv.svg"); active: AppState.active-tab == 2; clicked => { Actions.switch-tab(2); } }
                         NavButton { label: "Anime"; badge: "\{AppState.anime-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/anime.svg"); active: AppState.active-tab == 7; clicked => { Actions.switch-tab(7); } }
                         NavButton { label: "Docs & Others"; badge: "\{AppState.others-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/other.svg"); active: AppState.active-tab == 8; clicked => { Actions.switch-tab(8); } }
-                        NavButton { label: "Torrents"; badge: "\{AppState.torrent-library-items.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/torrent.svg"); active: AppState.active-tab == 14; clicked => { Actions.switch-tab(14); } }
+                        NavButton { label: "Torrents"; compact: root.compact-nav; icon: @image-url("assets/icons/torrent.svg"); active: AppState.active-tab == 14; clicked => { Actions.switch-tab(14); } }
                         NavButton { label: "Search"; compact: root.compact-nav; icon: @image-url("assets/icons/search.svg"); active: AppState.active-tab == 3; clicked => { Actions.switch-tab(3); } }
 
                         // 17px divider + 4px top/bottom spacing = 25px exact offset (290 + 25 = 315px)
@@ -1045,7 +1045,7 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Tab 9: My List & Custom Playlists (Virtualized)
+            // Tab 9: Library (FTP & Torrent Saved Sections + Custom Playlists)
             if AppState.active-tab == 9 : VerticalLayout {
                 vertical-stretch: 1;
                 spacing: 14px;
@@ -1053,23 +1053,70 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
-                    spacing: 10px;
+                    spacing: 12px;
 
                     HorizontalLayout {
                         spacing: 10px;
                         Text {
-                            text: "My List & Playlists";
+                            text: "Library";
                             color: Theme.text-primary;
-                            font-size: 22px;
+                            font-size: 24px;
                             font-weight: 800;
                             horizontal-stretch: 1;
                             vertical-alignment: center;
                         }
 
+                        // Source Section Switcher: FTP | Torrent
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: end;
+
+                            ChoicePill {
+                                label: "FTP (\{AppState.watchlist-items.length})";
+                                active: AppState.library-section == 0;
+                                clicked => { AppState.library-section = 0; }
+                            }
+
+                            ChoicePill {
+                                label: "Torrent (\{AppState.torrent-library-items.length})";
+                                active: AppState.library-section == 1;
+                                clicked => { AppState.library-section = 1; }
+                            }
+                        }
+                    }
+
+                    // FTP Playlists bar (only in FTP section)
+                    if AppState.library-section == 0 : HorizontalLayout {
+                        spacing: 10px;
+
+                        FlexboxLayout {
+                            horizontal-stretch: 1;
+                            spacing: 6px;
+
+                            ChoicePill {
+                                label: "Saved (\{AppState.watchlist-items.length})";
+                                active: AppState.selected-playlist-id == "";
+                                clicked => { Actions.select-playlist(""); }
+                            }
+
+                            for pl in AppState.playlists : ChoicePill {
+                                label: "\{pl.name} (\{pl.count})";
+                                active: AppState.selected-playlist-id == pl.id;
+                                clicked => { Actions.select-playlist(pl.id); }
+                            }
+
+                            if AppState.selected-playlist-id != "" : AppButton {
+                                label: "Delete Playlist";
+                                variant: "danger";
+                                btn-height: 30px;
+                                clicked => { Actions.delete-playlist(AppState.selected-playlist-id); }
+                            }
+                        }
+
                         StyledInput {
-                            width: 200px;
-                            input-height: 34px;
-                            placeholder: "New playlist name...";
+                            width: 185px;
+                            input-height: 32px;
+                            placeholder: "New playlist...";
                             text <=> root.new-playlist-name;
                             accepted(name) => {
                                 Actions.create-playlist(name);
@@ -1079,46 +1126,32 @@ export component AppWindow inherits Window {
 
                         AppButton {
                             label: "+ Playlist";
-                            variant: "primary";
-                            btn-height: 34px;
+                            variant: "secondary";
+                            btn-height: 32px;
                             clicked => {
                                 Actions.create-playlist(root.new-playlist-name);
                                 root.new-playlist-name = "";
                             }
                         }
                     }
-
-                    FlexboxLayout {
-                        spacing: 6px;
-
-                        ChoicePill {
-                            label: "Watchlist (\{AppState.watchlist-items.length})";
-                            active: AppState.selected-playlist-id == "";
-                            clicked => { Actions.select-playlist(""); }
-                        }
-
-                        for pl in AppState.playlists : ChoicePill {
-                            label: "\{pl.name} (\{pl.count})";
-                            active: AppState.selected-playlist-id == pl.id;
-                            clicked => { Actions.select-playlist(pl.id); }
-                        }
-
-                        if AppState.selected-playlist-id != "" : AppButton {
-                            label: "Delete Playlist";
-                            variant: "danger";
-                            btn-height: 30px;
-                            clicked => { Actions.delete-playlist(AppState.selected-playlist-id); }
-                        }
-                    }
                 }
 
-                VirtualizedMediaGrid {
+                // FTP Saved Grid
+                if AppState.library-section == 0 : VirtualizedMediaGrid {
                     vertical-stretch: 1;
                     side-padding: root.width < 720px ? 14px : 28px;
                     items: AppState.selected-playlist-id == "" ? AppState.watchlist-items : AppState.playlist-items;
                     empty-text: AppState.selected-playlist-id == ""
-                        ? "Your watchlist is empty. Open any movie, show, or anime and click My List to save it here."
+                        ? "No FTP shows or movies saved yet. Open any title from your servers and click Library to save it here."
                         : "This playlist is empty. Open any title and click '+ Playlist' to add it.";
+                }
+
+                // Torrent Saved Grid
+                if AppState.library-section == 1 : VirtualizedMediaGrid {
+                    vertical-stretch: 1;
+                    side-padding: root.width < 720px ? 14px : 28px;
+                    items: AppState.torrent-library-items;
+                    empty-text: "No Torrent movies, series, or anime saved yet. Open any title in Torrents and click Save to Library.";
                 }
             }
 
@@ -1401,33 +1434,6 @@ export component AppWindow inherits Window {
                             spacing: 8px;
                             alignment: end;
 
-                            ChoicePill {
-                                label: "Discover";
-                                active: AppState.torrent-section == 0 && AppState.torrent-search-query == "";
-                                clicked => {
-                                    AppState.torrent-section = 0;
-                                    if AppState.torrent-search-query != "" {
-                                        AppState.torrent-search-query = "";
-                                        Actions.torrent-search-changed("");
-                                    }
-                                    if AppState.torrent-trending-items.length == 0 {
-                                        Actions.refresh-torrent-trending();
-                                    }
-                                }
-                            }
-
-                            ChoicePill {
-                                label: "Saved (\{AppState.torrent-library-items.length})";
-                                active: AppState.torrent-section == 1 && AppState.torrent-search-query == "";
-                                clicked => {
-                                    AppState.torrent-section = 1;
-                                    if AppState.torrent-search-query != "" {
-                                        AppState.torrent-search-query = "";
-                                        Actions.torrent-search-changed("");
-                                    }
-                                }
-                            }
-
                             AppButton {
                                 label: "Play Magnet";
                                 icon: @image-url("assets/icons/torrent.svg");
@@ -1574,8 +1580,8 @@ export component AppWindow inherits Window {
                         : (AppState.torrent-search-status != "" ? AppState.torrent-search-status : "No matching movies or series found.");
                 }
 
-                // Discover (Trending This Week)
-                if AppState.torrent-search-query == "" && AppState.torrent-section == 0 : VerticalLayout {
+                // Discover (Trending / Popular)
+                if AppState.torrent-search-query == "" : VerticalLayout {
                     vertical-stretch: 1;
                     spacing: 10px;
 
@@ -1601,31 +1607,6 @@ export component AppWindow inherits Window {
                         empty-text: AppState.tmdb-api-key == ""
                             ? "Configure your TMDB API key in Settings to browse trending titles and search torrents."
                             : "Loading trending movies and series...";
-                    }
-                }
-
-                // Saved Torrent Library
-                if AppState.torrent-search-query == "" && AppState.torrent-section == 1 : VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 10px;
-
-                    HorizontalLayout {
-                        padding-left: root.width < 720px ? 14px : 28px;
-                        padding-right: root.width < 720px ? 14px : 28px;
-                        Text {
-                            text: "Saved Library (\{AppState.torrent-library-items.length})";
-                            color: Theme.text-primary;
-                            font-size: 16px;
-                            font-weight: 700;
-                            horizontal-stretch: 1;
-                        }
-                    }
-
-                    VirtualizedMediaGrid {
-                        vertical-stretch: 1;
-                        side-padding: root.width < 720px ? 14px : 28px;
-                        items: AppState.torrent-library-items;
-                        empty-text: "Your saved movies and series will appear here. Click any title in Discover or Search to save it.";
                     }
                 }
             }
