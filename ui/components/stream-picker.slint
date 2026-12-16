@@ -472,26 +472,48 @@ export component StreamPickerModal inherits Rectangle {
                 }
             }
 
-            // Loading state
+            // Loading state with rotating spinner
             if AppState.stream-picker-source-tab == 1 && AppState.stream-picker-loading : Rectangle {
                 vertical-stretch: 1;
 
                 VerticalLayout {
                     alignment: center;
-                    spacing: 8px;
+                    spacing: 14px;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 56px;
+                            height: 56px;
+                            border-radius: 28px;
+                            background: Theme.accent-soft;
+                            border-width: 2px;
+                            border-color: Theme.accent;
+
+                            Image {
+                                source: @image-url("../assets/icons/sync.svg");
+                                width: 28px;
+                                height: 28px;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                colorize: Theme.accent;
+                                transform-rotation: Theme.reduced-motion ? 0deg : (Math.mod(animation-tick() / 1ms, 1000) * 0.36deg);
+                            }
+                        }
+                    }
 
                     Text {
-                        text: "Searching addons for streams...";
+                        text: "Fetching streams from addons...";
                         color: Theme.text-primary;
-                        font-size: 15px;
-                        font-weight: 600;
+                        font-size: 16px;
+                        font-weight: 700;
                         horizontal-alignment: center;
                     }
 
                     Text {
-                        text: "Checking all enabled plugins concurrently";
+                        text: "Querying all enabled Stremio plugins concurrently";
                         color: Theme.text-muted;
-                        font-size: 12.5px;
+                        font-size: 13px;
                         horizontal-alignment: center;
                     }
                 }

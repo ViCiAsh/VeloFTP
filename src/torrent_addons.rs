@@ -200,12 +200,18 @@ pub fn get_addon_config_url(manifest_url: &str) -> Result<String> {
     let normalized = normalize_url(manifest_url)?;
     let url_str = normalized.as_str();
 
-    if let Some(idx) = url_str.find("/manifest.json") {
-        Ok(url_str[..idx].to_string())
+    let base = if let Some(idx) = url_str.find("/manifest.json") {
+        &url_str[..idx]
     } else if let Some(idx) = url_str.find("/manifest") {
-        Ok(url_str[..idx].to_string())
+        &url_str[..idx]
     } else {
-        Ok(url_str.trim_end_matches('/').to_string())
+        url_str.trim_end_matches('/')
+    };
+    let trimmed = base.trim_end_matches('/');
+    if trimmed.ends_with("/configure") {
+        Ok(trimmed.to_string())
+    } else {
+        Ok(format!("{trimmed}/configure"))
     }
 }
 
@@ -360,17 +366,17 @@ mod tests {
     fn test_get_addon_config_url() {
         assert_eq!(
             get_addon_config_url("https://example.com/manifest.json").unwrap(),
-            "https://example.com"
+            "https://example.com/configure"
         );
 
         assert_eq!(
             get_addon_config_url("https://example.com/addon/manifest.json").unwrap(),
-            "https://example.com/addon"
+            "https://example.com/addon/configure"
         );
 
         assert_eq!(
             get_addon_config_url("stremio://example.com/manifest.json").unwrap(),
-            "https://example.com"
+            "https://example.com/configure"
         );
     }
 }

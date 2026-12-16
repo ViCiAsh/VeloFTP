@@ -218,21 +218,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         // Populate Addon list
         {
-            let addons = storage.list_torrent_addons().unwrap_or_default();
-            let addon_items: Vec<AddonItemData> = addons.into_iter().map(|a| {
-                let manifest = crate::stremio::Manifest::parse(&a.manifest_json).unwrap_or_default();
-                AddonItemData {
-                    id: a.id.into(),
-                    name: manifest.name.into(),
-                    url: a.manifest_url.into(),
-                    enabled: a.enabled,
-                    installed: chrono::DateTime::from_timestamp(a.installed_ts, 0).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default().into(),
-                }
-            }).collect();
+            let addon_items = build_addon_items(&storage);
             state.set_addon_list(ModelRc::new(VecModel::from(addon_items)));
         }
         // Quietly check GitHub Releases for a newer version in the background
         spawn_update_check(ui.as_weak(), rt.clone(), false);
+        // Check Currently Watching shows for newly aired episodes (Windows + in-app notification)
+        spawn_currently_watching_release_checker(ui.as_weak(), storage.clone(), rt.clone());
 
         let ui_w_init = ui.as_weak();
         let configured_p = settings.player_path.clone();
@@ -627,13 +619,34 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let rt_c = rt.clone();
+        let health_c = server_health.clone();
         actions.on_search_changed(move |query| {
-            update_search_results_async(
-                ui_weak.clone(),
-                storage_c.clone(),
-                query.to_string(),
-                rt_c.clone(),
-            );
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let active_tab = ui.global::<AppState>().get_active_tab();
+            match active_tab {
+                9 => {
+                    // Filter Library (Saved + Currently Watching) in-place
+                    refresh_library_views(&ui, &storage_c);
+                }
+                1 | 2 | 7 | 8 => {
+                    // Filter Movies / TV Shows / Anime / Docs & Others in-place
+                    refresh_ui_models_async(
+                        ui_weak.clone(),
+                        storage_c.clone(),
+                        health_c.clone(),
+                        rt_c.clone(),
+                    );
+                }
+                _ => {
+                    // Search tab = TMDB Internet Search
+                    update_search_results_async(
+                        ui_weak.clone(),
+                        storage_c.clone(),
+                        query.to_string(),
+                        rt_c.clone(),
+                    );
+                }
+            }
         });
     }
 
@@ -1134,6 +1147,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         let storage_c = storage.clone();
         actions.on_toggle_torrent_movie_watched(move |tmdb_id| {
             let Some(ui) = ui_weak.upgrade() else { return };
+            let cur_detail = ui.global::<AppState>().get_torrent_detail();
+            if !cur_detail.is_series && cur_detail.tmdb_id == tmdb_id && cur_detail.is_unreleased {
+                ui.global::<AppState>()
+                    .set_status_banner("Cannot mark an unreleased movie as watched".into());
+                return;
+            }
             let key = format!("movie:{tmdb_id}");
             let cur = storage_c
                 .get_torrent_progress(&key)
@@ -1180,6 +1199,23 @@ fn main() -> Result<(), Box<dyn Error>> {
         let storage_c = storage.clone();
         actions.on_toggle_torrent_episode_watched(move |tmdb_id, season, episode| {
             let Some(ui) = ui_weak.upgrade() else { return };
+            // Block marking unreleased episodes as watched
+            {
+                let d = ui.global::<AppState>().get_torrent_detail();
+                if d.is_series && d.tmdb_id == tmdb_id {
+                    let eps = d.episodes.clone();
+                    for i in 0..eps.row_count() {
+                        if let Some(e) = eps.row_data(i) {
+                            if e.season == season && e.episode == episode && e.is_unreleased {
+                                ui.global::<AppState>().set_status_banner(
+                                    "Cannot mark an unreleased episode as watched".into(),
+                                );
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
             let pkey = format!("tv:{tmdb_id}:{season}:{episode}");
             let existing = storage_c.get_torrent_progress(&pkey).ok().flatten();
             let next = !existing.as_ref().map(|p| p.watched).unwrap_or(false);
@@ -1257,10 +1293,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                 updated_ts: ts,
             });
 
-            // Mark all episodes in saved library snapshot (across all seasons)
+            // Mark all released episodes in saved library snapshot (across all seasons)
             if let Ok(Some(entry)) = storage_c.get_torrent_library_entry(&lib_key) {
                 for s in &entry.seasons {
                     for ep in &s.episodes {
+                        if watched && is_date_unreleased(ep.air_date.as_deref()) {
+                            continue;
+                        }
                         let pkey = format!("tv:{tmdb_id}:{}:{}", ep.season_number, ep.episode_number);
                         let _ = storage_c.upsert_torrent_progress(&crate::models::TorrentProgress {
                             key: pkey,
@@ -1293,6 +1332,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let mut updated = Vec::with_capacity(eps.row_count());
                 for i in 0..eps.row_count() {
                     if let Some(mut e) = eps.row_data(i) {
+                        if watched && e.is_unreleased {
+                            updated.push(e);
+                            continue;
+                        }
                         let pkey = format!("tv:{tmdb_id}:{}:{}", e.season, e.episode);
                         let _ = storage_c.upsert_torrent_progress(&crate::models::TorrentProgress {
                             key: pkey,
@@ -1351,7 +1394,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let mut updated = Vec::with_capacity(eps.row_count());
                 for i in 0..eps.row_count() {
                     if let Some(mut e) = eps.row_data(i) {
-                        if e.season == season && e.episode >= lo && e.episode <= hi {
+                        if !e.is_unreleased
+                            && e.season == season
+                            && e.episode >= lo
+                            && e.episode <= hi
+                        {
                             let pkey = format!("tv:{tmdb_id}:{}:{}", e.season, e.episode);
                             let _ = storage_c.upsert_torrent_progress(
                                 &crate::models::TorrentProgress {
@@ -2667,20 +2714,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                     if let Some(ui) = ui_weak_bg.upgrade() {
                         match result {
                             Ok((addon, _validation)) => {
+                                set_addon_status(&addon.id, "online", "Installed & ready");
                                 ui.global::<AppState>().set_addon_install_status(format!("Installed: {}", addon.id).into());
                                 ui.global::<AppState>().set_addon_install_loading(false);
-                                // Refresh addon list
-                                let addons = storage_bg.list_torrent_addons().unwrap_or_default();
-                                let addon_items: Vec<AddonItemData> = addons.into_iter().map(|a| {
-                                    let manifest = crate::stremio::Manifest::parse(&a.manifest_json).unwrap_or_default();
-                                    AddonItemData {
-                                        id: a.id.into(),
-                                        name: manifest.name.into(),
-                                        url: a.manifest_url.into(),
-                                        enabled: a.enabled,
-                                        installed: chrono::DateTime::from_timestamp(a.installed_ts, 0).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default().into(),
-                                    }
-                                }).collect();
+                                ui.global::<AppState>().set_status_banner(format!("✓ Plugin installed: {}", addon.id).into());
+                                let addon_items = build_addon_items(&storage_bg);
                                 ui.global::<AppState>().set_addon_list(ModelRc::new(VecModel::from(addon_items)));
                             }
                             Err(e) => {
@@ -2701,19 +2739,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         actions.on_remove_addon(move |addon_id| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let _ = crate::torrent_addons::remove_addon(std::sync::Arc::new(storage_c.clone()), &addon_id);
-
-            // Refresh addon list
-            let addons = storage_c.list_torrent_addons().unwrap_or_default();
-            let addon_items: Vec<AddonItemData> = addons.into_iter().map(|a| {
-                let manifest = crate::stremio::Manifest::parse(&a.manifest_json).unwrap_or_default();
-                AddonItemData {
-                    id: a.id.into(),
-                    name: manifest.name.into(),
-                    url: a.manifest_url.into(),
-                    enabled: a.enabled,
-                    installed: chrono::DateTime::from_timestamp(a.installed_ts, 0).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default().into(),
-                }
-            }).collect();
+            let addon_items = build_addon_items(&storage_c);
             ui.global::<AppState>().set_addon_list(ModelRc::new(VecModel::from(addon_items)));
         });
     }
@@ -2730,79 +2756,132 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let _ = crate::torrent_addons::set_addon_enabled(std::sync::Arc::new(storage_c.clone()), &addon_id, new_enabled);
             }
 
-            // Refresh addon list
-            let addons = storage_c.list_torrent_addons().unwrap_or_default();
-            let addon_items: Vec<AddonItemData> = addons.into_iter().map(|a| {
-                let manifest = crate::stremio::Manifest::parse(&a.manifest_json).unwrap_or_default();
-                AddonItemData {
-                    id: a.id.into(),
-                    name: manifest.name.into(),
-                    url: a.manifest_url.into(),
-                    enabled: a.enabled,
-                    installed: chrono::DateTime::from_timestamp(a.installed_ts, 0).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default().into(),
-                }
-            }).collect();
+            let addon_items = build_addon_items(&storage_c);
             ui.global::<AppState>().set_addon_list(ModelRc::new(VecModel::from(addon_items)));
         });
     }
 
-    // Addon Health Test
+    // Addon Health Test (single)
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let rt_c = rt.clone();
         actions.on_test_addon(move |addon_id| {
             let Some(ui) = ui_weak.upgrade() else { return };
+            let id_str = addon_id.to_string();
+            set_addon_status(&id_str, "checking", "Checking connection...");
+            ui.global::<AppState>()
+                .set_addon_list(ModelRc::new(VecModel::from(build_addon_items(&storage_c))));
             ui.global::<AppState>()
                 .set_status_banner("Testing plugin connection...".into());
+            spawn_test_single_addon(ui_weak.clone(), storage_c.clone(), id_str, rt_c.clone());
+        });
+    }
+
+    // Addon Health Test All
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_test_all_addons(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let addons = storage_c.list_torrent_addons().unwrap_or_default();
+            let enabled_ids: Vec<String> = addons
+                .into_iter()
+                .filter(|a| a.enabled)
+                .map(|a| a.id)
+                .collect();
+            if enabled_ids.is_empty() {
+                ui.global::<AppState>()
+                    .set_status_banner("No enabled plugins to test".into());
+                return;
+            }
+            for id in &enabled_ids {
+                set_addon_status(id, "checking", "Checking connection...");
+            }
+            ui.global::<AppState>()
+                .set_addon_list(ModelRc::new(VecModel::from(build_addon_items(&storage_c))));
+            ui.global::<AppState>()
+                .set_status_banner(format!("Testing {} enabled plugins...", enabled_ids.len()).into());
+            for id in enabled_ids {
+                spawn_test_single_addon(ui_weak.clone(), storage_c.clone(), id, rt_c.clone());
+            }
+        });
+    }
+
+    // Addon Open Config (Opens /configure in browser + pre-fills Add Plugin modal for easy update)
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_open_addon_config(move |addon_id| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if let Ok(Some(addon)) = storage_c.get_torrent_addon(&addon_id) {
+                let config_url = crate::torrent_addons::get_addon_config_url(&addon.manifest_url)
+                    .unwrap_or_else(|_| addon.manifest_url.clone());
+                if !config_url.is_empty() {
+                    let _ = open::that(&config_url);
+                    let st = ui.global::<AppState>();
+                    st.set_addon_install_url(addon.manifest_url.clone().into());
+                    st.set_addon_install_status(
+                        "Opened addon configurator in your browser. After configuring, paste the new manifest URL here and click Install.".into(),
+                    );
+                    st.set_addon_install_loading(false);
+                    st.set_addon_install_open(true);
+                    st.set_status_banner(format!("Opened configurator: {config_url}").into());
+                }
+            }
+        });
+    }
+
+    // Browse Downloads Folder (native OS folder picker)
+    {
+        let ui_weak = ui.as_weak();
+        let rt_c = rt.clone();
+        actions.on_browse_download_dir(move || {
             let ui_w = ui_weak.clone();
-            let storage_bg = storage_c.clone();
-            let id_str = addon_id.to_string();
-            rt_c.spawn(async move {
-                let Ok(client) = reqwest::Client::builder()
-                    .timeout(Duration::from_secs(12))
-                    .build()
-                else {
-                    return;
-                };
-                let msg = match crate::torrent_addons::test_addon(
-                    std::sync::Arc::new(storage_bg),
-                    &id_str,
-                    &client,
-                )
-                .await
-                {
-                    Ok(res) if res.valid => {
-                        if let Some(m) = res.manifest {
-                            format!("✓ {} v{} is online and ready", m.name, m.version)
-                        } else {
-                            "✓ Plugin is online".to_string()
+            let current_dir = ui_weak
+                .upgrade()
+                .map(|ui| ui.global::<AppState>().get_download_dir().to_string())
+                .unwrap_or_default();
+            rt_c.spawn_blocking(move || {
+                let mut dialog = rfd::FileDialog::new().set_title("Select Downloads Folder");
+                if !current_dir.trim().is_empty() {
+                    let p = PathBuf::from(&current_dir);
+                    if p.exists() {
+                        dialog = dialog.set_directory(p);
+                    }
+                }
+                if let Some(folder) = dialog.pick_folder() {
+                    let path_str = folder.to_string_lossy().to_string();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_w.upgrade() {
+                            ui.global::<AppState>().set_download_dir(path_str.into());
+                            ui.global::<Actions>().invoke_save_all_settings();
                         }
-                    }
-                    Ok(res) => format!(
-                        "✗ Plugin invalid: {}",
-                        res.error.unwrap_or_else(|| "Unknown error".to_string())
-                    ),
-                    Err(e) => format!("✗ Plugin unreachable: {e}"),
-                };
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = ui_w.upgrade() {
-                        ui.global::<AppState>().set_status_banner(msg.into());
-                    }
-                });
+                    });
+                }
             });
         });
     }
 
-    // Addon Open Config (Open Configure)
+    // Dismiss / Open New Episode Release Notification Banner
     {
-        let _ui_weak = ui.as_weak();
-        let storage_c = storage.clone();
-        actions.on_open_addon_config(move |addon_id| {
-            if let Ok(Some(addon)) = storage_c.get_torrent_addon(&addon_id) {
-                let config_url = crate::torrent_addons::get_addon_config_url(&addon.manifest_url).unwrap_or_default();
-                if !config_url.is_empty() {
-                    let _ = open::that(&config_url);
+        let ui_weak = ui.as_weak();
+        actions.on_dismiss_release_notif(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.global::<AppState>().set_release_notif_open(false);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        actions.on_open_release_notif(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let st = ui.global::<AppState>();
+                let action_key = st.get_release_notif_action_key();
+                st.set_release_notif_open(false);
+                if !action_key.is_empty() {
+                    ui.global::<Actions>().invoke_play_media(action_key);
                 }
             }
         });
@@ -2832,6 +2911,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             detail.episodes = ModelRc::new(VecModel::from(Vec::<TorrentEpisodeData>::new()));
             detail.imdb_id = "".into();
             detail.in_library = false;
+            detail.is_unreleased = false;
             detail.in_currently_watching = storage_c
                 .list_watched()
                 .map(|w| w.contains(&format!("cw:torrent:{key}")))
@@ -2899,6 +2979,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                                             (frac, p.watched)
                                         })
                                         .unwrap_or((0.0, false));
+                                    let is_unreleased =
+                                        is_date_unreleased(ep.air_date.as_deref());
                                     TorrentEpisodeData {
                                         season: ep.season_number as i32,
                                         episode: ep.episode_number as i32,
@@ -2906,7 +2988,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                                         overview: ep.overview.clone().into(),
                                         air_date: ep.air_date.clone().unwrap_or_default().into(),
                                         progress,
-                                        watched,
+                                        watched: if is_unreleased { false } else { watched },
+                                        is_unreleased,
                                     }
                                 })
                                 .collect()
@@ -3058,6 +3141,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             detail.meta_line = meta.into();
                             detail.overview = det.overview.into();
                             detail.imdb_id = imdb_id.into();
+                            detail.is_unreleased = is_date_unreleased(det.release_date.as_deref());
                             detail.poster = poster;
                             detail.has_poster = has_poster;
                             detail.backdrop = backdrop;
@@ -3245,6 +3329,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     (frac, p.watched)
                                 })
                                 .unwrap_or((0.0, false));
+                            let is_unreleased = is_date_unreleased(ep.air_date.as_deref());
                             TorrentEpisodeData {
                                 season: ep.season_number as i32,
                                 episode: ep.episode_number as i32,
@@ -3252,7 +3337,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 overview: ep.overview.clone().into(),
                                 air_date: ep.air_date.clone().unwrap_or_default().into(),
                                 progress,
-                                watched,
+                                watched: if is_unreleased { false } else { watched },
+                                is_unreleased,
                             }
                         })
                         .collect();
@@ -9812,6 +9898,8 @@ fn apply_computed_ui_snapshot(
     state.set_watchlist_items(to_model(PosterModelSlot::Watchlist, snap.watchlist_cards));
     let source_filter = state.get_source_filter().to_string();
     let unwatched_only = state.get_unwatched_only();
+    let active_tab = state.get_active_tab();
+    let tab_query = state.get_search_query().trim().to_lowercase();
     let discover_snap = DISCOVER_CACHE
         .get()
         .map(|m| m.lock().unwrap_or_else(|e| e.into_inner()).clone())
@@ -9822,34 +9910,55 @@ fn apply_computed_ui_snapshot(
     let anime_model = to_model(PosterModelSlot::Anime, snap.anime);
     let others_model = to_model(PosterModelSlot::Others, snap.others);
 
-    state.set_movies_list(apply_unified_catalog_merge(
+    let merged_movies = apply_unified_catalog_merge(
         movies_model,
         &discover_snap.movies,
         storage,
         &source_filter,
         unwatched_only,
         false,
-    ));
-    state.set_shows_list(apply_unified_catalog_merge(
+    );
+    let merged_shows = apply_unified_catalog_merge(
         shows_model,
         &discover_snap.shows,
         storage,
         &source_filter,
         unwatched_only,
         false,
-    ));
-    state.set_anime_list(apply_unified_catalog_merge(
+    );
+    let merged_anime = apply_unified_catalog_merge(
         anime_model,
         &discover_snap.anime,
         storage,
         &source_filter,
         unwatched_only,
         true,
-    ));
-    state.set_others_list(if source_filter == "Torrent" {
+    );
+    let merged_others = if source_filter == "Torrent" {
         ModelRc::new(VecModel::from(Vec::<MediaCardData>::new()))
     } else {
         others_model
+    };
+
+    state.set_movies_list(if active_tab == 1 && !tab_query.is_empty() {
+        filter_card_model_by_query(merged_movies, &tab_query)
+    } else {
+        merged_movies
+    });
+    state.set_shows_list(if active_tab == 2 && !tab_query.is_empty() {
+        filter_card_model_by_query(merged_shows, &tab_query)
+    } else {
+        merged_shows
+    });
+    state.set_anime_list(if active_tab == 7 && !tab_query.is_empty() {
+        filter_card_model_by_query(merged_anime, &tab_query)
+    } else {
+        merged_anime
+    });
+    state.set_others_list(if active_tab == 8 && !tab_query.is_empty() {
+        filter_card_model_by_query(merged_others, &tab_query)
+    } else {
+        merged_others
     });
     refresh_library_views(ui, storage);
 
@@ -10121,6 +10230,21 @@ fn fetch_unified_discover_catalog_async(
     });
 }
 
+fn filter_card_model_by_query(model: ModelRc<MediaCardData>, q: &str) -> ModelRc<MediaCardData> {
+    let mut out = Vec::new();
+    for i in 0..model.row_count() {
+        if let Some(c) = model.row_data(i) {
+            if c.title.to_lowercase().contains(q)
+                || c.subtitle.to_lowercase().contains(q)
+                || c.server_name.to_lowercase().contains(q)
+            {
+                out.push(c);
+            }
+        }
+    }
+    ModelRc::new(VecModel::from(out))
+}
+
 fn update_search_results_async(
     ui_weak: Weak<AppWindow>,
     storage: Storage,
@@ -10129,13 +10253,12 @@ fn update_search_results_async(
 ) {
     let my_epoch = SEARCH_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
     let q_raw = query.trim().to_string();
-    let q = q_raw.to_lowercase();
-    let source_filter = ui_weak
+    let search_type_idx = ui_weak
         .upgrade()
-        .map(|ui| ui.global::<AppState>().get_source_filter().to_string())
-        .unwrap_or_else(|| "All".to_string());
+        .map(|ui| ui.global::<AppState>().get_search_tmdb_type())
+        .unwrap_or(0);
 
-    if q.is_empty() {
+    if q_raw.is_empty() {
         if let Some(ui) = ui_weak.upgrade() {
             ui.global::<AppState>()
                 .set_search_results(ModelRc::new(VecModel::from(Vec::<MediaCardData>::new())));
@@ -10143,96 +10266,65 @@ fn update_search_results_async(
         return;
     }
 
+    let search_type = match search_type_idx {
+        1 => tmdb::TmdbSearchType::Movies,
+        2 => tmdb::TmdbSearchType::Series,
+        3 => tmdb::TmdbSearchType::Anime,
+        _ => tmdb::TmdbSearchType::All,
+    };
+    let is_anime = search_type_idx == 3;
+
     rt.spawn(async move {
-        // Debounce rapid keystrokes so typing never piles up DB/TMDB scans
-        tokio::time::sleep(Duration::from_millis(160)).await;
+        tokio::time::sleep(Duration::from_millis(180)).await;
         if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
             return;
         }
 
-        let storage_ftp = storage.clone();
-        let q_ftp = q.clone();
-        let want_ftp = source_filter != "Torrent";
-        let want_torrent = source_filter != "FTP";
-
-        let ftp_fut = async move {
-            if !want_ftp {
-                return Some(Vec::<CardBlueprint>::new());
-            }
-            tokio::task::spawn_blocking(move || {
-                let items = storage_ftp.list_media().unwrap_or_default();
-                if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
-                    return None;
-                }
-                let tmdb_map = build_tmdb_map(&storage_ftp);
-                let watched = storage_ftp.list_watched().unwrap_or_default();
-                let matching: Vec<&MediaItem> = items
-                    .iter()
-                    .filter(|i| {
-                        i.title.to_lowercase().contains(&q_ftp)
-                            || i.file_name.to_lowercase().contains(&q_ftp)
-                            || i.server_name.to_lowercase().contains(&q_ftp)
-                    })
-                    .collect();
-                let mut bps = build_category_blueprints(&matching, &tmdb_map, &watched, "Title A-Z");
-                bps.truncate(150);
-                Some(bps)
-            })
-            .await
+        let api_key = storage
+            .get_settings()
             .ok()
-            .flatten()
-        };
+            .map(|s| s.tmdb_api_key)
+            .unwrap_or_default();
+        if api_key.trim().is_empty() {
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.global::<AppState>()
+                        .set_status_banner("Configure a TMDB API key in Settings → Accounts & API to use Internet Search".into());
+                }
+            });
+            return;
+        }
 
-        let storage_tmdb = storage.clone();
-        let q_tmdb = q_raw.clone();
-        let tmdb_fut = async move {
-            if !want_torrent {
-                return Vec::<tmdb::TmdbSearchResult>::new();
-            }
-            let api_key = storage_tmdb
-                .get_settings()
-                .ok()
-                .map(|s| s.tmdb_api_key)
-                .unwrap_or_default();
-            if api_key.trim().is_empty() {
-                return Vec::new();
-            }
-            let page = tmdb::search_tmdb_paginated(
-                &api_key,
-                &q_tmdb,
-                tmdb::TmdbSearchType::All,
-                1,
-            )
+        let page = tmdb::search_tmdb_paginated(&api_key, &q_raw, search_type, 1)
             .await
             .ok();
-            let results = page.map(|p| p.results).unwrap_or_default();
-            if !results.is_empty() {
-                if let Ok(client) = reqwest::Client::builder()
-                    .timeout(Duration::from_secs(10))
-                    .build()
-                {
-                    let posters_dir = storage_tmdb.posters_dir();
-                    for r in results.iter().take(20) {
-                        if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
-                            break;
-                        }
-                        if let Some(ref p) = r.poster_path {
-                            if cached_tmdb_local_path(&posters_dir, "w342", Some(p)).is_none() {
-                                let _ =
-                                    tmdb::cache_tmdb_image(&client, &posters_dir, "w342", p).await;
-                            }
+        if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+            return;
+        }
+        let tmdb_results = page.map(|p| p.results).unwrap_or_default();
+        let posters_dir = storage.posters_dir();
+
+        if !tmdb_results.is_empty() {
+            if let Ok(client) = reqwest::Client::builder()
+                .timeout(Duration::from_secs(10))
+                .build()
+            {
+                for r in tmdb_results.iter().take(24) {
+                    if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                        break;
+                    }
+                    if let Some(ref p) = r.poster_path {
+                        if cached_tmdb_local_path(&posters_dir, "w342", Some(p)).is_none() {
+                            let _ = tmdb::cache_tmdb_image(&client, &posters_dir, "w342", p).await;
                         }
                     }
                 }
             }
-            results
-        };
+        }
 
-        let (ftp_opt, tmdb_results) = tokio::join!(ftp_fut, tmdb_fut);
         if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
             return;
         }
-        let bps = ftp_opt.unwrap_or_default();
         let watched_keys: HashSet<String> = storage
             .list_torrent_progress()
             .unwrap_or_default()
@@ -10240,30 +10332,16 @@ fn update_search_results_async(
             .filter(|p| p.watched)
             .map(|p| p.key)
             .collect();
-        let posters_dir = storage.posters_dir();
 
         let _ = slint::invoke_from_event_loop(move || {
             if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
                 return;
             }
             if let Some(ui) = ui_weak.upgrade() {
-                let mut cards: Vec<MediaCardData> =
-                    bps.into_iter().map(|b| b.into_media_card()).collect();
-                let mut seen_titles: HashSet<String> = cards
+                let cards: Vec<MediaCardData> = tmdb_results
                     .iter()
-                    .map(|c| c.title.trim().to_lowercase())
+                    .map(|r| tmdb_search_result_to_card(r, &posters_dir, &watched_keys, is_anime))
                     .collect();
-                for r in &tmdb_results {
-                    let norm = r.title.trim().to_lowercase();
-                    if seen_titles.insert(norm) {
-                        cards.push(tmdb_search_result_to_card(
-                            r,
-                            &posters_dir,
-                            &watched_keys,
-                            false,
-                        ));
-                    }
-                }
                 ui.global::<AppState>()
                     .set_search_results(ModelRc::new(VecModel::from(cards)));
             }
@@ -10484,6 +10562,16 @@ fn find_matching_ftp_streams(
     matches
 }
 
+fn is_date_unreleased(date_opt: Option<&str>) -> bool {
+    let Some(raw) = date_opt.map(|s| s.trim()).filter(|s| s.len() >= 10) else {
+        return false;
+    };
+    let Ok(parsed) = chrono::NaiveDate::parse_from_str(&raw[..10], "%Y-%m-%d") else {
+        return false;
+    };
+    parsed > chrono::Local::now().date_naive()
+}
+
 fn recompute_torrent_show_watched(
     storage: &Storage,
     tmdb_id: u64,
@@ -10515,7 +10603,12 @@ fn recompute_torrent_show_watched(
             e.seasons
                 .iter()
                 .filter(|s| s.season_number > 0)
-                .map(|s| s.episodes.len())
+                .map(|s| {
+                    s.episodes
+                        .iter()
+                        .filter(|ep| !is_date_unreleased(ep.air_date.as_deref()))
+                        .count()
+                })
                 .sum::<usize>()
         })
         .unwrap_or(0);
@@ -10684,6 +10777,12 @@ fn refresh_library_views(ui: &AppWindow, storage: &Storage) {
     let state = ui.global::<AppState>();
     let sort_mode = state.get_library_sort().to_string();
     let category = state.get_library_category().to_string();
+    let active_tab = state.get_active_tab();
+    let lib_query = if active_tab == 9 {
+        state.get_search_query().trim().to_lowercase()
+    } else {
+        String::new()
+    };
 
     // 1. Unified Saved Library: FTP watchlist items + Torrent library items
     let mut ftp_cards: Vec<MediaCardData> = Vec::new();
@@ -10699,6 +10798,12 @@ fn refresh_library_views(ui: &AppWindow, storage: &Storage) {
         .iter()
         .chain(torrent_cards.iter())
         .filter(|c| matches_library_category(c, &category))
+        .filter(|c| {
+            lib_query.is_empty()
+                || c.title.to_lowercase().contains(&lib_query)
+                || c.subtitle.to_lowercase().contains(&lib_query)
+                || c.server_name.to_lowercase().contains(&lib_query)
+        })
         .cloned()
         .collect();
     sort_library_cards(&mut combined, &sort_mode);
@@ -10734,7 +10839,11 @@ fn refresh_library_views(ui: &AppWindow, storage: &Storage) {
         }
         for key in cw_keys {
             if let Some(card) = by_id.get(&key) {
-                if matches_library_category(card, &category) {
+                if matches_library_category(card, &category)
+                    && (lib_query.is_empty()
+                        || card.title.to_lowercase().contains(&lib_query)
+                        || card.subtitle.to_lowercase().contains(&lib_query))
+                {
                     cw_cards.push(card.clone());
                 }
             }
@@ -10742,6 +10851,248 @@ fn refresh_library_views(ui: &AppWindow, storage: &Storage) {
         sort_library_cards(&mut cw_cards, &sort_mode);
     }
     state.set_currently_watching_items(ModelRc::new(VecModel::from(cw_cards)));
+}
+
+static ADDON_STATUSES: std::sync::OnceLock<Mutex<HashMap<String, (String, String)>>> =
+    std::sync::OnceLock::new();
+
+fn set_addon_status(addon_id: &str, status: &str, text: &str) {
+    let map = ADDON_STATUSES.get_or_init(|| Mutex::new(HashMap::new()));
+    map.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(addon_id.to_string(), (status.to_string(), text.to_string()));
+}
+
+fn build_addon_items(storage: &Storage) -> Vec<AddonItemData> {
+    let statuses = ADDON_STATUSES
+        .get()
+        .map(|m| m.lock().unwrap_or_else(|e| e.into_inner()).clone())
+        .unwrap_or_default();
+    let addons = storage.list_torrent_addons().unwrap_or_default();
+    addons
+        .into_iter()
+        .map(|a| {
+            let manifest = crate::stremio::Manifest::parse(&a.manifest_json).unwrap_or_default();
+            let (status, status_text) = if !a.enabled {
+                ("disabled".to_string(), "Disabled".to_string())
+            } else if let Some((st, txt)) = statuses.get(&a.id) {
+                (st.clone(), txt.clone())
+            } else {
+                ("unknown".to_string(), String::new())
+            };
+            AddonItemData {
+                id: a.id.into(),
+                name: manifest.name.into(),
+                description: manifest.description.unwrap_or_default().into(),
+                version: manifest.version.into(),
+                url: a.manifest_url.into(),
+                enabled: a.enabled,
+                installed: chrono::DateTime::from_timestamp(a.installed_ts, 0)
+                    .map(|d| d.format("%Y-%m-%d").to_string())
+                    .unwrap_or_default()
+                    .into(),
+                status: status.into(),
+                status_text: status_text.into(),
+            }
+        })
+        .collect()
+}
+
+fn spawn_test_single_addon(
+    ui_weak: Weak<AppWindow>,
+    storage: Storage,
+    id_str: String,
+    rt: Arc<tokio::runtime::Runtime>,
+) {
+    rt.spawn(async move {
+        let Ok(client) = reqwest::Client::builder()
+            .timeout(Duration::from_secs(12))
+            .build()
+        else {
+            return;
+        };
+        let (status, detail_txt, banner) = match crate::torrent_addons::test_addon(
+            std::sync::Arc::new(storage.clone()),
+            &id_str,
+            &client,
+        )
+        .await
+        {
+            Ok(res) if res.valid => {
+                if let Some(m) = res.manifest {
+                    (
+                        "online".to_string(),
+                        format!("Online · v{}", m.version),
+                        format!("✓ {} v{} is online and ready", m.name, m.version),
+                    )
+                } else {
+                    (
+                        "online".to_string(),
+                        "Online".to_string(),
+                        "✓ Plugin is online".to_string(),
+                    )
+                }
+            }
+            Ok(res) => {
+                let err = res.error.unwrap_or_else(|| "Invalid manifest".to_string());
+                (
+                    "offline".to_string(),
+                    err.clone(),
+                    format!("✗ Plugin error: {err}"),
+                )
+            }
+            Err(e) => (
+                "offline".to_string(),
+                format!("Unreachable: {e}"),
+                format!("✗ Plugin unreachable: {e}"),
+            ),
+        };
+        set_addon_status(&id_str, &status, &detail_txt);
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.global::<AppState>()
+                    .set_addon_list(ModelRc::new(VecModel::from(build_addon_items(&storage))));
+                ui.global::<AppState>().set_status_banner(banner.into());
+            }
+        });
+    });
+}
+
+#[cfg(target_os = "windows")]
+fn send_windows_desktop_notification(title: &str, body: &str) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let esc = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+            .replace('\'', "''")
+    };
+    let t = esc(title);
+    let b = esc(body);
+    let script = format!(
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; \
+         [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null; \
+         $xml = New-Object Windows.Data.Xml.Dom.XmlDocument; \
+         $xml.LoadXml('<toast><visual><binding template=\"ToastText02\"><text id=\"1\">{t}</text><text id=\"2\">{b}</text></binding></visual></toast>'); \
+         $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); \
+         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('VeloFTP').Show($toast)"
+    );
+    let _ = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+}
+
+#[cfg(not(target_os = "windows"))]
+fn send_windows_desktop_notification(_title: &str, _body: &str) {}
+
+fn spawn_currently_watching_release_checker(
+    ui_weak: Weak<AppWindow>,
+    storage: Storage,
+    rt: Arc<tokio::runtime::Runtime>,
+) {
+    rt.spawn(async move {
+        // Initial delay so startup stays snappy, then check every 30 minutes
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        loop {
+            let api_key = storage
+                .get_settings()
+                .ok()
+                .map(|s| s.tmdb_api_key)
+                .unwrap_or_default();
+            if !api_key.trim().is_empty() {
+                let watched_set = storage.list_watched().unwrap_or_default();
+                let mut cw_tv_ids: Vec<u64> = Vec::new();
+                for k in &watched_set {
+                    if let Some(rest) = k.strip_prefix("cw:torrent:tv:") {
+                        if let Ok(id) = rest.parse::<u64>() {
+                            cw_tv_ids.push(id);
+                        }
+                    } else if let Some(ftp_key) = k.strip_prefix("cw:") {
+                        if let Ok(Some(meta)) = storage.get_tmdb(ftp_key) {
+                            if meta.media_type == "tv" && meta.tmdb_id > 0 {
+                                cw_tv_ids.push(meta.tmdb_id);
+                            }
+                        }
+                    }
+                }
+                cw_tv_ids.sort();
+                cw_tv_ids.dedup();
+
+                let today = chrono::Local::now().date_naive();
+                for tmdb_id in cw_tv_ids {
+                    let Ok(det) = tmdb::get_series_details(&api_key, tmdb_id).await else {
+                        continue;
+                    };
+                    let Some(ep) = det.last_episode_to_air else {
+                        continue;
+                    };
+                    if ep.season_number == 0 || ep.episode_number == 0 {
+                        continue;
+                    }
+                    let Some(air_str) = ep.air_date.as_deref().filter(|s| s.len() >= 10) else {
+                        continue;
+                    };
+                    let Ok(air_date) = chrono::NaiveDate::parse_from_str(&air_str[..10], "%Y-%m-%d")
+                    else {
+                        continue;
+                    };
+                    let days_ago = (today - air_date).num_days();
+                    if !(0..=14).contains(&days_ago) {
+                        continue;
+                    }
+
+                    let prog_key = format!("tv:{tmdb_id}:{}:{}", ep.season_number, ep.episode_number);
+                    let already_watched = storage
+                        .get_torrent_progress(&prog_key)
+                        .ok()
+                        .flatten()
+                        .map(|p| p.watched)
+                        .unwrap_or(false);
+                    let notif_key = format!(
+                        "cw-notified:tv:{tmdb_id}:S{}E{}",
+                        ep.season_number, ep.episode_number
+                    );
+                    if already_watched || watched_set.contains(&notif_key) {
+                        continue;
+                    }
+
+                    let _ = storage.set_watched(&notif_key, true);
+                    let show_title = det.name.clone();
+                    let ep_sub = if ep.name.is_empty() {
+                        format!("S{}E{} aired {}", ep.season_number, ep.episode_number, air_str)
+                    } else {
+                        format!("S{}E{} · {}", ep.season_number, ep.episode_number, ep.name)
+                    };
+                    let action_key = format!(
+                        "torrent-cw:tv:{tmdb_id}:{}:{}",
+                        ep.season_number, ep.episode_number
+                    );
+
+                    send_windows_desktop_notification(
+                        &format!("New Episode: {show_title}"),
+                        &ep_sub,
+                    );
+
+                    let ui_w = ui_weak.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_w.upgrade() {
+                            let st = ui.global::<AppState>();
+                            st.set_release_notif_title(show_title.into());
+                            st.set_release_notif_subtitle(ep_sub.into());
+                            st.set_release_notif_action_key(action_key.into());
+                            st.set_release_notif_open(true);
+                        }
+                    });
+                    // Show one in-app banner at a time so multiple releases don't overwrite each other
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(1800)).await;
+        }
+    });
 }
 
 fn backfill_trakt_library_metadata_async(
@@ -10905,6 +11256,7 @@ async fn fetch_season_episodes_from_tmdb(
                     (frac, p.watched)
                 })
                 .unwrap_or((0.0, false));
+            let is_unreleased = is_date_unreleased(ep.air_date.as_deref());
             TorrentEpisodeData {
                 season: ep.season_number as i32,
                 episode: ep.episode_number as i32,
@@ -10912,7 +11264,8 @@ async fn fetch_season_episodes_from_tmdb(
                 overview: ep.overview.into(),
                 air_date: ep.air_date.unwrap_or_default().into(),
                 progress,
-                watched,
+                watched: if is_unreleased { false } else { watched },
+                is_unreleased,
             }
         })
         .collect()

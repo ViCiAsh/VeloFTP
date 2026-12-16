@@ -667,10 +667,17 @@ export component AppWindow inherits Window {
                             input-height: 36px;
                             icon: @image-url("assets/icons/search.svg");
                             has-icon: true;
-                            placeholder: "Search library...";
+                            placeholder: AppState.active-tab == 9 ? "Filter Library..."
+                                : AppState.active-tab == 1 ? "Filter Movies..."
+                                : AppState.active-tab == 2 ? "Filter TV Shows..."
+                                : AppState.active-tab == 7 ? "Filter Anime..."
+                                : AppState.active-tab == 8 ? "Filter Docs & Others..."
+                                : "Search TMDB (Movies, Series, Anime)...";
                             text <=> AppState.search-query;
                             edited(txt) => {
-                                AppState.active-tab = 3;
+                                if AppState.active-tab != 9 && AppState.active-tab != 1 && AppState.active-tab != 2 && AppState.active-tab != 7 && AppState.active-tab != 8 && AppState.active-tab != 3 {
+                                    AppState.active-tab = 3;
+                                }
                                 Actions.search-changed(txt);
                             }
                         }
@@ -1611,7 +1618,7 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Tab 3: Unified Search (FTP Servers + Torrents/TMDB)
+            // Tab 3: Internet Search (TMDB Movies, TV Shows & Anime)
             if AppState.active-tab == 3 : VerticalLayout {
                 vertical-stretch: 1;
                 spacing: 14px;
@@ -1621,7 +1628,7 @@ export component AppWindow inherits Window {
                     padding-right: root.width < 720px ? 14px : 28px;
                     spacing: 10px;
                     Text {
-                        text: "Search Results (\{AppState.search-results.length})";
+                        text: "TMDB Internet Search (\{AppState.search-results.length})";
                         color: Theme.text-primary;
                         font-size: 22px;
                         font-weight: 800;
@@ -1631,12 +1638,36 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 6px;
                         alignment: end;
-                        for src in ["All", "FTP", "Torrent"] : ChoicePill {
-                            label: src;
-                            active: AppState.source-filter == src;
+                        ChoicePill {
+                            label: "All";
+                            active: AppState.search-tmdb-type == 0;
                             clicked => {
-                                AppState.source-filter = src;
-                                Actions.source-filter-changed(src);
+                                AppState.search-tmdb-type = 0;
+                                Actions.search-changed(AppState.search-query);
+                            }
+                        }
+                        ChoicePill {
+                            label: "Movies";
+                            active: AppState.search-tmdb-type == 1;
+                            clicked => {
+                                AppState.search-tmdb-type = 1;
+                                Actions.search-changed(AppState.search-query);
+                            }
+                        }
+                        ChoicePill {
+                            label: "TV Shows";
+                            active: AppState.search-tmdb-type == 2;
+                            clicked => {
+                                AppState.search-tmdb-type = 2;
+                                Actions.search-changed(AppState.search-query);
+                            }
+                        }
+                        ChoicePill {
+                            label: "Anime";
+                            active: AppState.search-tmdb-type == 3;
+                            clicked => {
+                                AppState.search-tmdb-type = 3;
+                                Actions.search-changed(AppState.search-query);
                             }
                         }
                     }
@@ -1646,7 +1677,7 @@ export component AppWindow inherits Window {
                     vertical-stretch: 1;
                     side-padding: root.width < 720px ? 14px : 28px;
                     items: AppState.search-results;
-                    empty-text: "Type in the search bar above to find movies, shows, and anime across your FTP servers and Torrents.";
+                    empty-text: "Type in the search bar above to search TMDB for any Movie, TV Show, or Anime.";
                 }
             }
 
@@ -2442,6 +2473,7 @@ export component AppWindow inherits Window {
             }
 
             // Tab 13: Plugins (Stremio Addons)
+            // Tab 13: Plugins (Installed Addons with Color Status + Known Stremio Addons Directory)
             if AppState.active-tab == 13 : ScrollView {
                 vertical-stretch: 1;
                 content-width: self.visible-width;
@@ -2450,148 +2482,383 @@ export component AppWindow inherits Window {
                     alignment: start;
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
-                    padding-bottom: 28px;
-                    spacing: 16px;
+                    padding-bottom: 36px;
+                    spacing: 22px;
 
                     // Header
                     HorizontalLayout {
-                        spacing: 10px;
-                        Text {
-                            text: "Plugins";
-                            color: Theme.text-primary;
-                            font-size: 22px;
-                            font-weight: 800;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                        }
+                        spacing: 12px;
 
-                        AppButton {
-                            label: "Add Plugin";
-                            variant: "primary";
-                            btn-height: 36px;
-                            clicked => {
-                                AppState.addon-install-url = "";
-                                AppState.addon-install-status = "";
-                                AppState.addon-install-loading = false;
-                                AppState.addon-install-open = true;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Text {
+                                text: "Plugins";
+                                color: Theme.text-primary;
+                                font-size: 24px;
+                                font-weight: 800;
+                            }
+                            Text {
+                                text: "Manage Stremio-compatible stream & subtitle addons, check live status, or install curated plugins.";
+                                color: Theme.text-muted;
+                                font-size: 12.5px;
                             }
                         }
-                    }
-
-                    // Empty state
-                    if AppState.addon-list.length == 0 : Rectangle {
-                        width: 100%;
-                        height: 200px;
-                        border-radius: Theme.radius-md;
-                        background: Theme.surface;
-                        border-width: 1px;
-                        border-color: Theme.border;
 
                         VerticalLayout {
                             alignment: center;
-                            spacing: 12px;
+                            HorizontalLayout {
+                                spacing: 10px;
 
-                            Image {
-                                source: @image-url("assets/icons/plugin.svg");
-                                width: 48px;
-                                height: 48px;
-                                colorize: Theme.text-muted;
-                            }
+                                if AppState.addon-list.length > 0 : AppButton {
+                                    label: "Test All";
+                                    icon: @image-url("assets/icons/sync.svg");
+                                    has-icon: true;
+                                    variant: "secondary";
+                                    btn-height: 36px;
+                                    clicked => { Actions.test-all-addons(); }
+                                }
 
-                            Text {
-                                text: "No plugins installed";
-                                color: Theme.text-primary;
-                                font-size: 15px;
-                                font-weight: 600;
-                            }
-
-                            Text {
-                                width: parent.width - 48px;
-                                text: "Click \"Add Plugin\" to install your first Stremio addon.";
-                                color: Theme.text-secondary;
-                                font-size: 13px;
-                                wrap: word-wrap;
-                                horizontal-alignment: center;
+                                AppButton {
+                                    label: "+ Add Plugin URL";
+                                    variant: "primary";
+                                    btn-height: 36px;
+                                    clicked => {
+                                        AppState.addon-install-url = "";
+                                        AppState.addon-install-status = "";
+                                        AppState.addon-install-loading = false;
+                                        AppState.addon-install-open = true;
+                                    }
+                                }
                             }
                         }
                     }
 
-                    // Addon list
-                    if AppState.addon-list.length > 0 : VerticalLayout {
+                    // Installed Plugins Section
+                    VerticalLayout {
                         spacing: 12px;
 
-                        for addon in AppState.addon-list : Rectangle {
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: "Installed Plugins (\{AppState.addon-list.length})";
+                                color: Theme.text-primary;
+                                font-size: 16px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        if AppState.addon-list.length == 0 : Rectangle {
                             width: 100%;
+                            height: 150px;
                             border-radius: Theme.radius-md;
                             background: Theme.surface;
                             border-width: 1px;
                             border-color: Theme.border;
 
-                            HorizontalLayout {
-                                padding: 16px;
-                                spacing: 16px;
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 8px;
 
-                                VerticalLayout {
-                                    spacing: 6px;
-                                    horizontal-stretch: 1;
-
-                                    Text {
-                                        text: addon.name;
-                                        color: Theme.text-primary;
-                                        font-size: 15px;
-                                        font-weight: 600;
-                                    }
-
-                                    Text {
-                                        text: addon.url;
-                                        color: Theme.text-muted;
-                                        font-size: 12px;
-                                        overflow: elide;
-                                    }
-
-                                    Text {
-                                        text: "Installed: " + addon.installed;
-                                        color: Theme.text-muted;
-                                        font-size: 11px;
-                                    }
+                                Text {
+                                    text: "No plugins installed yet";
+                                    color: Theme.text-primary;
+                                    font-size: 15px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
                                 }
 
+                                Text {
+                                    text: "Pick a popular plugin below or click \"+ Add Plugin URL\" to paste any Stremio manifest.json link.";
+                                    color: Theme.text-secondary;
+                                    font-size: 12.5px;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                        }
+
+                        if AppState.addon-list.length > 0 : VerticalLayout {
+                            spacing: 12px;
+
+                            for addon in AppState.addon-list : Rectangle {
+                                width: 100%;
+                                border-radius: Theme.radius-md;
+                                background: Theme.surface;
+                                border-width: 1px;
+                                border-color: addon.status == "online" ? #22C55E55
+                                    : addon.status == "offline" ? #EF444455
+                                    : addon.status == "checking" ? #F59E0B55
+                                    : Theme.border;
+
+                                HorizontalLayout {
+                                    padding: 18px;
+                                    spacing: 18px;
+
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            alignment: start;
+
+                                            Text {
+                                                text: addon.name;
+                                                color: Theme.text-primary;
+                                                font-size: 16px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+
+                                            if addon.version != "" : Rectangle {
+                                                height: 20px;
+                                                border-radius: 4px;
+                                                background: Theme.surface-elevated;
+                                                border-width: 1px;
+                                                border-color: Theme.border;
+                                                HorizontalLayout {
+                                                    padding-left: 7px;
+                                                    padding-right: 7px;
+                                                    Text {
+                                                        text: "v\{addon.version}";
+                                                        color: Theme.text-muted;
+                                                        font-size: 10.5px;
+                                                        font-weight: 600;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+
+                                            // Color-coded Status Badge
+                                            Rectangle {
+                                                height: 22px;
+                                                border-radius: 11px;
+                                                background: !addon.enabled ? Theme.surface-elevated
+                                                    : addon.status == "online" ? #22C55E22
+                                                    : addon.status == "checking" ? #F59E0B22
+                                                    : addon.status == "offline" ? #EF444422
+                                                    : Theme.surface-elevated;
+                                                border-width: 1px;
+                                                border-color: !addon.enabled ? Theme.border
+                                                    : addon.status == "online" ? #22C55E66
+                                                    : addon.status == "checking" ? #F59E0B66
+                                                    : addon.status == "offline" ? #EF444466
+                                                    : Theme.border;
+
+                                                HorizontalLayout {
+                                                    padding-left: 9px;
+                                                    padding-right: 9px;
+                                                    spacing: 5px;
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+                                                        Rectangle {
+                                                            width: 7px;
+                                                            height: 7px;
+                                                            border-radius: 3.5px;
+                                                            background: !addon.enabled ? Theme.text-muted
+                                                                : addon.status == "online" ? #4ADE80
+                                                                : addon.status == "checking" ? #FBBF24
+                                                                : addon.status == "offline" ? #F87171
+                                                                : Theme.text-muted;
+                                                        }
+                                                    }
+
+                                                    Text {
+                                                        text: !addon.enabled ? "Disabled"
+                                                            : addon.status == "online" ? "Online"
+                                                            : addon.status == "checking" ? "Checking..."
+                                                            : addon.status == "offline" ? "Offline"
+                                                            : "Ready";
+                                                        color: !addon.enabled ? Theme.text-muted
+                                                            : addon.status == "online" ? #4ADE80
+                                                            : addon.status == "checking" ? #FBBF24
+                                                            : addon.status == "offline" ? #F87171
+                                                            : Theme.text-secondary;
+                                                        font-size: 11px;
+                                                        font-weight: 700;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if addon.description != "" : Text {
+                                            text: addon.description;
+                                            color: Theme.text-secondary;
+                                            font-size: 12.5px;
+                                            wrap: word-wrap;
+                                        }
+
+                                        Text {
+                                            text: addon.status-text != "" ? "\{addon.status-text}  ·  \{addon.url}" : "\{addon.url}  ·  Installed \{addon.installed}";
+                                            color: addon.status == "offline" ? #F87171 : Theme.text-muted;
+                                            font-size: 11.5px;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+
+                                            AppButton {
+                                                label: "Test";
+                                                variant: "secondary";
+                                                btn-height: 34px;
+                                                clicked => { Actions.test-addon(addon.id); }
+                                            }
+
+                                            AppButton {
+                                                label: "Configure";
+                                                icon: @image-url("assets/icons/external.svg");
+                                                has-icon: true;
+                                                variant: "secondary";
+                                                btn-height: 34px;
+                                                clicked => { Actions.open-addon-config(addon.id); }
+                                            }
+
+                                            AppButton {
+                                                label: addon.enabled ? "Disable" : "Enable";
+                                                variant: addon.enabled ? "ghost" : "primary";
+                                                btn-height: 34px;
+                                                clicked => { Actions.toggle-addon(addon.id); }
+                                            }
+
+                                            AppButton {
+                                                label: "Remove";
+                                                variant: "danger";
+                                                btn-height: 34px;
+                                                clicked => {
+                                                    AppState.addon-remove-id = addon.id;
+                                                    AppState.addon-remove-name = addon.name;
+                                                    AppState.addon-remove-confirm-open = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.border; }
+
+                    // Curated Known Stremio Plugins Directory
+                    VerticalLayout {
+                        spacing: 12px;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: start;
+                            Text {
+                                text: "Popular Stremio Plugins";
+                                color: Theme.text-primary;
+                                font-size: 16px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                height: 20px;
+                                border-radius: 5px;
+                                background: Theme.accent-soft;
+                                border-width: 1px;
+                                border-color: Theme.accent;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    Text { text: "CURATED"; color: Theme.accent; font-size: 10px; font-weight: 800; vertical-alignment: center; }
+                                }
+                            }
+                        }
+
+                        FlexboxLayout {
+                            spacing: 12px;
+
+                            for preset in [
+                                { name: "Torrentio", tag: "P2P / Debrid", desc: "Multi-tracker torrent & debrid stream provider (YTS, EZTV, 1337x, Nyaa, RARBG).", manifest: "https://torrentio.strem.fun/manifest.json", cfg: "https://torrentio.strem.fun/configure" },
+                                { name: "MediaFusion", tag: "P2P / Debrid", desc: "Movies, TV, Anime & Live Sports streams with rich quality filters.", manifest: "https://mediafusion.elfhosted.com/manifest.json", cfg: "https://mediafusion.elfhosted.com/configure" },
+                                { name: "Comet", tag: "Debrid / P2P", desc: "Fast Stremio torrent & debrid search addon hosted by ElfHosted.", manifest: "https://comet.elfhosted.com/manifest.json", cfg: "https://comet.elfhosted.com/configure" },
+                                { name: "ThePirateBay+", tag: "P2P", desc: "Direct PirateBay torrent stream provider for movies and TV series.", manifest: "https://thepiratebay-plus.strem.fun/manifest.json", cfg: "https://thepiratebay-plus.strem.fun/configure" },
+                                { name: "KnightCrawler", tag: "P2P / Debrid", desc: "High-speed ElfHosted torrent indexer with anime and 4K support.", manifest: "https://knightcrawler.elfhosted.com/manifest.json", cfg: "https://knightcrawler.elfhosted.com/configure" },
+                                { name: "Jackettio", tag: "Debrid / P2P", desc: "Jackett-powered multi-indexer stream resolver for Stremio.", manifest: "https://jackettio.elfhosted.com/manifest.json", cfg: "https://jackettio.elfhosted.com/configure" },
+                                { name: "OpenSubtitles v3", tag: "Subtitles", desc: "Automatic multi-language subtitles for movies, TV shows, and anime.", manifest: "https://opensubtitles-v3.strem.io/manifest.json", cfg: "https://opensubtitles-v3.strem.io/configure" },
+                                { name: "Cyberflix Catalog", tag: "Catalog", desc: "Streaming platform catalogs (Netflix, Disney+, Crunchyroll, HBO).", manifest: "https://cyberflix.elfhosted.com/manifest.json", cfg: "https://cyberflix.elfhosted.com/configure" },
+                            ] : Rectangle {
+                                width: 340px;
+                                min-height: 124px;
+                                border-radius: Theme.radius-md;
+                                background: Theme.surface;
+                                border-width: 1px;
+                                border-color: Theme.border;
+
                                 VerticalLayout {
-                                    alignment: center;
-                                    spacing: 8px;
+                                    padding: 16px;
+                                    spacing: 10px;
 
                                     HorizontalLayout {
                                         spacing: 8px;
-
-                                        AppButton {
-                                            label: "Test";
-                                            variant: "secondary";
-                                            btn-height: 32px;
-                                            clicked => { Actions.test-addon(addon.id); }
+                                        Text {
+                                            text: preset.name;
+                                            color: Theme.text-primary;
+                                            font-size: 15px;
+                                            font-weight: 700;
+                                            horizontal-stretch: 1;
+                                            vertical-alignment: center;
                                         }
-
-                                        AppButton {
-                                            label: addon.enabled ? "Disable" : "Enable";
-                                            variant: addon.enabled ? "secondary" : "primary";
-                                            btn-height: 32px;
-                                            clicked => { Actions.toggle-addon(addon.id); }
+                                        Rectangle {
+                                            height: 20px;
+                                            border-radius: 4px;
+                                            background: Theme.surface-elevated;
+                                            border-width: 1px;
+                                            border-color: Theme.border;
+                                            HorizontalLayout {
+                                                padding-left: 7px;
+                                                padding-right: 7px;
+                                                Text {
+                                                    text: preset.tag;
+                                                    color: Theme.text-secondary;
+                                                    font-size: 10px;
+                                                    font-weight: 700;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
                                         }
+                                    }
+
+                                    Text {
+                                        text: preset.desc;
+                                        color: Theme.text-muted;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                        vertical-stretch: 1;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: end;
 
                                         AppButton {
                                             label: "Configure";
-                                            variant: "secondary";
-                                            btn-height: 32px;
-                                            clicked => { Actions.open-addon-config(addon.id); }
+                                            icon: @image-url("assets/icons/external.svg");
+                                            has-icon: true;
+                                            variant: "ghost";
+                                            btn-height: 30px;
+                                            clicked => {
+                                                Actions.open-external-url(preset.cfg);
+                                            }
                                         }
 
                                         AppButton {
-                                            label: "Remove";
-                                            variant: "danger";
-                                            btn-height: 32px;
+                                            label: "Install";
+                                            variant: "primary";
+                                            btn-height: 30px;
                                             clicked => {
-                                                AppState.addon-remove-id = addon.id;
-                                                AppState.addon-remove-name = addon.name;
-                                                AppState.addon-remove-confirm-open = true;
+                                                Actions.install-addon(preset.manifest);
                                             }
                                         }
                                     }
@@ -3779,7 +4046,20 @@ export component AppWindow inherits Window {
                             VerticalLayout {
                                 spacing: 6px;
                                 Text { text: "Downloads Folder"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
-                                StyledInput { placeholder: "Folder for offline downloads"; text <=> AppState.download-dir; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    StyledInput {
+                                        horizontal-stretch: 1;
+                                        placeholder: "Folder for offline downloads";
+                                        text <=> AppState.download-dir;
+                                    }
+                                    AppButton {
+                                        label: "Browse...";
+                                        variant: "secondary";
+                                        btn-height: 36px;
+                                        clicked => { Actions.browse-download-dir(); }
+                                    }
+                                }
                             }
 
                             VerticalLayout {
@@ -4473,6 +4753,93 @@ export component AppWindow inherits Window {
     }
 
     // Frameless edge resize handles (pure Slint, active when windowed or in PiP mode)
+    // Floating New Episode Release Notification Banner (Currently Watching)
+    if AppState.release-notif-open : Rectangle {
+        x: parent.width - self.width - 22px;
+        y: 66px;
+        width: Math.min(parent.width - 44px, 410px);
+        height: 82px;
+        border-radius: Theme.radius-md;
+        background: Theme.surface-elevated;
+        border-width: 1px;
+        border-color: Theme.accent;
+        drop-shadow-blur: 18px;
+        drop-shadow-color: #000000AA;
+
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 12px;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 4px;
+                min-width: 0px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+
+                    Rectangle {
+                        height: 18px;
+                        border-radius: 4px;
+                        background: Theme.accent-soft;
+                        border-width: 1px;
+                        border-color: Theme.accent;
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            Text {
+                                text: "NEW EPISODE";
+                                color: Theme.accent;
+                                font-size: 9.5px;
+                                font-weight: 800;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: AppState.release-notif-title;
+                        color: Theme.text-primary;
+                        font-size: 13.5px;
+                        font-weight: 700;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Text {
+                    text: AppState.release-notif-subtitle;
+                    color: Theme.text-secondary;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 6px;
+
+                    AppButton {
+                        label: "Watch";
+                        variant: "primary";
+                        btn-height: 30px;
+                        clicked => { Actions.open-release-notif(); }
+                    }
+
+                    AppButton {
+                        label: "×";
+                        variant: "ghost";
+                        btn-height: 30px;
+                        clicked => { Actions.dismiss-release-notif(); }
+                    }
+                }
+            }
+        }
+    }
+
     if !AppState.win-maximized && (!AppState.player.open || AppState.player.pip-mode) : TouchArea {
         x: parent.width - 5px;
         y: 58px;

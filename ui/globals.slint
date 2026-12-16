@@ -6,9 +6,13 @@ export struct TrackOptionData {
 export struct AddonItemData {
     id: string,
     name: string,
+    description: string,
+    version: string,
     url: string,
     enabled: bool,
     installed: string,
+    status: string, // "online", "checking", "offline", "disabled", "unknown"
+    status-text: string,
 }
 
 export struct MediaCardData {
@@ -149,6 +153,7 @@ export struct TorrentEpisodeData {
     air-date: string,
     progress: float,
     watched: bool,
+    is-unreleased: bool,
 }
 
 export struct TorrentDetailData {
@@ -162,6 +167,7 @@ export struct TorrentDetailData {
     in-library: bool,
     in-currently-watching: bool,
     is-watched: bool,
+    is-unreleased: bool,
     poster: image,
     has-poster: bool,
     backdrop: image,
@@ -596,6 +602,11 @@ export global AppState {
     in property <bool> update-available: false;
     in property <string> update-version: "";
     in property <string> update-url: "";
+    in-out property <int> search-tmdb-type: 0; // 0 = All, 1 = Movies, 2 = TV Shows, 3 = Anime
+    in-out property <bool> release-notif-open: false;
+    in-out property <string> release-notif-title: "";
+    in-out property <string> release-notif-subtitle: "";
+    in-out property <string> release-notif-action-key: "";
     in property <string> update-status: "";
 }
 
@@ -652,9 +663,13 @@ export global Actions {
     callback set-auto-launch-default(bool);
     callback install-addon(string);
     callback test-addon(string);
+    callback test-all-addons();
     callback remove-addon(string);
     callback toggle-addon(string);
     callback open-addon-config(string);
+    callback browse-download-dir();
+    callback dismiss-release-notif();
+    callback open-release-notif();
 
     // MX-Style Built-in Player actions
     callback player-mouse-moved();

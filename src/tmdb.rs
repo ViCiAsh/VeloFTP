@@ -805,6 +805,18 @@ pub struct TmdbMovieDetails {
     pub genres: Vec<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct TmdbLastEpisode {
+    #[serde(default)]
+    pub season_number: u32,
+    #[serde(default)]
+    pub episode_number: u32,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub air_date: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct TmdbSeriesDetails {
@@ -820,6 +832,7 @@ pub struct TmdbSeriesDetails {
     pub genres: Vec<String>,
     pub number_of_seasons: u32,
     pub number_of_episodes: u32,
+    pub last_episode_to_air: Option<TmdbLastEpisode>,
 }
 
 #[derive(Debug, Clone)]
@@ -1008,6 +1021,8 @@ pub async fn get_series_details(
         #[serde(default)]
         number_of_episodes: Option<u32>,
         #[serde(default)]
+        last_episode_to_air: Option<TmdbLastEpisode>,
+        #[serde(default)]
         external_ids: Option<ExternalIds>,
     }
 
@@ -1032,6 +1047,7 @@ pub async fn get_series_details(
         genres: det.genres.into_iter().map(|g| g.name).collect(),
         number_of_seasons: det.number_of_seasons.unwrap_or(0),
         number_of_episodes: det.number_of_episodes.unwrap_or(0),
+        last_episode_to_air: det.last_episode_to_air,
     })
 }
 
@@ -1143,6 +1159,7 @@ mod torrent_details_tests {
             genres: vec!["Drama".to_string()],
             number_of_seasons: 3,
             number_of_episodes: 30,
+            last_episode_to_air: None,
         };
 
         assert_eq!(details.tmdb_id, 12345);
