@@ -1,3 +1,4 @@
+use crate::builtin_player::ChapterMarker;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -155,6 +156,197 @@ pub fn clear_active() {
     let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
     guard.active_key.clear();
     guard.status = FetchStatus::Idle;
+}
+
+/// Classifies embedded MKV/MP4 chapters into OP (Intro) and ED (Outro) skip segments.
+/// Supports English/Japanese/Chinese chapter names (OP, Opening, Intro, ED, Ending, Credits,
+/// 片头, 片尾, etc.) and falls back to duration/position heuristics for unnamed chapters.
+pub fn extract_chapter_segments(
+    chapters: &[ChapterMarker],
+    duration_secs: f64,
+) -> Vec<SkipSegment> {
+    if chapters.is_empty() || duration_secs <= 60.0 {
+        return Vec::new();
+    }
+
+    let mut out: Vec<SkipSegment> = Vec::new();
+    let mut has_op = false;
+    let mut has_ed = false;
+
+    for (i, ch) in chapters.iter().enumerate() {
+        let start = ch.start_secs.max(0.0);
+        let end = ch
+            .end_secs
+            .or_else(|| chapters.get(i + 1).map(|n| n.start_secs))
+            .unwrap_or(duration_secs)
+            .min(duration_secs);
+        let len = end - start;
+        if len < 5.0 {
+            continue;
+        }
+
+        let t = ch.title.trim().to_lowercase();
+        let is_named_op = t == "op"
+            || t.starts_with("op ")
+            || t.starts_with("op:")
+            || t.contains("opening")
+            || t.contains("intro")
+            || t.contains("title sequence")
+            || t.contains("recap")
+            || t.contains("片头")
+            || t.contains("主题曲");
+        let is_named_ed = t == "ed"
+            || t.starts_with("ed ")
+            || t.starts_with("ed:")
+            || t.contains("ending")
+            || t.contains("outro")
+            || t.contains("credits")
+            || t.contains("preview")
+            || t.contains("next episode")
+            || t.contains("片尾")
+            || t.contains("预告");
+
+        if is_named_op {
+            has_op = true;
+            out.push(SkipSegment {
+                kind: SkipKind::Op,
+                start_secs: start,
+                end_secs: end,
+            });
+            continue;
+        }
+        if is_named_ed {
+            has_ed = true;
+            out.push(SkipSegment {
+                kind: SkipKind::Ed,
+                start_secs: start,
+                end_secs: end,
+            });
+            continue;
+        }
+
+        // Heuristic fallback for generic/unnamed chapter markers (e.g. "Chapter 1")
+        let is_generic = t.is_empty()
+            || t.starts_with("chapter ")
+            || t.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ':');
+        if is_generic {
+            if !has_op && start <= 180.0 && (40.0..=180.0).contains(&len) {
+                has_op = true;
+                out.push(SkipSegment {
+                    kind: SkipKind::Op,
+                    start_secs: start,
+                    end_secs: end,
+                });
+            } else if !has_ed
+                && duration_secs > 300.0
+                && start >= duration_secs * 0.72
+                && (40.0..=220.0).contains(&len)
+            {
+                has_ed = true;
+                out.push(SkipSegment {
+                    kind: SkipKind::Ed,
+                    start_secs: start,
+                    end_secs: end,
+                });
+            }
+        }
+    }
+
+    out
+}
+
+/// Returns the best active OP/ED segment from embedded chapters (if enabled) or AniSkip (if enabled).
+pub fn active_segment_combined(
+    seg_key: &str,
+    pos_secs: f64,
+    chapters: &[ChapterMarker],
+    duration_secs: f64,
+    chapters_enabled: bool,
+    aniskip_enabled: bool,
+) -> Option<SkipSegment> {
+    if chapters_enabled {
+        let ch_segs = extract_chapter_segments(chapters, duration_secs);
+        if let Some(seg) = ch_segs
+            .into_iter()
+            .find(|s| pos_secs >= s.start_secs && pos_secs < (s.end_secs - 0.5))
+        {
+            return Some(seg);
+        }
+    }
+    if aniskip_enabled {
+        return active_segment(seg_key, pos_secs);
+    }
+    None
+}
+
+/// Returns normalized seek-bar highlight ratios `(op_start, op_end, ed_start, ed_end)`
+/// from embedded chapters (preferred when enabled & present) or AniSkip.
+pub fn seek_bar_ratios_combined(
+    seg_key: &str,
+    chapters: &[ChapterMarker],
+    duration_secs: f64,
+    chapters_enabled: bool,
+    aniskip_enabled: bool,
+) -> (f32, f32, f32, f32) {
+    if duration_secs <= 1.0 {
+        return (0.0, 0.0, 0.0, 0.0);
+    }
+    if chapters_enabled {
+        let ch_segs = extract_chapter_segments(chapters, duration_secs);
+        if !ch_segs.is_empty() {
+            return ratios_from_segments(&ch_segs, duration_secs);
+        }
+    }
+    if aniskip_enabled {
+        return seek_bar_ratios(seg_key, duration_secs);
+    }
+    (0.0, 0.0, 0.0, 0.0)
+}
+
+fn ratios_from_segments(segs: &[SkipSegment], duration_secs: f64) -> (f32, f32, f32, f32) {
+    let mut op = (0.0f32, 0.0f32);
+    let mut ed = (0.0f32, 0.0f32);
+    for s in segs {
+        let a = (s.start_secs / duration_secs).clamp(0.0, 1.0) as f32;
+        let b = (s.end_secs / duration_secs).clamp(0.0, 1.0) as f32;
+        if b > a {
+            match s.kind {
+                SkipKind::Op => op = (a, b),
+                SkipKind::Ed => ed = (a, b),
+            }
+        }
+    }
+    (op.0, op.1, ed.0, ed.1)
+}
+
+/// Combined human-readable status string for the Player Settings drawer.
+pub fn status_text_combined(
+    seg_key: &str,
+    chapters: &[ChapterMarker],
+    duration_secs: f64,
+    chapters_enabled: bool,
+    aniskip_enabled: bool,
+) -> &'static str {
+    if !chapters_enabled && !aniskip_enabled {
+        return "Off";
+    }
+    if chapters_enabled {
+        let ch_segs = extract_chapter_segments(chapters, duration_secs);
+        if !ch_segs.is_empty() {
+            let has_op = ch_segs.iter().any(|s| s.kind == SkipKind::Op);
+            let has_ed = ch_segs.iter().any(|s| s.kind == SkipKind::Ed);
+            return match (has_op, has_ed) {
+                (true, true) => "Video Chapters: OP + ED",
+                (true, false) => "Video Chapters: OP",
+                (false, true) => "Video Chapters: ED",
+                (false, false) => "No chapters found",
+            };
+        }
+    }
+    if aniskip_enabled {
+        return status_text(seg_key, true);
+    }
+    "No OP/ED chapters in file"
 }
 
 /// Returns the active OP/ED segment covering `pos_secs`, if any.
