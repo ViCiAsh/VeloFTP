@@ -3860,10 +3860,20 @@ export component AppWindow inherits Window {
                                 }
                             }
 
-                            StyledToggle {
-                                label: "Start automatically at Windows startup";
-                                checked <=> AppState.start-at-startup;
-                                toggled => { Actions.save-all-settings(); }
+                            FlexboxLayout {
+                                spacing: 24px;
+
+                                StyledToggle {
+                                    label: "Start automatically at Windows startup";
+                                    checked <=> AppState.start-at-startup;
+                                    toggled => { Actions.save-all-settings(); }
+                                }
+
+                                StyledToggle {
+                                    label: "Auto launch minimized to system tray";
+                                    checked <=> AppState.start-minimized;
+                                    toggled => { Actions.save-all-settings(); }
+                                }
                             }
 
                             StyledToggle {

@@ -192,7 +192,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_auto_sync_hours(settings.auto_sync_hours);
         state.set_download_speed_limit(settings.download_speed_limit_mbps);
         state.set_start_at_startup(settings.start_at_startup);
+        state.set_start_minimized(settings.start_minimized);
         state.set_close_to_tray(settings.close_to_tray);
+        state.set_last_used_source(settings.last_used_source_label.clone().into());
         state.set_discord_rpc(settings.discord_rpc);
         state.set_preferred_audio_lang(settings.preferred_audio_lang.clone().into());
         state.set_preferred_sub_lang(settings.preferred_sub_lang.clone().into());
@@ -542,6 +544,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let theme_preset = theme.get_preset().to_string();
             let tmdb_key = state.get_tmdb_api_key().trim().to_string();
             let start_at_startup = state.get_start_at_startup();
+            let start_minimized = state.get_start_minimized();
             let close_to_tray = state.get_close_to_tray();
 
             let storage_bg = storage_c.clone();
@@ -555,11 +558,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                 settings.theme_preset = theme_preset;
                 settings.tmdb_api_key = tmdb_key;
                 settings.start_at_startup = start_at_startup;
+                settings.start_minimized = start_minimized;
                 settings.close_to_tray = close_to_tray;
                 if let Err(e) = storage_bg.save_settings(&settings) {
                     error!("Failed saving onboarding settings: {e:#}");
                 }
-                if let Err(e) = tray_startup::set_windows_startup(start_at_startup) {
+                if let Err(e) =
+                    tray_startup::set_windows_startup(start_at_startup, settings.start_minimized)
+                {
                     error!("Failed updating Windows startup registry: {e:#}");
                 }
                 if let Ok(servers) = storage_bg.list_servers() {
@@ -1957,6 +1963,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
 
+            let addon_lbl = stream
+                .addon_name
+                .as_deref()
+                .or(stream.addon_id.as_deref())
+                .unwrap_or("Addon");
+            record_last_used_source(&ui, &storage_c, &format!("Torrent · {addon_lbl}"), 1);
+
             launch_torrent_stream(
                 &ui,
                 &ui_weak,
@@ -1971,6 +1984,120 @@ fn main() -> Result<(), Box<dyn Error>> {
                 stream,
                 external_player,
             );
+        });
+    }
+
+    // Download Torrent Stream (Direct HTTP or P2P via local torrent proxy into Downloads tab)
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        let sessions_c = torrent_sessions.clone();
+        let resolved_c = resolved_streams.clone();
+        let dl_mgr = download_mgr.clone();
+        let done_set = completed_dl_toasts.clone();
+        let epoch_c = toast_epoch.clone();
+        actions.on_download_torrent_stream(move |stream_index| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let idx = stream_index.max(0) as usize;
+            let stream_opt = {
+                let guard = resolved_c.lock().unwrap_or_else(|e| e.into_inner());
+                guard.get(idx).cloned()
+            };
+            let Some(stream) = stream_opt else {
+                ui.global::<AppState>()
+                    .set_status_banner("Selected stream is no longer available".into());
+                return;
+            };
+            if !stream.is_supported() {
+                ui.global::<AppState>()
+                    .set_status_banner("Cannot download unsupported stream".into());
+                return;
+            }
+
+            let addon_lbl = stream
+                .addon_name
+                .as_deref()
+                .or(stream.addon_id.as_deref())
+                .unwrap_or("Torrent")
+                .to_string();
+            record_last_used_source(&ui, &storage_c, &format!("Torrent · {addon_lbl}"), 1);
+
+            let token = crate::proxy::create_playback_token(
+                &sessions_c,
+                stream.source.clone(),
+                stream.behavior_hints.clone(),
+            );
+            let media_url = format!("http://127.0.0.1:{proxy_port}/torrent-playback/{token}");
+
+            let picker_title = ui.global::<AppState>().get_stream_picker_title().to_string();
+            let clean_title = if !picker_title.trim().is_empty() {
+                picker_title.trim().to_string()
+            } else {
+                "Torrent Video".to_string()
+            };
+            let file_name = format!("{clean_title}.mkv");
+            let ext = "mkv".to_string();
+            let q_tier = stream.quality_tier();
+
+            let dl_id = format!("torrent-dl:{token}");
+            let item = MediaItem {
+                id: dl_id,
+                server_id: "torrent".to_string(),
+                server_name: addon_lbl.clone(),
+                remote_path: media_url,
+                file_name,
+                extension: ext,
+                size_bytes: 0,
+                kind: MediaKind::Movie,
+                category: MediaCategory::Movie,
+                title: clean_title.clone(),
+                year: None,
+                season: None,
+                episode: None,
+                quality: if q_tier.is_empty() { None } else { Some(q_tier.to_string()) },
+                tmdb_key: None,
+                sidecar_subtitle_path: None,
+                added_ts: now_unix_ts(),
+            };
+            let server = ServerConfig {
+                id: "torrent".to_string(),
+                name: addon_lbl,
+                kind: ServerKind::HttpIndex,
+                host_or_url: "127.0.0.1".to_string(),
+                port: Some(proxy_port),
+                root_path: "/".to_string(),
+                username: None,
+                password: None,
+                exclude_folders: String::new(),
+                enabled: true,
+                last_indexed_ts: None,
+                item_count: 0,
+            };
+            let settings = storage_c.get_settings().unwrap_or_default();
+            let dl_dir = PathBuf::from(&settings.download_dir);
+
+            let ui_w = ui_weak.clone();
+            let mgr_c = dl_mgr.clone();
+            let done_cb = done_set.clone();
+            let epoch_cb = epoch_c.clone();
+            let _guard = rt_c.enter();
+            dl_mgr.start_download(item, server, dl_dir, move || {
+                let ui_inner = ui_w.clone();
+                let mgr_inner = mgr_c.clone();
+                let done_inner = done_cb.clone();
+                let epoch_inner = epoch_cb.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_inner.upgrade() {
+                        refresh_downloads(&ui, &mgr_inner, &done_inner, &epoch_inner);
+                    }
+                });
+            });
+            ui.global::<AppState>().set_stream_picker_open(false);
+            ui.global::<AppState>().set_status_banner(
+                format!("Started torrent download: {clean_title} (check Downloads tab)").into(),
+            );
+            refresh_downloads(&ui, &dl_mgr, &done_set, &epoch_c);
         });
     }
 
@@ -2197,7 +2324,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return;
             }
 
-            let default_tab = if !ftp_streams.is_empty() { 0 } else { 1 };
+            let default_tab = if !ftp_streams.is_empty() && has_imdb {
+                storage_c
+                    .get_settings()
+                    .map(|s| s.last_used_source_tab.clamp(0, 1))
+                    .unwrap_or(0)
+            } else if !ftp_streams.is_empty() {
+                0
+            } else {
+                1
+            };
             resolved_c.lock().unwrap_or_else(|e| e.into_inner()).clear();
             let st = ui.global::<AppState>();
             st.set_stream_picker_open(true);
@@ -3345,6 +3481,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return;
             };
             *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+            record_last_used_source(&ui, &storage_c, &format!("FTP · {}", item.server_name), 0);
 
             if builtin_available {
                 start_builtin_playback(&ui, &ui_weak, &storage_c, &bp, &item, proxy_port);
@@ -4629,6 +4766,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 );
                                 st.set_sub_bottom_offset(restored.sub_bottom_offset.clamp(12, 240));
                                 st.set_start_at_startup(restored.start_at_startup);
+                                st.set_start_minimized(restored.start_minimized);
                                 st.set_close_to_tray(restored.close_to_tray);
                                 st.set_discord_rpc(restored.discord_rpc);
                                 st.set_preferred_audio_lang(restored.preferred_audio_lang.into());
@@ -4639,7 +4777,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 bp_bg.set_hw_accel(restored.hw_accel);
                                 dl_bg.set_speed_limit_mbps(restored.download_speed_limit_mbps.max(0) as u64);
                                 discord_bg.set_enabled(restored.discord_rpc);
-                                let _ = tray_startup::set_windows_startup(restored.start_at_startup);
+                                let _ = tray_startup::set_windows_startup(
+                                    restored.start_at_startup,
+                                    restored.start_minimized,
+                                );
                                 st.set_status_banner(msg.into());
                                 refresh_ui_models_async(ui_w.clone(), storage_bg, health_bg, rt_imp);
                                 ui.global::<Actions>().invoke_refresh_offline_videos();
@@ -5384,6 +5525,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let stream_url =
                 format!("http://127.0.0.1:{proxy_port}/stream-direct/{sid}?path={encoded}");
             *act.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+            record_last_used_source(&ui, &storage_c, &format!("FTP · {sname}"), 0);
 
             if builtin_available {
                 open_direct_in_builtin(
@@ -6093,6 +6235,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let auto_sync_hours = state.get_auto_sync_hours();
             let download_speed_limit_mbps = state.get_download_speed_limit();
             let start_at_startup = state.get_start_at_startup();
+            let start_minimized = state.get_start_minimized();
             let close_to_tray = state.get_close_to_tray();
             let discord_rpc_enabled = state.get_discord_rpc();
             let preferred_audio_lang = state.get_preferred_audio_lang().to_string();
@@ -6168,6 +6311,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     auto_sync_hours,
                     download_speed_limit_mbps,
                     start_at_startup,
+                    start_minimized,
                     close_to_tray,
                     onboarding_completed: existing.onboarding_completed,
                     discord_rpc: discord_rpc_enabled,
@@ -6180,15 +6324,20 @@ fn main() -> Result<(), Box<dyn Error>> {
                     trakt_token_expires_at: existing.trakt_token_expires_at,
                     trakt_username: existing.trakt_username,
                     trakt_scrobble_enabled,
+                    last_used_source_label: existing.last_used_source_label,
+                    last_used_source_tab: existing.last_used_source_tab,
                 };
 
-                let startup_changed = start_at_startup != existing.start_at_startup;
+                let startup_changed = start_at_startup != existing.start_at_startup
+                    || start_minimized != existing.start_minimized;
                 let player_changed = player_path != existing.player_path;
                 let dl_dir_changed = settings.download_dir != existing.download_dir;
 
                 let save_res = storage_bg.save_settings(&settings);
                 if startup_changed {
-                    if let Err(e) = tray_startup::set_windows_startup(start_at_startup) {
+                    if let Err(e) =
+                        tray_startup::set_windows_startup(start_at_startup, start_minimized)
+                    {
                         error!("Failed updating Windows startup registry: {e:#}");
                     }
                 }
@@ -7175,7 +7324,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
-    ui.show()?;
+    let launched_minimized = std::env::args().any(|a| a == "--minimized");
+    if !launched_minimized {
+        ui.show()?;
+    }
     slint::run_event_loop_until_quit()?;
     builtin_player.stop();
     Ok(())
@@ -8116,20 +8268,14 @@ fn spawn_tmdb_enrichment_task(
                 .into_iter()
                 .filter(|e| {
                     e.tmdb_id > 0
-                        && (e.poster_path.is_none()
-                            || cached_tmdb_local_path(
-                                &posters_dir,
-                                "w342",
-                                e.poster_path.as_deref(),
-                            )
-                            .is_none()
-                            || (e.media_type == "tv"
-                                && !storage
-                                    .get_torrent_progress(&e.key)
-                                    .ok()
-                                    .flatten()
-                                    .map(|p| p.watched)
-                                    .unwrap_or(false)))
+                        && ((e.poster_path.is_none() && e.refreshed_ts == 0)
+                            || (e.poster_path.is_some()
+                                && cached_tmdb_local_path(
+                                    &posters_dir,
+                                    "w342",
+                                    e.poster_path.as_deref(),
+                                )
+                                .is_none()))
                 })
                 .collect();
             let total_lib = lib_missing.len();
@@ -10246,6 +10392,17 @@ fn cached_tmdb_local_path(
         Some(dest.to_string_lossy().to_string())
     } else {
         None
+    }
+}
+
+fn record_last_used_source(ui: &AppWindow, storage: &Storage, label: &str, tab: i32) {
+    ui.global::<AppState>().set_last_used_source(label.into());
+    if let Ok(mut settings) = storage.get_settings() {
+        if settings.last_used_source_label != label || settings.last_used_source_tab != tab {
+            settings.last_used_source_label = label.to_string();
+            settings.last_used_source_tab = tab;
+            let _ = storage.save_settings(&settings);
+        }
     }
 }
 

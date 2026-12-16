@@ -180,6 +180,8 @@ pub struct AppSettings {
     pub auto_sync_hours: i32,
     pub download_speed_limit_mbps: i32,
     pub start_at_startup: bool,
+    #[serde(default)]
+    pub start_minimized: bool,
     pub close_to_tray: bool,
     pub onboarding_completed: bool,
     #[serde(default)]
@@ -203,6 +205,10 @@ pub struct AppSettings {
     pub trakt_username: String,
     #[serde(default = "default_trakt_scrobble_enabled")]
     pub trakt_scrobble_enabled: bool,
+    #[serde(default)]
+    pub last_used_source_label: String,
+    #[serde(default)]
+    pub last_used_source_tab: i32,
 }
 
 impl Default for AppSettings {
@@ -241,6 +247,7 @@ impl Default for AppSettings {
             auto_sync_hours: 0,
             download_speed_limit_mbps: 0,
             start_at_startup: false,
+            start_minimized: false,
             close_to_tray: false,
             onboarding_completed: false,
             discord_rpc: false,
@@ -253,6 +260,8 @@ impl Default for AppSettings {
             trakt_token_expires_at: 0,
             trakt_username: String::new(),
             trakt_scrobble_enabled: true,
+            last_used_source_label: String::new(),
+            last_used_source_tab: 0,
         }
     }
 }
