@@ -6,6 +6,7 @@ import { ChoicePill } from "controls.slint";
 export component StreamPickerModal inherits Rectangle {
     in property <bool> open: false;
     in property <string> title: "Select Stream";
+    private property <bool> plugin-menu-open: false;
 
     background: #000000C4;
     opacity: root.open ? 1.0 : 0.0;
@@ -112,43 +113,86 @@ export component StreamPickerModal inherits Rectangle {
                 background: Theme.border;
             }
 
-            // Quality / Source Filter & Sort Toolbar
-            if !AppState.stream-picker-loading : HorizontalLayout {
+            // Quality / Source Filter, Plugin Dropdown & Sort Toolbar
+            if !AppState.stream-picker-loading : VerticalLayout {
                 spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+
+                        for f in ["All", "4K", "1080p", "720p", "Direct", "P2P"] : ChoicePill {
+                            label: f;
+                            active: AppState.stream-picker-filter == f;
+                            clicked => {
+                                AppState.stream-picker-filter = f;
+                                Actions.filter-stream-picker(f, AppState.stream-picker-plugin, AppState.stream-picker-sort);
+                            }
+                        }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    // Plugin Provider Dropdown Button
+                    Rectangle {
+                        height: 28px;
+                        min-width: 140px;
+                        max-width: 220px;
+                        border-radius: Theme.radius-sm;
+                        background: pdrop-ta.has-hover || root.plugin-menu-open ? Theme.surface-elevated : Theme.surface-hover;
+                        border-width: 1px;
+                        border-color: root.plugin-menu-open || AppState.stream-picker-plugin != "All Plugins" ? Theme.accent : Theme.border;
+
+                        pdrop-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.plugin-menu-open = !root.plugin-menu-open; }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 6px;
+
+                            Text {
+                                text: AppState.stream-picker-plugin;
+                                color: AppState.stream-picker-plugin != "All Plugins" ? Theme.accent : Theme.text-primary;
+                                font-size: 11.5px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: root.plugin-menu-open ? "▴" : "▾";
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
 
                 HorizontalLayout {
                     spacing: 6px;
                     alignment: start;
 
-                    for f in ["All", "4K", "1080p", "720p", "Direct", "P2P"] : ChoicePill {
-                        label: f;
-                        active: AppState.stream-picker-filter == f;
-                        clicked => {
-                            AppState.stream-picker-filter = f;
-                            Actions.filter-stream-picker(f, AppState.stream-picker-sort);
-                        }
-                    }
-                }
-
-                Rectangle { horizontal-stretch: 1; }
-
-                HorizontalLayout {
-                    spacing: 6px;
-                    alignment: end;
-
                     Text {
-                        text: "Sort:";
+                        text: "Sort by:";
                         color: Theme.text-muted;
                         font-size: 11.5px;
                         vertical-alignment: center;
                     }
 
-                    for s in ["Quality", "Seeders", "Size"] : ChoicePill {
+                    for s in ["Quality", "Seeders", "Size", "Plugin"] : ChoicePill {
                         label: s;
                         active: AppState.stream-picker-sort == s;
                         clicked => {
                             AppState.stream-picker-sort = s;
-                            Actions.filter-stream-picker(AppState.stream-picker-filter, s);
+                            Actions.filter-stream-picker(AppState.stream-picker-filter, AppState.stream-picker-plugin, s);
                         }
                     }
                 }
@@ -421,6 +465,69 @@ export component StreamPickerModal inherits Rectangle {
                                         Actions.select-stream(stream.stream-index, true);
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Floating Plugin Dropdown Menu Overlay
+        if root.plugin-menu-open : TouchArea {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            clicked => { root.plugin-menu-open = false; }
+        }
+
+        if root.plugin-menu-open : Rectangle {
+            x: parent.width - 242px;
+            y: 122px;
+            width: 220px;
+            height: Math.min(240px, AppState.stream-picker-plugins.length * 34px + 12px);
+            border-radius: Theme.radius-md;
+            background: Theme.surface-elevated;
+            border-width: 1px;
+            border-color: Theme.border;
+            clip: true;
+
+            ScrollView {
+                width: 100%;
+                height: 100%;
+                content-width: self.visible-width;
+
+                VerticalLayout {
+                    width: parent.visible-width;
+                    padding: 6px;
+                    spacing: 2px;
+                    alignment: start;
+
+                    for p in AppState.stream-picker-plugins : Rectangle {
+                        height: 32px;
+                        border-radius: Theme.radius-sm;
+                        background: opt-ta.has-hover ? Theme.surface-hover : (AppState.stream-picker-plugin == p ? Theme.accent-soft : transparent);
+
+                        opt-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                AppState.stream-picker-plugin = p;
+                                root.plugin-menu-open = false;
+                                Actions.filter-stream-picker(AppState.stream-picker-filter, p, AppState.stream-picker-sort);
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+
+                            Text {
+                                text: p;
+                                color: AppState.stream-picker-plugin == p ? Theme.accent : Theme.text-primary;
+                                font-size: 12px;
+                                font-weight: AppState.stream-picker-plugin == p ? 700 : 500;
+                                vertical-alignment: center;
+                                overflow: elide;
                             }
                         }
                     }

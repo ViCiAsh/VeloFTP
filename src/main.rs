@@ -1534,6 +1534,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             ui.global::<AppState>().set_stream_picker_open(true);
             ui.global::<AppState>().set_stream_picker_loading(true);
             ui.global::<AppState>().set_stream_picker_filter("All".into());
+            ui.global::<AppState>().set_stream_picker_plugin("All Plugins".into());
+            ui.global::<AppState>().set_stream_picker_plugins(ModelRc::new(VecModel::from(vec![
+                SharedString::from("All Plugins"),
+            ])));
             ui.global::<AppState>().set_stream_picker_sort("Quality".into());
             ui.global::<AppState>().set_stream_picker_title(title_str.into());
             ui.global::<AppState>().set_stream_picker_key(key_str.into());
@@ -1614,12 +1618,30 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 };
 
-                let picker_streams = build_filtered_stream_picker_items(&streams, "All", "Quality");
+                // Build unique plugin list for dropdown
+                let mut plugin_names: Vec<String> = Vec::new();
+                for s in &streams {
+                    let pname = s
+                        .addon_name
+                        .clone()
+                        .unwrap_or_else(|| "Addon".to_string());
+                    if !plugin_names.contains(&pname) {
+                        plugin_names.push(pname);
+                    }
+                }
+                plugin_names.sort();
+                let mut plugin_options: Vec<SharedString> = vec!["All Plugins".into()];
+                plugin_options.extend(plugin_names.into_iter().map(SharedString::from));
+
+                let picker_streams =
+                    build_filtered_stream_picker_items(&streams, "All", "All Plugins", "Quality");
                 *resolved_bg.lock().unwrap_or_else(|e| e.into_inner()) = streams;
 
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_weak_bg.upgrade() {
                         ui.global::<AppState>().set_stream_picker_loading(false);
+                        ui.global::<AppState>()
+                            .set_stream_picker_plugins(ModelRc::new(VecModel::from(plugin_options)));
                         ui.global::<AppState>()
                             .set_stream_picker_streams(ModelRc::new(VecModel::from(picker_streams)));
                     }
@@ -1632,10 +1654,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let ui_weak = ui.as_weak();
         let resolved_c = resolved_streams.clone();
-        actions.on_filter_stream_picker(move |filter, sort| {
+        actions.on_filter_stream_picker(move |filter, plugin_filter, sort| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let guard = resolved_c.lock().unwrap_or_else(|e| e.into_inner());
-            let items = build_filtered_stream_picker_items(&guard, filter.as_str(), sort.as_str());
+            let items = build_filtered_stream_picker_items(
+                &guard,
+                filter.as_str(),
+                plugin_filter.as_str(),
+                sort.as_str(),
+            );
             ui.global::<AppState>()
                 .set_stream_picker_streams(ModelRc::new(VecModel::from(items)));
         });
@@ -7739,18 +7766,27 @@ fn update_search_results_async(
 fn build_filtered_stream_picker_items(
     streams: &[crate::stremio::ParsedStream],
     filter: &str,
+    plugin_filter: &str,
     sort: &str,
 ) -> Vec<StreamPickerData> {
     let mut indexed: Vec<(usize, &crate::stremio::ParsedStream)> = streams
         .iter()
         .enumerate()
-        .filter(|(_, s)| match filter {
-            "4K" => s.quality_tier() == "4K",
-            "1080p" => s.quality_tier() == "1080p",
-            "720p" => s.quality_tier() == "720p",
-            "Direct" => s.is_direct_http(),
-            "P2P" => s.is_p2p(),
-            _ => true,
+        .filter(|(_, s)| {
+            if plugin_filter != "All Plugins" && !plugin_filter.is_empty() {
+                let pname = s.addon_name.as_deref().unwrap_or("Addon");
+                if pname != plugin_filter {
+                    return false;
+                }
+            }
+            match filter {
+                "4K" => s.quality_tier() == "4K",
+                "1080p" => s.quality_tier() == "1080p",
+                "720p" => s.quality_tier() == "720p",
+                "Direct" => s.is_direct_http(),
+                "P2P" => s.is_p2p(),
+                _ => true,
+            }
         })
         .collect();
 
@@ -7763,6 +7799,14 @@ fn build_filtered_stream_picker_items(
             "Size" => b
                 .size_bytes_estimate()
                 .cmp(&a.size_bytes_estimate())
+                .then_with(|| b.seeders().cmp(&a.seeders())),
+            "Plugin" => a
+                .addon_name
+                .as_deref()
+                .unwrap_or("Addon")
+                .to_ascii_lowercase()
+                .cmp(&b.addon_name.as_deref().unwrap_or("Addon").to_ascii_lowercase())
+                .then_with(|| b.quality_score().cmp(&a.quality_score()))
                 .then_with(|| b.seeders().cmp(&a.seeders())),
             _ => b
                 .quality_score()

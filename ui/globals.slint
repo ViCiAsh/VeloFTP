@@ -450,6 +450,8 @@ export global AppState {
     in-out property <bool> stream-picker-loading: false;
     in-out property <string> stream-picker-title: "";
     in-out property <string> stream-picker-filter: "All";
+    in-out property <string> stream-picker-plugin: "All Plugins";
+    in-out property <[string]> stream-picker-plugins: ["All Plugins"];
     in-out property <string> stream-picker-sort: "Quality";
     in-out property <[StreamPickerData]> stream-picker-streams: [];
     in-out property <string> stream-picker-key: "";
@@ -587,7 +589,7 @@ export global Actions {
     callback remove-torrent-library-entry(string, bool);
     callback refresh-torrent-library-title(string);
     callback open-stream-picker(string, string, string, string); // key, imdb_id, title, media_type
-    callback filter-stream-picker(string, string); // filter, sort
+    callback filter-stream-picker(string, string, string); // quality_filter, plugin_filter, sort
     callback select-stream(int, bool); // stream_index, external_player
     callback play-magnet(string, bool); // magnet_or_hash, external_player
     callback confirm-p2p-warning(bool); // dont_show_again
