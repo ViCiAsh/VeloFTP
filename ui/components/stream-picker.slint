@@ -1,0 +1,952 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, AppState, Actions, StreamPickerData, FtpStreamOption } from "../globals.slint";
+import { AppButton } from "app-button.slint";
+import { ChoicePill } from "controls.slint";
+import { MorphDownloadButton } from "download-button.slint";
+
+export component StreamPickerModal inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> title: "Select Stream";
+    private property <bool> plugin-menu-open: false;
+
+    background: #000000C4;
+    opacity: root.open ? 1.0 : 0.0;
+    visible: self.opacity > 0.01;
+
+    animate opacity { duration: Theme.dur-fast; easing: ease-out; }
+
+    TouchArea {
+        enabled: root.open;
+        clicked => { AppState.stream-picker-open = false; }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (Theme.reduced-motion || root.open ? 0px : 18px);
+        width: Math.min(parent.width - 36px, 1040px);
+        height: Math.min(parent.height - 36px, 760px);
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        transform-scale: Theme.reduced-motion ? 1.0 : (root.open ? 1.0 : 0.97);
+        clip: true;
+
+        animate y { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+        animate transform-scale { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 26px;
+            spacing: 16px;
+
+            // Header
+            HorizontalLayout {
+                spacing: 14px;
+
+                VerticalLayout {
+                    spacing: 4px;
+                    horizontal-stretch: 1;
+
+                    Text {
+                        text: AppState.stream-picker-title != "" ? AppState.stream-picker-title : root.title;
+                        color: Theme.text-primary;
+                        font-size: 21px;
+                        font-weight: 800;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: AppState.stream-picker-source-tab == 0
+                            ? "\{AppState.stream-picker-ftp-loading ? (AppState.stream-picker-ftp-streams.length > 0 ? "\{AppState.stream-picker-ftp-streams.length} FTP found · \{AppState.stream-picker-ftp-status}" : (AppState.stream-picker-ftp-status != "" ? AppState.stream-picker-ftp-status : "Searching FTP servers...")) : "\{AppState.stream-picker-ftp-streams.length} FTP file\{AppState.stream-picker-ftp-streams.length == 1 ? "" : "s"}"} · \{AppState.stream-picker-loading ? "Searching torrents..." : "\{AppState.stream-picker-streams.length} torrent streams"}"
+                            : (AppState.stream-picker-loading
+                                ? "Querying enabled Stremio addons..."
+                                : "\{AppState.stream-picker-streams.length} torrent stream\{AppState.stream-picker-streams.length == 1 ? "" : "s"} · \{AppState.stream-picker-ftp-loading ? "Searching FTP..." : "\{AppState.stream-picker-ftp-streams.length} FTP files"}");
+                        color: Theme.text-muted;
+                        font-size: 13px;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+
+                    if !AppState.stream-picker-loading && AppState.stream-picker-source-tab == 1 : AppButton {
+                        label: "Retry";
+                        icon: @image-url("../assets/icons/sync.svg");
+                        has-icon: true;
+                        variant: "secondary";
+                        btn-height: 34px;
+                        clicked => {
+                            Actions.open-stream-picker(
+                                AppState.stream-picker-key,
+                                AppState.stream-picker-imdb-id,
+                                AppState.stream-picker-title,
+                                AppState.stream-picker-media-type
+                            );
+                        }
+                    }
+
+                    Rectangle {
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 17px;
+                        background: close-ta.has-hover ? Theme.surface-elevated : Theme.surface-hover;
+
+                        close-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { AppState.stream-picker-open = false; }
+                        }
+
+                        Text {
+                            text: "×";
+                            color: Theme.text-primary;
+                            font-size: 22px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // Unified Source Switcher: FTP | Torrents + Last Used Source Indicator
+            HorizontalLayout {
+                spacing: 8px;
+
+                ChoicePill {
+                    label: AppState.stream-picker-ftp-loading
+                        ? (AppState.stream-picker-ftp-streams.length > 0 ? "FTP (\{AppState.stream-picker-ftp-streams.length}+)" : "FTP (...)")
+                        : "FTP (\{AppState.stream-picker-ftp-streams.length})";
+                    active: AppState.stream-picker-source-tab == 0;
+                    clicked => {
+                        root.plugin-menu-open = false;
+                        AppState.stream-picker-source-tab = 0;
+                    }
+                }
+
+                ChoicePill {
+                    label: AppState.stream-picker-loading ? "Torrents (...)" : "Torrents (\{AppState.stream-picker-streams.length})";
+                    active: AppState.stream-picker-source-tab == 1;
+                    clicked => {
+                        AppState.stream-picker-source-tab = 1;
+                    }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                if AppState.last-used-source != "" : Rectangle {
+                    height: 26px;
+                    border-radius: 6px;
+                    background: Theme.accent-soft;
+                    border-width: 1px;
+                    border-color: Theme.accent;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 6px;
+
+                        Text {
+                            text: "Last used: \{AppState.last-used-source}";
+                            color: Theme.accent;
+                            font-size: 11.5px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // Divider
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+
+            // =========================================================
+            // TAB 0: FTP DIRECT STREAMS
+            // =========================================================
+            if AppState.stream-picker-source-tab == 0 && AppState.stream-picker-ftp-loading && AppState.stream-picker-ftp-streams.length == 0 : Rectangle {
+                vertical-stretch: 1;
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 14px;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 56px;
+                            height: 56px;
+                            border-radius: 28px;
+                            background: Theme.accent-soft;
+                            border-width: 2px;
+                            border-color: Theme.accent;
+
+                            Image {
+                                source: @image-url("../assets/icons/sync.svg");
+                                width: 28px;
+                                height: 28px;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                colorize: Theme.accent;
+                                transform-rotation: Theme.reduced-motion ? 0deg : (Math.mod(animation-tick() / 1ms, 1000) * 0.36deg);
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: AppState.stream-picker-ftp-status != "" ? AppState.stream-picker-ftp-status : "Searching FTP servers...";
+                        color: Theme.text-primary;
+                        font-size: 16px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+
+                    Text {
+                        text: "Results will appear immediately as each server responds";
+                        color: Theme.text-muted;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            if AppState.stream-picker-source-tab == 0 && !AppState.stream-picker-ftp-loading && AppState.stream-picker-ftp-streams.length == 0 : Rectangle {
+                vertical-stretch: 1;
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 12px;
+
+                    Text {
+                        text: "No FTP files found for this title";
+                        color: Theme.text-primary;
+                        font-size: 16px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+
+                    Text {
+                        text: "Switch to Torrents, or click Index on slow FTP servers in the Servers tab for instant matching.";
+                        color: Theme.text-secondary;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        AppButton {
+                            label: "View Torrent Streams";
+                            variant: "primary";
+                            btn-height: 36px;
+                            clicked => { AppState.stream-picker-source-tab = 1; }
+                        }
+                    }
+                }
+            }
+
+            if AppState.stream-picker-source-tab == 0 && AppState.stream-picker-ftp-loading && AppState.stream-picker-ftp-streams.length > 0 : Rectangle {
+                height: 36px;
+                border-radius: Theme.radius-sm;
+                background: Theme.accent-soft;
+                border-width: 1px;
+                border-color: Theme.accent;
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 10px;
+                    alignment: start;
+
+                    Rectangle {
+                        width: 18px;
+                        height: 18px;
+                        y: (parent.height - self.height) / 2;
+
+                        Image {
+                            source: @image-url("../assets/icons/sync.svg");
+                            width: 16px;
+                            height: 16px;
+                            x: 1px;
+                            y: 1px;
+                            colorize: Theme.accent;
+                            transform-rotation: Theme.reduced-motion ? 0deg : (Math.mod(animation-tick() / 1ms, 1000) * 0.36deg);
+                        }
+                    }
+
+                    Text {
+                        text: AppState.stream-picker-ftp-status != "" ? AppState.stream-picker-ftp-status : "Still searching slower FTP servers...";
+                        color: Theme.accent;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if AppState.stream-picker-source-tab == 0 && AppState.stream-picker-ftp-streams.length > 0 : ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+
+                VerticalLayout {
+                    width: parent.visible-width;
+                    alignment: start;
+                    spacing: 12px;
+                    padding-right: 6px;
+
+                    for fstream in AppState.stream-picker-ftp-streams : Rectangle {
+                        width: 100%;
+                        min-height: 86px;
+                        border-radius: Theme.radius-md;
+                        background: ftp-row-ta.has-hover ? Theme.surface-elevated : Theme.surface-hover;
+                        border-width: 1px;
+                        border-color: ftp-row-ta.has-hover ? Theme.accent : Theme.border;
+
+                        animate background { duration: Theme.dur-fast; easing: ease-out; }
+                        animate border-color { duration: Theme.dur-fast; easing: ease-out; }
+
+                        ftp-row-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                AppState.stream-picker-open = false;
+                                Actions.play-media(fstream.media-id);
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding: 16px;
+                            spacing: 16px;
+
+                            Rectangle {
+                                width: 92px;
+                                height: 56px;
+                                border-radius: Theme.radius-sm;
+                                background: Theme.accent-soft;
+                                border-width: 1px;
+                                border-color: Theme.accent;
+
+                                VerticalLayout {
+                                    padding: 6px;
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: fstream.quality != "" ? fstream.quality : "DIRECT";
+                                        color: Theme.accent;
+                                        font-size: 12px;
+                                        font-weight: 800;
+                                        horizontal-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    Text {
+                                        text: "FTP";
+                                        color: Theme.text-muted;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 6px;
+                                min-width: 0px;
+
+                                Text {
+                                    text: fstream.file-name != "" ? fstream.file-name : fstream.label;
+                                    color: Theme.text-primary;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+
+                                    Rectangle {
+                                        height: 22px;
+                                        border-radius: 4px;
+                                        background: Theme.surface;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            Text {
+                                                text: fstream.server-name;
+                                                color: Theme.text-secondary;
+                                                font-size: 11.5px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    if fstream.size-text != "" : Rectangle {
+                                        height: 22px;
+                                        border-radius: 4px;
+                                        background: Theme.surface;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            Text {
+                                                text: fstream.size-text;
+                                                color: Theme.text-secondary;
+                                                font-size: 11.5px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    if AppState.last-used-source == ("FTP · " + fstream.server-name) : Rectangle {
+                                        height: 22px;
+                                        border-radius: 4px;
+                                        background: Theme.accent-soft;
+                                        border-width: 1px;
+                                        border-color: Theme.accent;
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            Text {
+                                                text: "Last Used";
+                                                color: Theme.accent;
+                                                font-size: 11px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: end;
+
+                                MorphDownloadButton {
+                                    compact: true;
+                                    btn-height: 36px;
+                                    state: fstream.download-state;
+                                    progress: fstream.download-progress;
+                                    start-download => { Actions.download-media(fstream.media-id); }
+                                    open-downloads => { AppState.stream-picker-open = false; Actions.close-detail(); Actions.switch-tab(6); }
+                                }
+
+                                AppButton {
+                                    label: "External";
+                                    icon: @image-url("../assets/icons/external.svg");
+                                    has-icon: true;
+                                    variant: "secondary";
+                                    btn-height: 36px;
+                                    clicked => {
+                                        AppState.stream-picker-open = false;
+                                        Actions.request-external-play(fstream.media-id);
+                                    }
+                                }
+
+                                AppButton {
+                                    label: "Play";
+                                    icon: @image-url("../assets/icons/play.svg");
+                                    has-icon: true;
+                                    variant: "primary";
+                                    btn-height: 36px;
+                                    clicked => {
+                                        AppState.stream-picker-open = false;
+                                        Actions.play-media(fstream.media-id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // =========================================================
+            // TAB 1: TORRENT / STREMIO ADDON STREAMS
+            // =========================================================
+            // Quality / Source Filter, Plugin Dropdown & Sort Toolbar
+            if AppState.stream-picker-source-tab == 1 && !AppState.stream-picker-loading : VerticalLayout {
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+
+                        for f in ["All", "4K", "1080p", "720p", "Direct", "P2P"] : ChoicePill {
+                            label: f;
+                            active: AppState.stream-picker-filter == f;
+                            clicked => {
+                                AppState.stream-picker-filter = f;
+                                Actions.filter-stream-picker(f, AppState.stream-picker-plugin, AppState.stream-picker-sort);
+                            }
+                        }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    // Plugin Provider Dropdown Button
+                    Rectangle {
+                        height: 28px;
+                        min-width: 140px;
+                        max-width: 220px;
+                        border-radius: Theme.radius-sm;
+                        background: pdrop-ta.has-hover || root.plugin-menu-open ? Theme.surface-elevated : Theme.surface-hover;
+                        border-width: 1px;
+                        border-color: root.plugin-menu-open || AppState.stream-picker-plugin != "All Plugins" ? Theme.accent : Theme.border;
+
+                        pdrop-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.plugin-menu-open = !root.plugin-menu-open; }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 6px;
+
+                            Text {
+                                text: AppState.stream-picker-plugin;
+                                color: AppState.stream-picker-plugin != "All Plugins" ? Theme.accent : Theme.text-primary;
+                                font-size: 11.5px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: root.plugin-menu-open ? "▲" : "▼";
+                                color: Theme.text-muted;
+                                font-size: 9px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+
+                    Text {
+                        text: "Sort by:";
+                        color: Theme.text-muted;
+                        font-size: 11.5px;
+                        vertical-alignment: center;
+                    }
+
+                    for s in ["Quality", "Seeders", "Size", "Plugin"] : ChoicePill {
+                        label: s;
+                        active: AppState.stream-picker-sort == s;
+                        clicked => {
+                            AppState.stream-picker-sort = s;
+                            Actions.filter-stream-picker(AppState.stream-picker-filter, AppState.stream-picker-plugin, s);
+                        }
+                    }
+                }
+            }
+
+            // Loading state with rotating spinner
+            if AppState.stream-picker-source-tab == 1 && AppState.stream-picker-loading : Rectangle {
+                vertical-stretch: 1;
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 14px;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 56px;
+                            height: 56px;
+                            border-radius: 28px;
+                            background: Theme.accent-soft;
+                            border-width: 2px;
+                            border-color: Theme.accent;
+
+                            Image {
+                                source: @image-url("../assets/icons/sync.svg");
+                                width: 28px;
+                                height: 28px;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                colorize: Theme.accent;
+                                transform-rotation: Theme.reduced-motion ? 0deg : (Math.mod(animation-tick() / 1ms, 1000) * 0.36deg);
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "Fetching streams from addons...";
+                        color: Theme.text-primary;
+                        font-size: 16px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+
+                    Text {
+                        text: "Querying all enabled Stremio plugins concurrently";
+                        color: Theme.text-muted;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            // Empty state
+            if AppState.stream-picker-source-tab == 1 && !AppState.stream-picker-loading && AppState.stream-picker-streams.length == 0 : Rectangle {
+                vertical-stretch: 1;
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 10px;
+
+                    Text {
+                        text: "No streams found";
+                        color: Theme.text-primary;
+                        font-size: 15px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+
+                    Text {
+                        text: "Make sure you have a Stremio stream addon installed and enabled in the Plugins tab.";
+                        color: Theme.text-secondary;
+                        font-size: 12.5px;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        AppButton {
+                            label: "Open Plugins";
+                            variant: "secondary";
+                            btn-height: 34px;
+                            clicked => {
+                                AppState.stream-picker-open = false;
+                                Actions.close-torrent-detail();
+                                Actions.switch-tab(13);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Streams list
+            if AppState.stream-picker-source-tab == 1 && !AppState.stream-picker-loading && AppState.stream-picker-streams.length > 0 : ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+
+                VerticalLayout {
+                    width: parent.visible-width;
+                    alignment: start;
+                    spacing: 12px;
+                    padding-right: 6px;
+
+                    for stream in AppState.stream-picker-streams : Rectangle {
+                        width: 100%;
+                        min-height: 88px;
+                        border-radius: Theme.radius-md;
+                        background: row-ta.has-hover && stream.supported ? Theme.surface-elevated : Theme.surface-hover;
+                        border-width: 1px;
+                        border-color: !stream.supported ? Theme.danger : (row-ta.has-hover ? Theme.accent : Theme.border);
+
+                        animate background { duration: Theme.dur-fast; easing: ease-out; }
+                        animate border-color { duration: Theme.dur-fast; easing: ease-out; }
+
+                        row-ta := TouchArea {
+                            enabled: stream.supported;
+                            mouse-cursor: stream.supported ? pointer : default;
+                            clicked => {
+                                if stream.supported {
+                                    Actions.select-stream(stream.stream-index, false);
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding: 16px;
+                            spacing: 16px;
+
+                            // Left quality badge column
+                            Rectangle {
+                                width: 92px;
+                                height: 56px;
+                                border-radius: Theme.radius-sm;
+                                background: !stream.supported ? #E5393524 : Theme.accent-soft;
+                                border-width: 1px;
+                                border-color: !stream.supported ? Theme.danger : Theme.accent;
+
+                                VerticalLayout {
+                                    padding: 6px;
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: !stream.supported ? "ERROR" : (stream.quality != "" ? stream.quality : "STREAM");
+                                        color: !stream.supported ? Theme.danger : Theme.accent;
+                                        font-size: 12px;
+                                        font-weight: 800;
+                                        horizontal-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    if stream.source-badge != "" : Text {
+                                        text: !stream.supported ? "Retryable" : stream.source-badge;
+                                        color: Theme.text-muted;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                            }
+
+                            // Center details column
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 7px;
+                                min-width: 0px;
+
+                                Text {
+                                    text: !stream.supported
+                                        ? "\{stream.addon-name} timed out or failed"
+                                        : (stream.title != "" ? stream.title : stream.addon-name);
+                                    color: stream.supported ? Theme.text-primary : Theme.danger;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+
+                                    // Addon badge
+                                    Rectangle {
+                                        height: 20px;
+                                        border-radius: 4px;
+                                        background: Theme.surface;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        HorizontalLayout {
+                                            padding-left: 7px;
+                                            padding-right: 7px;
+                                            Text {
+                                                text: stream.addon-name;
+                                                color: Theme.text-secondary;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    if stream.size != "" : Rectangle {
+                                        height: 20px;
+                                        border-radius: 4px;
+                                        background: Theme.surface;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        HorizontalLayout {
+                                            padding-left: 7px;
+                                            padding-right: 7px;
+                                            Text {
+                                                text: stream.size;
+                                                color: Theme.text-secondary;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    if stream.seeders != "" : Rectangle {
+                                        height: 20px;
+                                        border-radius: 4px;
+                                        background: #22C55E22;
+                                        border-width: 1px;
+                                        border-color: #22C55E55;
+                                        HorizontalLayout {
+                                            padding-left: 7px;
+                                            padding-right: 7px;
+                                            Text {
+                                                text: "Seeders: " + stream.seeders;
+                                                color: #4ADE80;
+                                                font-size: 11px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    if AppState.last-used-source == ("Torrent · " + stream.addon-name) : Rectangle {
+                                        height: 20px;
+                                        border-radius: 4px;
+                                        background: Theme.accent-soft;
+                                        border-width: 1px;
+                                        border-color: Theme.accent;
+                                        HorizontalLayout {
+                                            padding-left: 7px;
+                                            padding-right: 7px;
+                                            Text {
+                                                text: "Last Used";
+                                                color: Theme.accent;
+                                                font-size: 10.5px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if !stream.supported && stream.unsupported-reason != "" : Text {
+                                    text: stream.unsupported-reason;
+                                    color: Theme.danger;
+                                    font-size: 11.5px;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            // Right action buttons (Built-in Play + External VLC/mpv, or Retry on error)
+                            if !stream.supported : HorizontalLayout {
+                                alignment: center;
+
+                                AppButton {
+                                    label: "Retry";
+                                    icon: @image-url("../assets/icons/sync.svg");
+                                    has-icon: true;
+                                    variant: "secondary";
+                                    btn-height: 32px;
+                                    clicked => {
+                                        Actions.open-stream-picker(
+                                            AppState.stream-picker-key,
+                                            AppState.stream-picker-imdb-id,
+                                            AppState.stream-picker-title,
+                                            AppState.stream-picker-media-type
+                                        );
+                                    }
+                                }
+                            }
+
+                            if stream.supported : HorizontalLayout {
+                                spacing: 8px;
+                                alignment: center;
+
+                                AppButton {
+                                    label: "";
+                                    icon: @image-url("../assets/icons/download.svg");
+                                    has-icon: true;
+                                    variant: "secondary";
+                                    btn-height: 36px;
+                                    clicked => {
+                                        Actions.download-torrent-stream(stream.stream-index);
+                                    }
+                                }
+
+                                AppButton {
+                                    label: "";
+                                    icon: @image-url("../assets/icons/external.svg");
+                                    has-icon: true;
+                                    variant: "secondary";
+                                    btn-height: 36px;
+                                    clicked => {
+                                        Actions.select-stream(stream.stream-index, true);
+                                    }
+                                }
+
+                                AppButton {
+                                    label: "Play";
+                                    icon: @image-url("../assets/icons/play.svg");
+                                    has-icon: true;
+                                    variant: "primary";
+                                    btn-height: 36px;
+                                    clicked => {
+                                        Actions.select-stream(stream.stream-index, false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Floating Plugin Dropdown Menu Overlay
+        if root.plugin-menu-open : TouchArea {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            clicked => { root.plugin-menu-open = false; }
+        }
+
+        if root.plugin-menu-open : Rectangle {
+            x: parent.width - 242px;
+            y: 122px;
+            width: 220px;
+            height: Math.min(240px, AppState.stream-picker-plugins.length * 34px + 12px);
+            border-radius: Theme.radius-md;
+            background: Theme.surface-elevated;
+            border-width: 1px;
+            border-color: Theme.border;
+            clip: true;
+
+            ScrollView {
+                width: 100%;
+                height: 100%;
+                content-width: self.visible-width;
+
+                VerticalLayout {
+                    width: parent.visible-width;
+                    padding: 6px;
+                    spacing: 2px;
+                    alignment: start;
+
+                    for p in AppState.stream-picker-plugins : Rectangle {
+                        height: 32px;
+                        border-radius: Theme.radius-sm;
+                        background: opt-ta.has-hover ? Theme.surface-hover : (AppState.stream-picker-plugin == p ? Theme.accent-soft : transparent);
+
+                        opt-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                AppState.stream-picker-plugin = p;
+                                root.plugin-menu-open = false;
+                                Actions.filter-stream-picker(AppState.stream-picker-filter, p, AppState.stream-picker-sort);
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+
+                            Text {
+                                text: p;
+                                color: AppState.stream-picker-plugin == p ? Theme.accent : Theme.text-primary;
+                                font-size: 12px;
+                                font-weight: AppState.stream-picker-plugin == p ? 700 : 500;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -3,6 +3,18 @@ export struct TrackOptionData {
     label: string,
 }
 
+export struct AddonItemData {
+    id: string,
+    name: string,
+    description: string,
+    version: string,
+    url: string,
+    enabled: bool,
+    installed: string,
+    status: string, // "online", "checking", "offline", "disabled", "unknown"
+    status-text: string,
+}
+
 export struct MediaCardData {
     id: string,
     title: string,
@@ -48,6 +60,7 @@ export struct EpisodeItemData {
     server-name: string,
     download-state: int,
     download-progress: float,
+    watched: bool,
 }
 
 export struct TmdbMatchOption {
@@ -79,7 +92,11 @@ export struct DetailData {
     open: bool,
     is-show: bool,
     item-key: string,
+    tmdb-id: int,
     in-watchlist: bool,
+    in-currently-watching: bool,
+    library-status: string,
+    user-rating: int,
     is-watched: bool,
     category-badge: string,
     title: string,
@@ -95,6 +112,10 @@ export struct DetailData {
     has-backdrop: bool,
     seasons: [int],
     selected-season: int,
+    watched-episodes-count: int,
+    total-episodes-count: int,
+    next-episode-media-id: string,
+    next-episode-label: string,
     episodes: [EpisodeItemData],
     versions: [VersionItemData],
     similar-items: [MediaCardData],
@@ -103,6 +124,94 @@ export struct DetailData {
     fix-match-open: bool,
     fix-match-results: [TmdbMatchOption],
     fix-match-status: string,
+}
+
+export struct FtpStreamOption {
+    media-id: string,
+    server-name: string,
+    quality: string,
+    size-text: string,
+    file-name: string,
+    label: string,
+    download-state: int,
+    download-progress: float,
+}
+
+export struct StreamPickerData {
+    stream-index: int,
+    addon-id: string,
+    addon-name: string,
+    title: string,
+    quality: string,
+    size: string,
+    seeders: string,
+    source-badge: string,
+    is-p2p: bool,
+    supported: bool,
+    unsupported-reason: string,
+}
+
+export struct TorrentEpisodeData {
+    season: int,
+    episode: int,
+    name: string,
+    overview: string,
+    air-date: string,
+    progress: float,
+    watched: bool,
+    is-unreleased: bool,
+    has-still: bool,
+    still: image,
+}
+
+export struct TorrentDetailData {
+    open: bool,
+    is-series: bool,
+    tmdb-id: int,
+    imdb-id: string,
+    title: string,
+    meta-line: string,
+    overview: string,
+    in-library: bool,
+    in-currently-watching: bool,
+    library-status: string,
+    user-rating: int,
+    is-watched: bool,
+    is-unreleased: bool,
+    poster: image,
+    has-poster: bool,
+    backdrop: image,
+    has-backdrop: bool,
+    seasons: [int],
+    selected-season: int,
+    watched-episodes-count: int,
+    total-episodes-count: int,
+    next-episode-season: int,
+    next-episode-number: int,
+    next-episode-label: string,
+    episodes: [TorrentEpisodeData],
+    trailer-url: string,
+    recommendations: [MediaCardData],
+}
+
+export struct AiringItemData {
+    tmdb-id: int,
+    title: string,
+    episode-label: string,
+    air-date: string,
+    weekday: string,
+    countdown: string,
+    is-imminent: bool,
+    has-poster: bool,
+    poster: image,
+}
+
+export struct CommandItemData {
+    title: string,
+    subtitle: string,
+    badge: string,
+    action-kind: string,
+    action-arg: string,
 }
 
 export struct ToastState {
@@ -148,6 +257,8 @@ export struct HistoryItemData {
     title: string,
     subtitle: string,
     progress: float,
+    has-thumbnail: bool,
+    thumbnail: image,
 }
 
 export struct DownloadItemData {
@@ -223,6 +334,7 @@ export struct PlayerState {
     frame: image,
     has-prev-episode: bool,
     has-next-episode: bool,
+    current-episode-index: int,
     local-path: string,
     status-text: string,
     toast-text: string,
@@ -236,6 +348,14 @@ export struct PlayerState {
     up-next-visible: bool,
     up-next-title: string,
     up-next-countdown: int,
+    skip-segment-visible: bool,
+    skip-segment-label: string,
+    skip-segment-end-secs: float,
+    aniskip-status-text: string,
+    aniskip-op-start-ratio: float,
+    aniskip-op-end-ratio: float,
+    aniskip-ed-start-ratio: float,
+    aniskip-ed-end-ratio: float,
     ab-label: string,
     sleep-timer-label: string,
     audio-preset: string,
@@ -369,6 +489,11 @@ export global Theme {
     out property <duration> dur-modal: reduced-motion ? 0ms : 270ms;
 }
 
+export struct PrefToggleChip {
+    label: string,
+    selected: bool,
+}
+
 export global AppState {
     in property <image> app-icon;
     in-out property <int> active-tab: 0;
@@ -384,6 +509,59 @@ export global AppState {
     in-out property <string> sort-mode: "Title A-Z";
     in-out property <string> selected-genre-filter: "All Genres";
     in-out property <bool> unwatched-only: false;
+    in-out property <int> library-section: 0; // 0 = Saved, 1 = Currently Watching
+    in-out property <string> library-sort: "All"; // "All", "FTP First", "Torrent First"
+    in-out property <string> library-category: "All"; // "All", "Movies", "TV Shows", "Anime"
+    in-out property <int> settings-tab: 0; // 0=Appearance, 1=Playback, 2=Integrations, 3=Storage, 4=Diagnostics
+    in property <[MediaCardData]> library-combined-items: [];
+    in property <[MediaCardData]> currently-watching-items: [];
+    in-out property <int> torrent-section: 0; // 0 = Discover
+    in-out property <string> torrent-search-query: "";
+    in-out property <int> torrent-search-type: 0; // 0 = All, 1 = Movies, 2 = Series
+    in-out property <bool> torrent-search-loading: false;
+    in-out property <string> torrent-search-status: "";
+    in property <[MediaCardData]> torrent-search-results: [];
+    in property <[MediaCardData]> torrent-trending-items: [];
+    in property <[MediaCardData]> torrent-library-items: [];
+    in-out property <bool> torrent-detail-loading: false;
+    in-out property <string> torrent-ep-search: "";
+    in-out property <bool> torrent-ep-hide-watched: false;
+    in-out property <bool> torrent-ep-newest-first: false;
+    in-out property <bool> torrent-remove-confirm-open: false;
+    in-out property <string> torrent-remove-key: "";
+    in-out property <string> torrent-remove-title: "";
+    in-out property <bool> stream-picker-open: false;
+    in-out property <bool> stream-picker-loading: false;
+    in-out property <bool> stream-picker-ftp-loading: false;
+    in-out property <string> stream-picker-ftp-status: "";
+    in-out property <int> stream-picker-source-tab: 0; // 0 = FTP, 1 = Torrents
+    in-out property <string> last-used-source: "";
+    in property <[FtpStreamOption]> stream-picker-ftp-streams: [];
+    in-out property <string> stream-picker-title: "";
+    in-out property <string> stream-picker-filter: "All";
+    in-out property <string> stream-picker-plugin: "All Plugins";
+    in-out property <[string]> stream-picker-plugins: ["All Plugins"];
+    in-out property <string> stream-picker-sort: "Quality";
+    in-out property <[StreamPickerData]> stream-picker-streams: [];
+    in-out property <string> stream-picker-key: "";
+    in-out property <string> stream-picker-imdb-id: "";
+    in-out property <string> stream-picker-media-type: "movie";
+    in-out property <bool> magnet-modal-open: false;
+    in-out property <string> magnet-modal-input: "";
+    in-out property <string> magnet-modal-error: "";
+    in-out property <bool> p2p-warning-open: false;
+    in-out property <bool> adult-gate-open: false;
+    in-out property <string> pending-stream-action: "";
+    in-out property <string> adult-gate-pin: "";
+    in-out property <bool> addon-install-open: false;
+    in-out property <string> addon-install-url: "";
+    in-out property <string> addon-install-status: "";
+    in-out property <bool> addon-install-loading: false;
+    in property <[AddonItemData]> addon-list: [];
+    in-out property <string> addon-remove-id: "";
+    in-out property <string> addon-remove-name: "";
+    in-out property <bool> addon-remove-confirm-open: false;
+    in-out property <string> source-filter: "All"; // "All", "FTP", "Torrent"
     in property <[string]> server-filter-options: ["All Servers"];
     in property <[string]> genre-filter-options: ["All Genres"];
     in property <HeroData> hero;
@@ -405,6 +583,7 @@ export global AppState {
     in property <[DownloadItemData]> downloads-list;
     in-out property <BrowserState> browser;
     in-out property <DetailData> detail;
+    in-out property <TorrentDetailData> torrent-detail;
     in-out property <ExternalPickerState> external-picker;
     in-out property <PlayerState> player;
     in property <string> status-banner: "Ready";
@@ -424,6 +603,21 @@ export global AppState {
     // Settings & player style preferences
     in-out property <string> tmdb-api-key: "";
     in-out property <string> opensubtitles-api-key: "";
+    in-out property <string> trakt-client-id: "";
+    in-out property <string> trakt-client-secret: "";
+    in-out property <bool> trakt-connected: false;
+    in-out property <string> trakt-username: "";
+    in-out property <bool> trakt-scrobble-enabled: true;
+    in-out property <bool> trakt-auto-sync-startup: true;
+    in-out property <string> library-status-filter: "All";
+    in property <[AiringItemData]> airing-schedule-items: [];
+    in-out property <bool> airing-calendar-open: false;
+    in-out property <string> airing-calendar-day-filter: "All";
+    in-out property <bool> trakt-auth-pending: false;
+    in-out property <string> trakt-user-code: "";
+    in-out property <string> trakt-verification-url: "";
+    in-out property <string> trakt-status-text: "";
+    in-out property <bool> trakt-syncing: false;
     in-out property <string> player-path: "";
     in-out property <string> download-dir: "";
     in-out property <bool> auto-launch-windows-default: true;
@@ -443,12 +637,27 @@ export global AppState {
     in-out property <bool> show-skip-intro: true;
     in-out property <int> skip-intro-seconds: 85;
     in-out property <string> skip-intro-secs-text: "85";
+    in-out property <bool> aniskip-enabled: true;
+    in-out property <bool> skip-chapters-enabled: true;
+    in-out property <bool> aniskip-auto-skip: false;
     in-out property <bool> show-chapter-markers: true;
     in-out property <bool> autoplay-next: true;
     in-out property <bool> hw-accel: true;
     in-out property <int> auto-sync-hours: 0;
     in-out property <int> download-speed-limit: 0;
+    in-out property <int> max-concurrent-downloads: 2;
+    in-out property <bool> smart-autoplay-best-stream: false;
+    in-out property <string> preferred-stream-quality: "1080p";
+    in-out property <string> pref-content-language: "All";
+    in-out property <string> pref-favorite-genres: "";
+    in property <[PrefToggleChip]> pref-language-chips: [];
+    in property <[PrefToggleChip]> pref-genre-chips: [];
+    in-out property <string> pref-discovery-sort: "Trending";
+    in-out property <string> catalog-sort-mode: "Trending";
+    in-out property <int> cache-size-limit-mb: 500;
+    in property <string> cache-usage-text: "0 MB";
     in-out property <bool> start-at-startup: false;
+    in-out property <bool> start-minimized: false;
     in-out property <bool> close-to-tray: false;
     in-out property <bool> discord-rpc: false;
     in-out property <string> preferred-audio-lang: "Default";
@@ -469,6 +678,15 @@ export global AppState {
     in property <bool> update-available: false;
     in property <string> update-version: "";
     in property <string> update-url: "";
+    in-out property <int> search-tmdb-type: 0; // 0 = All, 1 = Movies, 2 = TV Shows, 3 = Anime
+    in-out property <bool> release-notif-open: false;
+    in-out property <string> release-notif-title: "";
+    in-out property <string> release-notif-subtitle: "";
+    in-out property <string> release-notif-action-key: "";
+    in-out property <bool> command-palette-open: false;
+    in-out property <string> command-palette-query: "";
+    in property <[CommandItemData]> command-palette-results: [];
+    in-out property <bool> shortcuts-modal-open: false;
     in property <string> update-status: "";
 }
 
@@ -485,12 +703,42 @@ export global Actions {
     callback open-external-url(string);
     callback dismiss-download-toast();
     callback search-changed(string);
+    callback torrent-search-changed(string);
     callback filter-changed(string, string);
+    callback source-filter-changed(string);
+    callback open-unified-ftp-streams(string, string, int, int); // item_key, title, season, episode (0,0 for movie)
     callback open-detail(string, string);
     callback toggle-watchlist(string);
+    callback toggle-currently-watching(string);
+    callback set-library-status(string, string);
+    callback rate-on-trakt(string, int);
+    callback library-sort-changed(string);
     callback toggle-watched(string);
+    callback quick-card-toggle-watched(string, string);
+    callback quick-card-remove-library(string, string, string);
+    callback toggle-ftp-episode-watched(string); // media_id
+    callback mark-ftp-show-all-watched(string, bool); // item_key, watched
+    callback mark-ftp-episodes-range-watched(string, int, int, int); // item_key, season, from_ep, to_ep
+    callback toggle-torrent-movie-watched(int); // tmdb_id
+    callback toggle-torrent-episode-watched(int, int, int); // tmdb_id, season, episode
+    callback mark-torrent-show-all-watched(int, bool); // tmdb_id, watched
+    callback mark-torrent-episodes-range-watched(int, int, int, int); // tmdb_id, season, from_ep, to_ep
     callback select-season(int);
     callback close-detail();
+    callback close-torrent-detail();
+    callback open-torrent-detail(int, string);
+    callback torrent-select-season(int);
+    callback filter-torrent-episodes(string, bool, bool);
+    callback refresh-torrent-trending();
+    callback toggle-torrent-library(int, string, string);
+    callback remove-torrent-library-entry(string, bool);
+    callback refresh-torrent-library-title(string);
+    callback open-stream-picker(string, string, string, string); // key, imdb_id, title, media_type
+    callback filter-stream-picker(string, string, string); // quality_filter, plugin_filter, sort
+    callback select-stream(int, bool); // stream_index, external_player
+    callback download-torrent-stream(int); // stream_index
+    callback play-magnet(string, bool); // magnet_or_hash, external_player
+    callback confirm-p2p-warning(bool); // dont_show_again
     callback play-media(string);
     callback request-external-play(string);
     callback open-external-picker(string);
@@ -498,10 +746,20 @@ export global Actions {
     callback add-custom-player(string, string);
     callback close-external-picker();
     callback set-auto-launch-default(bool);
+    callback install-addon(string);
+    callback test-addon(string);
+    callback test-all-addons();
+    callback remove-addon(string);
+    callback toggle-addon(string);
+    callback open-addon-config(string);
+    callback browse-download-dir();
+    callback dismiss-release-notif();
+    callback open-release-notif();
 
     // MX-Style Built-in Player actions
     callback player-mouse-moved();
     callback player-toggle-pause();
+    callback player-switch-source();
     callback player-seek(float);
     callback player-skip(float);
     callback player-skip-intro();
@@ -559,6 +817,7 @@ export global Actions {
 
     // Downloads & Servers & Live Browser
     callback download-media(string);
+    callback add-local-folder();
     callback pause-download(string);
     callback resume-download(string);
     callback cancel-download(string);
@@ -594,7 +853,17 @@ export global Actions {
 
     // Settings & Theme persistence
     callback save-all-settings();
+    callback trakt-connect();
+    callback trakt-cancel-auth();
+    callback trakt-disconnect();
+    callback trakt-pull-watched();
     callback refresh-tmdb();
     callback stop-tmdb-fetch();
     callback stop-busy-task();
+    callback command-palette-search(string);
+    callback command-palette-execute(string, string);
+    callback clear-non-library-cache();
+    callback refresh-tmdb-catalogs();
+    callback toggle-pref-language(string);
+    callback toggle-pref-genre(string);
 }

@@ -1,0 +1,139 @@
+import { Theme, AppState, Actions } from "../globals.slint";
+import { AppButton } from "app-button.slint";
+import { StyledInput } from "controls.slint";
+
+export component MagnetPlayModal inherits Rectangle {
+    in property <bool> open: false;
+
+    background: #000000C4;
+    opacity: root.open ? 1.0 : 0.0;
+    visible: self.opacity > 0.01;
+
+    animate opacity { duration: Theme.dur-fast; easing: ease-out; }
+
+    TouchArea {
+        enabled: root.open;
+        clicked => { AppState.magnet-modal-open = false; }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (Theme.reduced-motion || root.open ? 0px : 18px);
+        width: Math.min(parent.width - 40px, 560px);
+        height: 266px;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        transform-scale: Theme.reduced-motion ? 1.0 : (root.open ? 1.0 : 0.96);
+        clip: true;
+
+        animate y { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+        animate transform-scale { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                spacing: 10px;
+
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../assets/icons/torrent.svg");
+                        width: 22px;
+                        height: 22px;
+                        colorize: Theme.accent;
+                    }
+                }
+
+                Text {
+                    text: "Stream Magnet Link or InfoHash";
+                    color: Theme.text-primary;
+                    font-size: 18px;
+                    font-weight: 800;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: close-ta.has-hover ? Theme.surface-elevated : Theme.surface-hover;
+
+                    close-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { AppState.magnet-modal-open = false; }
+                    }
+
+                    Text {
+                        text: "×";
+                        color: Theme.text-primary;
+                        font-size: 19px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Text {
+                text: "Paste any magnet:? URI or BitTorrent infoHash to stream the video immediately without an addon.";
+                color: Theme.text-secondary;
+                font-size: 12.5px;
+                wrap: word-wrap;
+            }
+
+            StyledInput {
+                width: 100%;
+                placeholder: "magnet:?xt=urn:btih:... or 40-char infoHash";
+                text: AppState.magnet-modal-input;
+                edited(t) => {
+                    AppState.magnet-modal-input = t;
+                    AppState.magnet-modal-error = "";
+                }
+            }
+
+            if AppState.magnet-modal-error != "" : Text {
+                text: AppState.magnet-modal-error;
+                color: Theme.danger;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            Rectangle { vertical-stretch: 1; }
+
+            HorizontalLayout {
+                spacing: 10px;
+
+                AppButton {
+                    label: "Stream in Built-in Player";
+                    icon: @image-url("../assets/icons/play.svg");
+                    has-icon: true;
+                    variant: "primary";
+                    btn-height: 38px;
+                    horizontal-stretch: 1;
+                    enabled: AppState.magnet-modal-input != "";
+                    clicked => {
+                        Actions.play-magnet(AppState.magnet-modal-input, false);
+                    }
+                }
+
+                AppButton {
+                    label: "External";
+                    icon: @image-url("../assets/icons/external.svg");
+                    has-icon: true;
+                    variant: "secondary";
+                    btn-height: 38px;
+                    enabled: AppState.magnet-modal-input != "";
+                    clicked => {
+                        Actions.play-magnet(AppState.magnet-modal-input, true);
+                    }
+                }
+            }
+        }
+    }
+}

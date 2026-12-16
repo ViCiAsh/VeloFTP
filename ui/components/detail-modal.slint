@@ -10,6 +10,9 @@ export component DetailModal inherits Rectangle {
     private property <string> manual-title: "";
     private property <string> manual-season: "";
     private property <string> manual-category: "Anime";
+    private property <bool> mark-range-open: false;
+    private property <string> range-from: "1";
+    private property <string> range-to: "12";
 
     background: #000000B8;
     opacity: root.open ? 1.0 : 0.0;
@@ -25,8 +28,8 @@ export component DetailModal inherits Rectangle {
     Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2 + (Theme.reduced-motion || root.open ? 0px : 18px);
-        width: Math.min(parent.width - 28px, 860px);
-        height: Math.min(parent.height - 28px, 640px);
+        width: Math.min(parent.width - 32px, 1120px);
+        height: Math.min(parent.height - 32px, 820px);
         border-radius: Theme.radius-lg;
         background: Theme.surface;
         border-width: 1px;
@@ -70,8 +73,8 @@ export component DetailModal inherits Rectangle {
                 spacing: 22px;
 
                 if root.width >= 580px : Rectangle {
-                    width: 146px;
-                    height: 218px;
+                    width: 168px;
+                    height: 252px;
                     border-radius: Theme.radius-md;
                     background: Theme.bg;
                     clip: true;
@@ -158,12 +161,37 @@ export component DetailModal inherits Rectangle {
                         }
 
                         AppButton {
-                            label: AppState.detail.in-watchlist ? "In My List" : "My List";
+                            label: "Streams";
+                            icon: @image-url("../assets/icons/torrent.svg");
+                            has-icon: true;
+                            variant: "secondary";
+                            clicked => {
+                                Actions.open-unified-ftp-streams(
+                                    AppState.detail.item-key,
+                                    AppState.detail.title,
+                                    0,
+                                    0
+                                );
+                            }
+                        }
+
+                        AppButton {
+                            label: AppState.detail.in-watchlist ? "In Library" : "Library";
                             icon: @image-url("../assets/icons/bookmark.svg");
                             has-icon: true;
                             variant: AppState.detail.in-watchlist ? "secondary" : "ghost";
                             clicked => {
                                 Actions.toggle-watchlist(AppState.detail.item-key);
+                            }
+                        }
+
+                        AppButton {
+                            label: AppState.detail.in-currently-watching ? "✓ Currently Watching" : "+ Currently Watching";
+                            icon: @image-url("../assets/icons/play.svg");
+                            has-icon: true;
+                            variant: AppState.detail.in-currently-watching ? "primary" : "ghost";
+                            clicked => {
+                                Actions.toggle-currently-watching(AppState.detail.item-key);
                             }
                         }
 
@@ -227,13 +255,33 @@ export component DetailModal inherits Rectangle {
                     if AppState.detail.is-show : FlexboxLayout {
                         spacing: 8px;
 
+                        if AppState.detail.next-episode-label != "" && AppState.detail.next-episode-media-id != "" : AppButton {
+                            label: AppState.detail.next-episode-label;
+                            icon: @image-url("../assets/icons/play.svg");
+                            has-icon: true;
+                            variant: "primary";
+                            clicked => {
+                                Actions.play-media(AppState.detail.next-episode-media-id);
+                            }
+                        }
+
                         AppButton {
-                            label: AppState.detail.in-watchlist ? "In My List" : "My List";
+                            label: AppState.detail.in-watchlist ? "In Library" : "Library";
                             icon: @image-url("../assets/icons/bookmark.svg");
                             has-icon: true;
                             variant: AppState.detail.in-watchlist ? "secondary" : "ghost";
                             clicked => {
                                 Actions.toggle-watchlist(AppState.detail.item-key);
+                            }
+                        }
+
+                        AppButton {
+                            label: AppState.detail.in-currently-watching ? "✓ Currently Watching" : "+ Currently Watching";
+                            icon: @image-url("../assets/icons/play.svg");
+                            has-icon: true;
+                            variant: AppState.detail.in-currently-watching ? "primary" : "ghost";
+                            clicked => {
+                                Actions.toggle-currently-watching(AppState.detail.item-key);
                             }
                         }
 
@@ -293,6 +341,71 @@ export component DetailModal inherits Rectangle {
                             label: pl.contains-current ? "✓ \{pl.name}" : "+ \{pl.name}";
                             active: pl.contains-current;
                             clicked => { Actions.toggle-playlist-item(pl.id, AppState.detail.item-key); }
+                        }
+                    }
+
+                    // Watchlist Status + Trakt 1-10 Star Rating Strip
+                    FlexboxLayout {
+                        spacing: 6px;
+
+                        for st in [
+                            { id: "watching", label: "Watching" },
+                            { id: "plan", label: "Plan" },
+                            { id: "completed", label: "Completed" },
+                            { id: "on_hold", label: "On Hold" },
+                            { id: "dropped", label: "Dropped" },
+                        ] : ChoicePill {
+                            label: st.label;
+                            active: AppState.detail.library-status == st.id
+                                || (st.id == "watching" && AppState.detail.library-status == "" && AppState.detail.in-currently-watching);
+                            clicked => {
+                                Actions.set-library-status(
+                                    AppState.detail.item-key,
+                                    AppState.detail.library-status == st.id ? "" : st.id
+                                );
+                            }
+                        }
+
+                        Rectangle { width: 8px; height: 1px; }
+
+                        Text {
+                            text: AppState.detail.user-rating > 0 ? "★ \{AppState.detail.user-rating}/10" : "Rate:";
+                            color: AppState.detail.user-rating > 0 ? #F59E0B : Theme.text-secondary;
+                            font-size: 11.5px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+
+                        for score in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : Rectangle {
+                            width: 24px;
+                            height: 24px;
+                            border-radius: 5px;
+                            background: AppState.detail.user-rating >= score
+                                ? #F59E0B28
+                                : (drt-ta.has-hover ? Theme.surface-hover : Theme.surface);
+                            border-width: 1px;
+                            border-color: AppState.detail.user-rating == score
+                                ? #F59E0B
+                                : (AppState.detail.user-rating >= score ? #F59E0B66 : Theme.border);
+
+                            drt-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    Actions.rate-on-trakt(
+                                        AppState.detail.item-key,
+                                        AppState.detail.user-rating == score ? 0 : score
+                                    );
+                                }
+                            }
+
+                            Text {
+                                text: "\{score}";
+                                color: AppState.detail.user-rating >= score ? #F59E0B : Theme.text-secondary;
+                                font-size: 10.5px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
                         }
                     }
                 }
@@ -525,48 +638,224 @@ export component DetailModal inherits Rectangle {
                         btn-height: 30px;
                         clicked => { Actions.select-season(s); }
                     }
+
+                    AppButton {
+                        label: "Download Season";
+                        icon: @image-url("../assets/icons/download.svg");
+                        has-icon: true;
+                        variant: "secondary";
+                        btn-height: 30px;
+                        clicked => { Actions.download-season(); }
+                    }
                 }
 
-                ScrollView {
-                    vertical-stretch: 1;
-                    content-width: self.visible-width;
+                // Mark as Watched Section (Mark All Episodes | Mark Episode Range)
+                if AppState.detail.total-episodes-count > 0 : VerticalLayout {
+                    spacing: 5px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Season Progress";
+                            color: Theme.text-muted;
+                            font-size: 11.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text {
+                            text: "\{AppState.detail.watched-episodes-count} / \{AppState.detail.total-episodes-count} watched · \{Math.round(AppState.detail.watched-episodes-count * 100 / AppState.detail.total-episodes-count)}%";
+                            color: AppState.detail.watched-episodes-count >= AppState.detail.total-episodes-count ? Theme.accent : Theme.text-secondary;
+                            font-size: 11.5px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 5px;
+                        border-radius: 2.5px;
+                        background: Theme.surface-elevated;
+                        clip: true;
+
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            height: 100%;
+                            width: parent.width * Math.clamp(AppState.detail.watched-episodes-count / AppState.detail.total-episodes-count, 0.0, 1.0);
+                            border-radius: 2.5px;
+                            background: Theme.accent;
+
+                            animate width { duration: 220ms; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+                        }
+                    }
+                }
+
+                // Mark as Watched Section (Mark All Episodes | Mark Episode Range)
+                Rectangle {
+                    border-radius: Theme.radius-sm;
+                    background: Theme.surface-elevated;
+                    border-width: 1px;
+                    border-color: Theme.border;
 
                     VerticalLayout {
-                        spacing: 4px;
+                        padding: 10px;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                Image {
+                                    source: @image-url("../assets/icons/eye.svg");
+                                    width: 15px;
+                                    height: 15px;
+                                    colorize: Theme.accent;
+                                }
+                            }
+
+                            Text {
+                                text: "Mark as Watched:";
+                                color: Theme.text-secondary;
+                                font-size: 12px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+
+                            AppButton {
+                                label: "Mark All Episodes";
+                                variant: "secondary";
+                                btn-height: 28px;
+                                clicked => {
+                                    Actions.mark-ftp-show-all-watched(AppState.detail.item-key, true);
+                                }
+                            }
+
+                            AppButton {
+                                label: "Mark Range";
+                                variant: root.mark-range-open ? "primary" : "secondary";
+                                btn-height: 28px;
+                                clicked => { root.mark-range-open = !root.mark-range-open; }
+                            }
+
+                            Rectangle { horizontal-stretch: 1; }
+
+                            AppButton {
+                                label: "Reset All";
+                                variant: "ghost";
+                                btn-height: 28px;
+                                clicked => {
+                                    Actions.mark-ftp-show-all-watched(AppState.detail.item-key, false);
+                                }
+                            }
+                        }
+
+                        if root.mark-range-open : HorizontalLayout {
+                            spacing: 8px;
+
+                            Text {
+                                text: "Season \{AppState.detail.selected-season} · Ep";
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+
+                            StyledInput {
+                                width: 64px;
+                                input-height: 28px;
+                                placeholder: "1";
+                                text <=> root.range-from;
+                            }
+
+                            Text {
+                                text: "to";
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+
+                            StyledInput {
+                                width: 64px;
+                                input-height: 28px;
+                                placeholder: "12";
+                                text <=> root.range-to;
+                            }
+
+                            AppButton {
+                                label: "Apply Range";
+                                variant: "primary";
+                                btn-height: 28px;
+                                clicked => {
+                                    Actions.mark-ftp-episodes-range-watched(
+                                        AppState.detail.item-key,
+                                        AppState.detail.selected-season,
+                                        root.range-from.to-float(),
+                                        root.range-to.to-float()
+                                    );
+                                    root.mark-range-open = false;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+
+                    ep-sv := ScrollView {
+                        x: 0px;
+                        y: 0px;
+                        width: 100%;
+                        height: 100%;
+                        content-width: self.visible-width;
+
+                        VerticalLayout {
+                            spacing: 10px;
+                            padding-right: 6px;
 
                         for ep in AppState.detail.episodes : Rectangle {
-                            height: 54px;
-                            border-radius: Theme.radius-sm;
+                            min-height: 76px;
+                            border-radius: Theme.radius-md;
                             background: ep-ta.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+                            border-width: 1px;
+                            border-color: ep-ta.has-hover ? Theme.accent : Theme.border;
 
                             ep-ta := TouchArea {
                                 mouse-cursor: pointer;
-                                clicked => { Actions.play-media(ep.media-id); }
+                                clicked => {
+                                    Actions.open-unified-ftp-streams(
+                                        AppState.detail.item-key,
+                                        "\{AppState.detail.title} · S\{ep.season}E\{ep.episode}",
+                                        ep.season,
+                                        ep.episode
+                                    );
+                                }
                             }
 
                             HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 10px;
-                                spacing: 8px;
+                                padding: 14px;
+                                spacing: 14px;
 
                                 VerticalLayout {
                                     alignment: center;
                                     horizontal-stretch: 1;
                                     min-width: 0px;
-                                    spacing: 2px;
+                                    spacing: 4px;
 
                                     Text {
                                         text: ep.label;
                                         color: Theme.text-primary;
-                                        font-size: 13px;
-                                        font-weight: 600;
-                                        overflow: elide;
+                                        font-size: 14.5px;
+                                        font-weight: 700;
+                                        wrap: word-wrap;
                                     }
 
                                     Text {
                                         text: ep.file-name;
                                         color: Theme.text-muted;
-                                        font-size: 11px;
+                                        font-size: 12px;
                                         overflow: elide;
                                     }
                                 }
@@ -575,9 +864,34 @@ export component DetailModal inherits Rectangle {
                                     alignment: center;
                                     HorizontalLayout {
                                         spacing: 8px;
+
+                                        // Per-episode Watched Eye toggle
+                                        Rectangle {
+                                            width: 34px;
+                                            height: 34px;
+                                            border-radius: Theme.radius-sm;
+                                            background: ep.watched ? #22C55E22 : (eye-ta.has-hover ? Theme.surface-hover : transparent);
+                                            border-width: 1px;
+                                            border-color: ep.watched ? #22C55E66 : Theme.border;
+
+                                            eye-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { Actions.toggle-ftp-episode-watched(ep.media-id); }
+                                            }
+
+                                            Image {
+                                                source: ep.watched ? @image-url("../assets/icons/eye.svg") : @image-url("../assets/icons/eye-off.svg");
+                                                width: 17px;
+                                                height: 17px;
+                                                x: (parent.width - self.width) / 2;
+                                                y: (parent.height - self.height) / 2;
+                                                colorize: ep.watched ? #4ADE80 : Theme.text-muted;
+                                            }
+                                        }
+
                                         MorphDownloadButton {
                                             compact: true;
-                                            btn-height: 32px;
+                                            btn-height: 34px;
                                             state: ep.download-state;
                                             progress: ep.download-progress;
                                             start-download => { Actions.download-media(ep.media-id); }
@@ -585,11 +899,17 @@ export component DetailModal inherits Rectangle {
                                         }
 
                                         AppButton {
-                                            icon: @image-url("../assets/icons/external.svg");
-                                            has-icon: true;
-                                            variant: "ghost";
-                                            btn-height: 32px;
-                                            clicked => { Actions.request-external-play(ep.media-id); }
+                                            label: "Streams";
+                                            variant: "secondary";
+                                            btn-height: 34px;
+                                            clicked => {
+                                                Actions.open-unified-ftp-streams(
+                                                    AppState.detail.item-key,
+                                                    "\{AppState.detail.title} · S\{ep.season}E\{ep.episode}",
+                                                    ep.season,
+                                                    ep.episode
+                                                );
+                                            }
                                         }
 
                                         AppButton {
@@ -597,7 +917,7 @@ export component DetailModal inherits Rectangle {
                                             icon: @image-url("../assets/icons/play.svg");
                                             has-icon: true;
                                             variant: "primary";
-                                            btn-height: 32px;
+                                            btn-height: 34px;
                                             clicked => { Actions.play-media(ep.media-id); }
                                         }
                                     }
@@ -606,58 +926,185 @@ export component DetailModal inherits Rectangle {
                         }
                     }
                 }
-            }
 
-            // Franchise / Collection & "More Like This" Shelf (for movies)
-            if !AppState.detail.fix-match-open && !AppState.detail.is-show && (AppState.detail.collection-items.length > 0 || AppState.detail.similar-items.length > 0) : VerticalLayout {
-                spacing: 8px;
+                    // Floating Scroll Top / Scroll Bottom Arrows for Episode Navigation
+                    if AppState.detail.episodes.length > 0 : VerticalLayout {
+                        x: parent.width - 50px;
+                        y: parent.height - 96px;
+                        width: 40px;
+                        height: 88px;
+                        spacing: 8px;
 
-                Text {
-                    text: AppState.detail.collection-items.length > 0
-                        ? AppState.detail.collection-title
-                        : "More Like This";
-                    color: Theme.text-primary;
-                    font-size: 13.5px;
-                    font-weight: 700;
-                }
+                        Rectangle {
+                            width: 40px;
+                            height: 40px;
+                            border-radius: 20px;
+                            background: ftp-top-ta.has-hover ? Theme.accent : Theme.surface-elevated;
+                            border-width: 1px;
+                            border-color: ftp-top-ta.has-hover ? Theme.accent : Theme.border;
+                            drop-shadow-blur: 10px;
+                            drop-shadow-color: #00000080;
 
-                FlexboxLayout {
-                    spacing: 10px;
+                            animate background { duration: Theme.dur-fast; easing: ease-out; }
 
-                    for sim in (AppState.detail.collection-items.length > 0 ? AppState.detail.collection-items : AppState.detail.similar-items) : Rectangle {
-                        width: 112px;
-                        height: 62px;
-                        border-radius: Theme.radius-sm;
-                        background: sim-ta.has-hover ? Theme.surface-hover : Theme.surface-elevated;
-                        border-width: 1px;
-                        border-color: sim-ta.has-hover ? Theme.accent : Theme.border;
-                        clip: true;
-
-                        animate border-color { duration: Theme.dur-fast; easing: ease-out; }
-
-                        sim-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { Actions.open-detail(sim.id, sim.kind); }
-                        }
-
-                        VerticalLayout {
-                            padding: 8px;
-                            alignment: center;
-                            spacing: 2px;
-
-                            Text {
-                                text: sim.title;
-                                color: Theme.text-primary;
-                                font-size: 11px;
-                                font-weight: 700;
-                                overflow: elide;
+                            ftp-top-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    ep-sv.content-y = 0px;
+                                }
                             }
 
                             Text {
-                                text: sim.rating != "" ? "★ \{sim.rating} · \{sim.subtitle}" : sim.subtitle;
-                                color: Theme.text-muted;
-                                font-size: 9.5px;
-                                overflow: elide;
+                                text: "↑";
+                                color: ftp-top-ta.has-hover ? Theme.bg : Theme.text-primary;
+                                font-size: 18px;
+                                font-weight: 800;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle {
+                            width: 40px;
+                            height: 40px;
+                            border-radius: 20px;
+                            background: ftp-bot-ta.has-hover ? Theme.accent : Theme.surface-elevated;
+                            border-width: 1px;
+                            border-color: ftp-bot-ta.has-hover ? Theme.accent : Theme.border;
+                            drop-shadow-blur: 10px;
+                            drop-shadow-color: #00000080;
+
+                            animate background { duration: Theme.dur-fast; easing: ease-out; }
+
+                            ftp-bot-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    ep-sv.content-y = Math.min(0px, ep-sv.visible-height - ep-sv.content-height);
+                                }
+                            }
+
+                            Text {
+                                text: "↓";
+                                color: ftp-bot-ta.has-hover ? Theme.bg : Theme.text-primary;
+                                font-size: 18px;
+                                font-weight: 800;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // "More Like This" Shelf (fetched from TMDB with posters)
+            if !AppState.detail.fix-match-open && !AppState.detail.is-show && AppState.detail.similar-items.length > 0 : VerticalLayout {
+                vertical-stretch: 1;
+                alignment: start;
+                spacing: 12px;
+
+                Rectangle { height: 1px; background: Theme.border; vertical-stretch: 0; }
+
+                Text {
+                    text: "More Like This";
+                    color: Theme.text-primary;
+                    font-size: 16px;
+                    font-weight: 700;
+                    vertical-stretch: 0;
+                }
+
+                Flickable {
+                    height: 228px;
+                    vertical-stretch: 0;
+                    content-width: dsim-row.preferred-width;
+                    content-height: 228px;
+
+                    dsim-row := HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+
+                        for sim in AppState.detail.similar-items : Rectangle {
+                            width: 132px;
+                            height: 224px;
+                            border-radius: Theme.radius-sm;
+                            background: sim-ta.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+                            border-width: 1px;
+                            border-color: sim-ta.has-hover ? Theme.accent : Theme.border;
+                            clip: true;
+
+                            animate border-color { duration: Theme.dur-fast; easing: ease-out; }
+
+                            sim-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Actions.open-detail(sim.id, sim.kind); }
+                            }
+
+                            VerticalLayout {
+                                spacing: 6px;
+
+                                Rectangle {
+                                    width: 132px;
+                                    height: 172px;
+                                    background: Theme.bg;
+                                    clip: true;
+
+                                    if sim.has-poster : Image {
+                                        source: sim.poster;
+                                        width: 100%;
+                                        height: 100%;
+                                        image-fit: cover;
+                                    }
+
+                                    if !sim.has-poster : Text {
+                                        text: sim.title;
+                                        color: Theme.text-muted;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        wrap: word-wrap;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        width: 116px;
+                                        x: 8px;
+                                    }
+
+                                    if sim.rating != "" : Rectangle {
+                                        x: parent.width - 42px;
+                                        y: 6px;
+                                        width: 36px;
+                                        height: 18px;
+                                        border-radius: 4px;
+                                        background: #000000B0;
+
+                                        Text {
+                                            text: "★ " + sim.rating;
+                                            color: #FBBF24;
+                                            font-size: 9.5px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: sim.title;
+                                        color: Theme.text-primary;
+                                        font-size: 11.5px;
+                                        font-weight: 700;
+                                        overflow: elide;
+                                    }
+
+                                    Text {
+                                        text: sim.subtitle;
+                                        color: Theme.text-muted;
+                                        font-size: 10px;
+                                        overflow: elide;
+                                    }
+                                }
                             }
                         }
                     }

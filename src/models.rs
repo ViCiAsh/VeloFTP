@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 pub enum ServerKind {
     Ftp,
     HttpIndex,
+    LocalFolder,
 }
 
 impl ServerKind {
@@ -11,6 +12,7 @@ impl ServerKind {
         match self {
             ServerKind::Ftp => "FTP",
             ServerKind::HttpIndex => "HTTP Index",
+            ServerKind::LocalFolder => "Local Folder",
         }
     }
 }
@@ -172,6 +174,12 @@ pub struct AppSettings {
     pub show_skip_intro: bool,
     #[serde(default = "default_skip_intro_seconds")]
     pub skip_intro_seconds: i32,
+    #[serde(default = "default_aniskip_enabled")]
+    pub aniskip_enabled: bool,
+    #[serde(default = "default_skip_chapters_enabled")]
+    pub skip_chapters_enabled: bool,
+    #[serde(default)]
+    pub aniskip_auto_skip: bool,
     #[serde(default = "default_show_chapter_markers")]
     pub show_chapter_markers: bool,
     pub autoplay_next: bool,
@@ -180,6 +188,8 @@ pub struct AppSettings {
     pub auto_sync_hours: i32,
     pub download_speed_limit_mbps: i32,
     pub start_at_startup: bool,
+    #[serde(default)]
+    pub start_minimized: bool,
     pub close_to_tray: bool,
     pub onboarding_completed: bool,
     #[serde(default)]
@@ -188,6 +198,47 @@ pub struct AppSettings {
     pub preferred_audio_lang: String,
     #[serde(default = "default_lang_pref")]
     pub preferred_sub_lang: String,
+    // Trakt scrobbling & watched sync
+    #[serde(default)]
+    pub trakt_client_id: String,
+    #[serde(default)]
+    pub trakt_client_secret: String,
+    #[serde(default)]
+    pub trakt_access_token: String,
+    #[serde(default)]
+    pub trakt_refresh_token: String,
+    #[serde(default)]
+    pub trakt_token_expires_at: i64,
+    #[serde(default)]
+    pub trakt_username: String,
+    #[serde(default = "default_trakt_scrobble_enabled")]
+    pub trakt_scrobble_enabled: bool,
+    #[serde(default)]
+    pub last_used_source_label: String,
+    #[serde(default)]
+    pub last_used_source_tab: i32,
+    #[serde(default)]
+    pub show_track_prefs: std::collections::HashMap<String, (String, String)>,
+    #[serde(default = "default_trakt_scrobble_enabled")]
+    pub trakt_auto_sync_startup: bool,
+    #[serde(default)]
+    pub library_statuses: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub user_ratings: std::collections::HashMap<String, u8>,
+    #[serde(default = "default_max_concurrent_downloads")]
+    pub max_concurrent_downloads: i32,
+    #[serde(default)]
+    pub smart_autoplay_best_stream: bool,
+    #[serde(default = "default_preferred_stream_quality")]
+    pub preferred_stream_quality: String,
+    #[serde(default = "default_pref_all")]
+    pub pref_content_language: String,
+    #[serde(default)]
+    pub pref_favorite_genres: String,
+    #[serde(default = "default_pref_discovery_sort")]
+    pub pref_discovery_sort: String,
+    #[serde(default = "default_cache_size_limit_mb")]
+    pub cache_size_limit_mb: i32,
 }
 
 impl Default for AppSettings {
@@ -219,6 +270,9 @@ impl Default for AppSettings {
             skip_seconds: 10,
             show_skip_intro: true,
             skip_intro_seconds: 85,
+            aniskip_enabled: true,
+            skip_chapters_enabled: true,
+            aniskip_auto_skip: false,
             show_chapter_markers: true,
             autoplay_next: true,
             hw_accel: true,
@@ -226,13 +280,58 @@ impl Default for AppSettings {
             auto_sync_hours: 0,
             download_speed_limit_mbps: 0,
             start_at_startup: false,
+            start_minimized: false,
             close_to_tray: false,
             onboarding_completed: false,
             discord_rpc: false,
             preferred_audio_lang: "Default".to_string(),
             preferred_sub_lang: "Default".to_string(),
+            trakt_client_id: String::new(),
+            trakt_client_secret: String::new(),
+            trakt_access_token: String::new(),
+            trakt_refresh_token: String::new(),
+            trakt_token_expires_at: 0,
+            trakt_username: String::new(),
+            trakt_scrobble_enabled: true,
+            last_used_source_label: String::new(),
+            last_used_source_tab: 0,
+            show_track_prefs: std::collections::HashMap::new(),
+            trakt_auto_sync_startup: true,
+            library_statuses: std::collections::HashMap::new(),
+            user_ratings: std::collections::HashMap::new(),
+            max_concurrent_downloads: 2,
+            smart_autoplay_best_stream: false,
+            preferred_stream_quality: "1080p".to_string(),
+            pref_content_language: "All".to_string(),
+            pref_favorite_genres: String::new(),
+            pref_discovery_sort: "Trending".to_string(),
+            cache_size_limit_mb: 500,
         }
     }
+}
+
+fn default_pref_all() -> String {
+    "All".to_string()
+}
+
+fn default_pref_discovery_sort() -> String {
+    "Trending".to_string()
+}
+
+fn default_cache_size_limit_mb() -> i32 {
+    500
+}
+
+fn default_max_concurrent_downloads() -> i32 {
+    2
+}
+
+fn default_preferred_stream_quality() -> String {
+    "1080p".to_string()
+}
+
+fn default_trakt_scrobble_enabled() -> bool {
+    true
 }
 
 fn default_sub_size_pct() -> i32 {
@@ -247,6 +346,14 @@ fn default_show_skip_intro() -> bool {
     true
 }
 
+fn default_aniskip_enabled() -> bool {
+    true
+}
+
+fn default_skip_chapters_enabled() -> bool {
+    true
+}
+
 fn default_skip_intro_seconds() -> i32 {
     85
 }
@@ -257,6 +364,63 @@ fn default_show_chapter_markers() -> bool {
 
 fn default_lang_pref() -> String {
     "Default".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentAddon {
+    pub id: String,
+    pub manifest_url: String,
+    pub manifest_json: String,
+    pub enabled: bool,
+    pub installed_ts: i64,
+    pub updated_ts: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
+pub struct TorrentSettings {
+    pub p2p_warning_acknowledged: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentLibraryEntry {
+    pub key: String, // "movie:{tmdb_id}" or "tv:{tmdb_id}"
+    pub tmdb_id: u64,
+    pub imdb_id: Option<String>,
+    pub media_type: String, // "movie" or "tv"
+    pub title: String,
+    pub overview: String,
+    pub poster_path: Option<String>,
+    pub backdrop_path: Option<String>,
+    pub release_year: Option<String>,
+    pub rating: Option<f32>,
+    pub seasons: Vec<TorrentSeasonSnapshot>,
+    pub added_ts: i64,
+    pub refreshed_ts: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentSeasonSnapshot {
+    pub season_number: u32,
+    pub episodes: Vec<TorrentEpisodeSnapshot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentEpisodeSnapshot {
+    pub season_number: u32,
+    pub episode_number: u32,
+    pub name: String,
+    pub overview: String,
+    pub air_date: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentProgress {
+    pub key: String, // "movie:{tmdb_id}" or "tv:{tmdb_id}:{season}:{episode}"
+    pub position_secs: f64,
+    pub duration_secs: f64,
+    pub watched: bool,
+    pub updated_ts: i64,
 }
 
 pub fn format_bytes(bytes: u64) -> String {

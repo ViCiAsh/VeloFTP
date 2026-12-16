@@ -105,7 +105,7 @@ export component PlayerView inherits Rectangle {
         }
 
         key-pressed(event) => {
-            if AppState.external-picker.open || AppState.onboarding-open || AppState.player.locked || AppState.player.active-drawer != 0 {
+            if AppState.external-picker.open || AppState.stream-picker-open || AppState.onboarding-open || AppState.player.locked || AppState.player.active-drawer != 0 {
                 return reject;
             }
             if event.text == " " || event.text == "k" || event.text == "K" {
@@ -468,6 +468,15 @@ export component PlayerView inherits Rectangle {
                     }
                 }
 
+                if !AppState.player.pip-mode && root.width >= 560px : HudIconBtn {
+                    icon: @image-url("../assets/icons/server.svg");
+                    label: root.width >= 880px ? "Sources" : "";
+                    clicked => {
+                        key-scope.focus();
+                        Actions.player-switch-source();
+                    }
+                }
+
                 if !AppState.player.pip-mode && root.width >= 560px && AppState.player.season-episodes.length > 1 : HudIconBtn {
                     icon: @image-url("../assets/icons/tv.svg");
                     label: root.width >= 820px ? "Episodes" : "";
@@ -664,6 +673,26 @@ export component PlayerView inherits Rectangle {
                                     Actions.player-seek(target);
                                 }
                             }
+                        }
+
+                        // OP (Intro) highlight on seek bar (from embedded chapters or AniSkip)
+                        if (AppState.aniskip-enabled || AppState.skip-chapters-enabled) && AppState.player.aniskip-op-end-ratio > AppState.player.aniskip-op-start-ratio : Rectangle {
+                            x: parent.width * Math.clamp(AppState.player.aniskip-op-start-ratio, 0.0, 1.0);
+                            y: 9px;
+                            width: Math.max(4px, parent.width * (Math.clamp(AppState.player.aniskip-op-end-ratio, 0.0, 1.0) - Math.clamp(AppState.player.aniskip-op-start-ratio, 0.0, 1.0)));
+                            height: 6px;
+                            border-radius: 3px;
+                            background: Theme.accent.with-alpha(0.75);
+                        }
+
+                        // ED (Outro) highlight on seek bar (from embedded chapters or AniSkip)
+                        if (AppState.aniskip-enabled || AppState.skip-chapters-enabled) && AppState.player.aniskip-ed-end-ratio > AppState.player.aniskip-ed-start-ratio : Rectangle {
+                            x: parent.width * Math.clamp(AppState.player.aniskip-ed-start-ratio, 0.0, 1.0);
+                            y: 9px;
+                            width: Math.max(4px, parent.width * (Math.clamp(AppState.player.aniskip-ed-end-ratio, 0.0, 1.0) - Math.clamp(AppState.player.aniskip-ed-start-ratio, 0.0, 1.0)));
+                            height: 6px;
+                            border-radius: 3px;
+                            background: #F59E0BCC;
                         }
 
                         for ratio in AppState.player.chapter-ratios : Rectangle {
@@ -1410,6 +1439,55 @@ export component PlayerView inherits Rectangle {
                         }
 
                         StyledToggle {
+                            label: "Skip Embedded Video Chapters (OP / ED)";
+                            checked <=> AppState.skip-chapters-enabled;
+                            toggled => { Actions.save-all-settings(); }
+                        }
+
+                        StyledToggle {
+                            label: "AniSkip Intro / Outro Detection";
+                            checked <=> AppState.aniskip-enabled;
+                            toggled => { Actions.save-all-settings(); }
+                        }
+
+                        if AppState.aniskip-enabled || AppState.skip-chapters-enabled : VerticalLayout {
+                            spacing: 6px;
+
+                            StyledToggle {
+                                label: "Auto-Skip Detected Intro / Outro";
+                                checked <=> AppState.aniskip-auto-skip;
+                                toggled => { Actions.save-all-settings(); }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: start;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 7px;
+                                        height: 7px;
+                                        border-radius: 3.5px;
+                                        background: (AppState.player.aniskip-op-end-ratio > 0 || AppState.player.aniskip-ed-end-ratio > 0)
+                                            ? Theme.accent
+                                            : #71717A;
+                                    }
+                                }
+
+                                Text {
+                                    text: AppState.player.aniskip-status-text != "" ? AppState.player.aniskip-status-text : "Idle";
+                                    color: (AppState.player.aniskip-op-end-ratio > 0 || AppState.player.aniskip-ed-end-ratio > 0)
+                                        ? Theme.accent
+                                        : #A1A1AA;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        StyledToggle {
                             label: "Show chapter markers on player seek bar";
                             checked <=> AppState.show-chapter-markers;
                             toggled => { Actions.save-all-settings(); }
@@ -1534,11 +1612,14 @@ export component PlayerView inherits Rectangle {
                 }
             }
 
-            // Drawer 4: In-Player Season Episode Switcher
+            // Drawer 4: In-Player Season Episode Switcher (auto-scrolls to current episode)
             if AppState.player.active-drawer == 4 : ScrollView {
                 width: 100%;
                 height: 100%;
                 content-width: drawer.width - 12px;
+                init => {
+                    self.content-y = -Math.max(0px, AppState.player.current-episode-index * 54px - 108px);
+                }
 
                 VerticalLayout {
                     alignment: start;
@@ -1688,6 +1769,59 @@ export component PlayerView inherits Rectangle {
                     color: #E5E7EB;
                     font-size: 11px;
                     wrap: word-wrap;
+                }
+            }
+        }
+
+        // AniSkip Dynamic Skip Intro / Skip Outro Pill
+        Rectangle {
+            x: parent.width - self.width - 24px;
+            y: parent.height - self.height - 128px;
+            width: skip-seg-row.preferred-width + 28px;
+            height: 42px;
+            border-radius: 21px;
+            background: skip-seg-ta.has-hover ? Theme.accent : #101018F2;
+            border-width: 1.5px;
+            border-color: Theme.accent;
+            opacity: AppState.player.skip-segment-visible && !AppState.player.up-next-visible && !AppState.player.locked && !drawer.drawer-open ? 1.0 : 0.0;
+            visible: self.opacity > 0.01;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #00000090;
+
+            animate background { duration: Theme.dur-fast; easing: ease-out; }
+            animate opacity { duration: Theme.dur-normal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
+            skip-seg-ta := TouchArea {
+                enabled: AppState.player.skip-segment-visible && !AppState.player.up-next-visible && !AppState.player.locked && !drawer.drawer-open;
+                mouse-cursor: pointer;
+                clicked => {
+                    Actions.player-skip-intro();
+                    key-scope.focus();
+                }
+            }
+
+            skip-seg-row := HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 8px;
+                alignment: center;
+
+                Text {
+                    text: AppState.player.skip-segment-label != "" ? AppState.player.skip-segment-label : "Skip Intro";
+                    color: skip-seg-ta.has-hover ? Theme.accent-text : #FFFFFF;
+                    font-size: 13px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../assets/icons/next.svg");
+                        width: 15px;
+                        height: 15px;
+                        colorize: skip-seg-ta.has-hover ? Theme.accent-text : Theme.accent;
+                    }
                 }
             }
         }

@@ -1,0 +1,178 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, AppState, Actions } from "../globals.slint";
+import { AppButton } from "app-button.slint";
+import { StyledInput, ChoicePill } from "controls.slint";
+
+export component AddonInstallModal inherits Rectangle {
+    in property <bool> open: false;
+
+    background: #000000B8;
+    opacity: root.open ? 1.0 : 0.0;
+    visible: self.opacity > 0.01;
+
+    animate opacity { duration: Theme.dur-fast; easing: ease-out; }
+
+    TouchArea {
+        enabled: root.open;
+        clicked => { AppState.addon-install-open = false; }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (Theme.reduced-motion || root.open ? 0px : 18px);
+        width: Math.min(parent.width - 40px, 640px);
+        height: Math.min(parent.height - 40px, 560px);
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        transform-scale: Theme.reduced-motion ? 1.0 : (root.open ? 1.0 : 0.97);
+        clip: true;
+
+        animate y { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+        animate transform-scale { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 18px;
+
+            // Header
+            Text {
+                text: "Install Plugin";
+                color: Theme.text-primary;
+                font-size: 20px;
+                font-weight: 700;
+            }
+
+            // URL Input
+            VerticalLayout {
+                spacing: 8px;
+
+                Text {
+                    text: "Manifest URL";
+                    color: Theme.text-secondary;
+                    font-size: 13px;
+                    font-weight: 600;
+                }
+
+                StyledInput {
+                    placeholder: "https://example.com/manifest.json or stremio://...";
+                    text: AppState.addon-install-url;
+                    edited(t) => { AppState.addon-install-url = t; }
+                    width: 100%;
+                }
+
+                Text {
+                    text: "Paste the full configured addon manifest URL, or pick a popular preset below:";
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+
+                // Quick-fill Popular Stremio Addon Presets
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    ChoicePill {
+                        label: "Torrentio";
+                        active: AppState.addon-install-url == "https://torrentio.strem.fun/manifest.json";
+                        clicked => {
+                            AppState.addon-install-url = "https://torrentio.strem.fun/manifest.json";
+                            AppState.addon-install-status = "";
+                        }
+                    }
+
+                    ChoicePill {
+                        label: "MediaFusion";
+                        active: AppState.addon-install-url == "https://mediafusion.elfhosted.com/manifest.json";
+                        clicked => {
+                            AppState.addon-install-url = "https://mediafusion.elfhosted.com/manifest.json";
+                            AppState.addon-install-status = "";
+                        }
+                    }
+
+                    ChoicePill {
+                        label: "Comet";
+                        active: AppState.addon-install-url == "https://comet.elfhosted.com/manifest.json";
+                        clicked => {
+                            AppState.addon-install-url = "https://comet.elfhosted.com/manifest.json";
+                            AppState.addon-install-status = "";
+                        }
+                    }
+
+                    ChoicePill {
+                        label: "TPB+";
+                        active: AppState.addon-install-url == "https://thepiratebay-plus.strem.fun/manifest.json";
+                        clicked => {
+                            AppState.addon-install-url = "https://thepiratebay-plus.strem.fun/manifest.json";
+                            AppState.addon-install-status = "";
+                        }
+                    }
+                }
+            }
+
+            // Status
+            if AppState.addon-install-status != "" : Rectangle {
+                width: 100%;
+                height: 60px;
+                border-radius: Theme.radius-sm;
+                background: AppState.addon-install-status.starts_with("Error") ? #EF444422 : #22C55E22;
+                border-width: 1px;
+                border-color: AppState.addon-install-status.starts_with("Error") ? Theme.danger : Theme.success;
+
+                Text {
+                    width: parent.width - 32px;
+                    text: AppState.addon-install-status;
+                    color: AppState.addon-install-status.starts_with("Error") ? Theme.danger : Theme.success;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Buttons
+            HorizontalLayout {
+                spacing: 12px;
+
+                AppButton {
+                    label: "Cancel";
+                    variant: "secondary";
+                    btn-height: 38px;
+                    horizontal-stretch: 1;
+                    clicked => { AppState.addon-install-open = false; }
+                }
+
+                AppButton {
+                    label: AppState.addon-install-loading ? "Installing..." : "Install";
+                    variant: "primary";
+                    btn-height: 38px;
+                    horizontal-stretch: 1;
+                    enabled: !AppState.addon-install-loading;
+                    clicked => {
+                        if !AppState.addon-install-loading {
+                            Actions.install-addon(AppState.addon-install-url);
+                        }
+                    }
+                }
+            }
+
+            // Loading spinner
+            if AppState.addon-install-loading : Rectangle {
+                width: 100%;
+                height: 40px;
+
+                Text {
+                    text: "Fetching and validating manifest...";
+                    color: Theme.text-secondary;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

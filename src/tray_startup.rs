@@ -101,7 +101,7 @@ fn load_embedded_tray_icon() -> Result<Icon> {
 }
 
 #[cfg(target_os = "windows")]
-pub fn set_windows_startup(enabled: bool) -> Result<()> {
+pub fn set_windows_startup(enabled: bool, minimized: bool) -> Result<()> {
     use std::ffi::c_void;
 
     type Hkey = *mut c_void;
@@ -158,7 +158,11 @@ pub fn set_windows_startup(enabled: bool) -> Result<()> {
     }
 
     let res = if let Some(exe) = exe_opt {
-        let cmd_str = format!("\"{}\"\0", exe.display());
+        let cmd_str = if minimized {
+            format!("\"{}\" --minimized\0", exe.display())
+        } else {
+            format!("\"{}\"\0", exe.display())
+        };
         let wide: Vec<u16> = cmd_str.encode_utf16().collect();
         let byte_len = (wide.len() * 2) as u32;
         let code = unsafe {
@@ -192,7 +196,7 @@ pub fn set_windows_startup(enabled: bool) -> Result<()> {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn set_windows_startup(_enabled: bool) -> Result<()> {
+pub fn set_windows_startup(_enabled: bool, _minimized: bool) -> Result<()> {
     Ok(())
 }
 

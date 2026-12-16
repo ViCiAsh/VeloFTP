@@ -1,0 +1,104 @@
+import { Theme, AppState, Actions } from "../globals.slint";
+import { AppButton } from "app-button.slint";
+
+export component P2PWarningModal inherits Rectangle {
+    in property <bool> open: false;
+
+    background: #000000B8;
+    opacity: root.open ? 1.0 : 0.0;
+    visible: self.opacity > 0.01;
+
+    animate opacity { duration: Theme.dur-fast; easing: ease-out; }
+
+    TouchArea {
+        enabled: root.open;
+        clicked => { AppState.p2p-warning-open = false; }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (Theme.reduced-motion || root.open ? 0px : 18px);
+        width: Math.min(parent.width - 40px, 500px);
+        height: 276px;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        transform-scale: Theme.reduced-motion ? 1.0 : (root.open ? 1.0 : 0.95);
+        clip: true;
+
+        animate transform-scale { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../assets/icons/warning.svg");
+                        width: 28px;
+                        height: 28px;
+                        colorize: Theme.warning;
+                    }
+                }
+
+                Text {
+                    text: "Peer-to-Peer Streaming";
+                    color: Theme.text-primary;
+                    font-size: 18px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                width: 100%;
+                text: "This stream uses BitTorrent (P2P). Your IP address will be visible to other peers in the swarm while streaming.\n\nProceed only if you understand and accept this.";
+                color: Theme.text-secondary;
+                font-size: 13px;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+
+                AppButton {
+                    label: "Proceed Once";
+                    variant: "secondary";
+                    btn-height: 38px;
+                    horizontal-stretch: 1;
+                    clicked => {
+                        Actions.confirm-p2p-warning(false);
+                    }
+                }
+
+                AppButton {
+                    label: "Proceed & Don't Ask Again";
+                    variant: "primary";
+                    btn-height: 38px;
+                    horizontal-stretch: 1;
+                    clicked => {
+                        Actions.confirm-p2p-warning(true);
+                    }
+                }
+            }
+
+            AppButton {
+                label: "Cancel";
+                variant: "ghost";
+                btn-height: 32px;
+                clicked => {
+                    AppState.p2p-warning-open = false;
+                }
+            }
+        }
+    }
+}

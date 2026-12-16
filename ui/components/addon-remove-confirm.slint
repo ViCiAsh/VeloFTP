@@ -1,0 +1,78 @@
+import { Theme, AppState, Actions } from "../globals.slint";
+import { AppButton } from "app-button.slint";
+
+export component AddonRemoveConfirm inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> addon-name: "";
+
+    background: #000000B8;
+    opacity: root.open ? 1.0 : 0.0;
+    visible: self.opacity > 0.01;
+
+    animate opacity { duration: Theme.dur-fast; easing: ease-out; }
+
+    TouchArea {
+        enabled: root.open;
+        clicked => { AppState.addon-remove-confirm-open = false; }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (Theme.reduced-motion || root.open ? 0px : 18px);
+        width: Math.min(parent.width - 40px, 440px);
+        height: 200px;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        transform-scale: Theme.reduced-motion ? 1.0 : (root.open ? 1.0 : 0.95);
+        clip: true;
+
+        animate transform-scale { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+
+            Text {
+                text: "Remove Plugin";
+                color: Theme.text-primary;
+                font-size: 18px;
+                font-weight: 700;
+            }
+
+            Text {
+                width: 100%;
+                text: "Remove \"\{root.addon-name}\"? This cannot be undone.";
+                color: Theme.text-secondary;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                AppButton {
+                    label: "Cancel";
+                    variant: "secondary";
+                    btn-height: 38px;
+                    horizontal-stretch: 1;
+                    clicked => { AppState.addon-remove-confirm-open = false; }
+                }
+
+                AppButton {
+                    label: "Remove";
+                    variant: "danger";
+                    btn-height: 38px;
+                    horizontal-stretch: 1;
+                    clicked => {
+                        Actions.remove-addon(AppState.addon-remove-id);
+                        AppState.addon-remove-confirm-open = false;
+                    }
+                }
+            }
+        }
+    }
+}
