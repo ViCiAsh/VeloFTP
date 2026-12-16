@@ -8280,6 +8280,7 @@ fn fetch_torrent_trending_async(
     let search_type = match search_type_int {
         1 => tmdb::TmdbSearchType::Movies,
         2 => tmdb::TmdbSearchType::Series,
+        3 => tmdb::TmdbSearchType::Anime,
         _ => tmdb::TmdbSearchType::All,
     };
 
@@ -8348,7 +8349,9 @@ fn fetch_torrent_trending_async(
                             title: title.into(),
                             subtitle: subtitle.into(),
                             kind: if media_type == "movie" { "Movie" } else { "Show" }.into(),
-                            category_badge: if media_type == "movie" {
+                            category_badge: if search_type == tmdb::TmdbSearchType::Anime {
+                                "Anime"
+                            } else if media_type == "movie" {
                                 "Movie"
                             } else {
                                 "Series"
@@ -8423,6 +8426,7 @@ fn update_torrent_search_results_async(
     let search_type = match search_type_int {
         1 => tmdb::TmdbSearchType::Movies,
         2 => tmdb::TmdbSearchType::Series,
+        3 => tmdb::TmdbSearchType::Anime,
         _ => tmdb::TmdbSearchType::All,
     };
 
@@ -8512,7 +8516,9 @@ fn update_torrent_search_results_async(
                             title: title.into(),
                             subtitle: subtitle.into(),
                             kind: if media_type == "movie" { "Movie" } else { "Show" }.into(),
-                            category_badge: if media_type == "movie" {
+                            category_badge: if search_type == tmdb::TmdbSearchType::Anime {
+                                "Anime"
+                            } else if media_type == "movie" {
                                 "Movie"
                             } else {
                                 "Series"

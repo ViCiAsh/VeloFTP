@@ -15,7 +15,7 @@ struct SearchResp {
     results: Vec<SearchHit>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct SearchHit {
     id: u64,
     #[serde(default)]
@@ -38,6 +38,8 @@ struct SearchHit {
     backdrop_path: Option<String>,
     #[serde(default)]
     original_language: Option<String>,
+    #[serde(default)]
+    genre_ids: Vec<u32>,
 }
 
 #[derive(Deserialize)]
@@ -532,6 +534,7 @@ pub enum TmdbSearchType {
     All,
     Movies,
     Series,
+    Anime,
 }
 
 impl TmdbSearchType {
@@ -539,7 +542,7 @@ impl TmdbSearchType {
         match self {
             TmdbSearchType::All => "multi",
             TmdbSearchType::Movies => "movie",
-            TmdbSearchType::Series => "tv",
+            TmdbSearchType::Series | TmdbSearchType::Anime => "tv",
         }
     }
 }
@@ -582,7 +585,7 @@ pub async fn search_tmdb_paginated(
 
     let search: SearchRespPage = resp.json().await?;
 
-    let results = search
+    let all_filtered: Vec<SearchHit> = search
         .results
         .into_iter()
         .filter(|hit| {
@@ -595,11 +598,38 @@ pub async fn search_tmdb_paginated(
             if search_type == TmdbSearchType::Movies && hit.title.is_none() {
                 return false;
             }
-            if search_type == TmdbSearchType::Series && hit.name.is_none() {
+            if matches!(search_type, TmdbSearchType::Series | TmdbSearchType::Anime)
+                && hit.name.is_none()
+            {
                 return false;
             }
             true
         })
+        .collect();
+
+    let hits_to_map: Vec<SearchHit> = if search_type == TmdbSearchType::Anime {
+        let anime_only: Vec<SearchHit> = all_filtered
+            .iter()
+            .filter(|h| {
+                h.genre_ids.contains(&16)
+                    || matches!(
+                        h.original_language.as_deref(),
+                        Some("ja") | Some("zh") | Some("ko")
+                    )
+            })
+            .cloned()
+            .collect();
+        if anime_only.is_empty() {
+            all_filtered
+        } else {
+            anime_only
+        }
+    } else {
+        all_filtered
+    };
+
+    let results = hits_to_map
+        .into_iter()
         .map(|hit| {
             let media_type_str = match hit.media_type.as_deref() {
                 Some("movie") => "movie".to_string(),
@@ -654,12 +684,14 @@ pub async fn fetch_tmdb_trending(
         .timeout(std::time::Duration::from_secs(12))
         .build()?;
 
-    let path_type = match search_type {
-        TmdbSearchType::All => "all",
-        TmdbSearchType::Movies => "movie",
-        TmdbSearchType::Series => "tv",
+    let url = match search_type {
+        TmdbSearchType::All => format!("{TMDB_API_BASE}/trending/all/week"),
+        TmdbSearchType::Movies => format!("{TMDB_API_BASE}/trending/movie/week"),
+        TmdbSearchType::Series => format!("{TMDB_API_BASE}/trending/tv/week"),
+        TmdbSearchType::Anime => format!(
+            "{TMDB_API_BASE}/discover/tv?with_genres=16&with_origin_country=JP%7CCN%7CKR&sort_by=popularity.desc&include_adult=false"
+        ),
     };
-    let url = format!("{TMDB_API_BASE}/trending/{path_type}/week");
 
     let resp = send_tmdb_get(&client, &url, api_key).await?;
     if !resp.status().is_success() {

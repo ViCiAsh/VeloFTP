@@ -1529,6 +1529,19 @@ export component AppWindow inherits Window {
                                     }
                                 }
 
+                                ChoicePill {
+                                    label: "Anime";
+                                    active: AppState.torrent-search-type == 3;
+                                    clicked => {
+                                        AppState.torrent-search-type = 3;
+                                        if AppState.torrent-search-query != "" {
+                                            Actions.torrent-search-changed(AppState.torrent-search-query);
+                                        } else {
+                                            Actions.refresh-torrent-trending();
+                                        }
+                                    }
+                                }
+
                                 Rectangle { horizontal-stretch: 1; }
 
                                 if AppState.torrent-search-status != "" : Text {
@@ -1570,7 +1583,10 @@ export component AppWindow inherits Window {
                         padding-left: root.width < 720px ? 14px : 28px;
                         padding-right: root.width < 720px ? 14px : 28px;
                         Text {
-                            text: "Trending This Week";
+                            text: AppState.torrent-search-type == 1 ? "Trending Movies"
+                                : AppState.torrent-search-type == 2 ? "Trending Series"
+                                : AppState.torrent-search-type == 3 ? "Popular Anime & Donghua"
+                                : "Trending This Week";
                             color: Theme.text-primary;
                             font-size: 16px;
                             font-weight: 700;
