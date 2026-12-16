@@ -5091,6 +5091,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                         .collect(),
                     playlists: storage_bg.list_playlists().unwrap_or_default(),
                     history: storage_bg.list_history().unwrap_or_default(),
+                    torrent_addons: storage_bg.list_torrent_addons().unwrap_or_default(),
+                    torrent_library: storage_bg.list_torrent_library().unwrap_or_default(),
+                    watched: storage_bg
+                        .list_watched()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .collect(),
                 };
                 let msg = match serde_json::to_string_pretty(&backup)
                     .map_err(anyhow::Error::from)
@@ -5166,8 +5173,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                     for h in backup.history {
                         let _ = storage_bg.record_watch(&h);
                     }
+                    let mut addon_count = 0usize;
+                    for addon in backup.torrent_addons {
+                        if storage_bg.upsert_torrent_addon(&addon).is_ok() {
+                            addon_count += 1;
+                        }
+                    }
+                    let mut lib_count = 0usize;
+                    for entry in backup.torrent_library {
+                        if storage_bg.upsert_torrent_library_entry(&entry).is_ok() {
+                            lib_count += 1;
+                        }
+                    }
+                    for w in backup.watched {
+                        let _ = storage_bg.set_watched(&w, true);
+                    }
                     Ok((
-                        format!("Backup restored ({srv_count} servers + settings & playlists)"),
+                        format!(
+                            "Backup restored ({srv_count} servers, {addon_count} plugins, {lib_count} library items + settings)"
+                        ),
                         backup.settings,
                     ))
                 })();
@@ -5220,6 +5244,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 st.set_discord_rpc(restored.discord_rpc);
                                 st.set_preferred_audio_lang(restored.preferred_audio_lang.into());
                                 st.set_preferred_sub_lang(restored.preferred_sub_lang.into());
+                                st.set_trakt_auto_sync_startup(restored.trakt_auto_sync_startup);
+                                st.set_max_concurrent_downloads(restored.max_concurrent_downloads.clamp(1, 6));
+                                st.set_smart_autoplay_best_stream(restored.smart_autoplay_best_stream);
+                                st.set_preferred_stream_quality(restored.preferred_stream_quality.into());
+                                dl_bg.set_max_concurrent(restored.max_concurrent_downloads.clamp(1, 6) as usize);
+                                let addons = build_addon_items(&storage_bg);
+                                st.set_addon_list(ModelRc::new(VecModel::from(addons)));
                                 let mut pstate = st.get_player();
                                 pstate.audio_preset = restored.audio_preset.into();
                                 st.set_player(pstate);
@@ -5402,6 +5433,135 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     show_player_osd(&ui, &osd, &format!("Next: {title}"));
                 }
+            }
+        });
+    }
+
+    // Global Command Palette Search & Execute (Ctrl+K)
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_command_palette_search(move |query| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let q = query.trim().to_lowercase();
+            let mut results: Vec<CommandItemData> = Vec::new();
+
+            let nav_and_actions: &[(&str, &str, &str, &str, &str)] = &[
+                ("Go to Home", "Dashboard & Continue Watching", "Tab", "tab", "0"),
+                ("Go to Library", "Saved titles, statuses & airing schedule", "Tab", "tab", "9"),
+                ("Go to Movies", "Unified FTP + Torrent movies", "Tab", "tab", "1"),
+                ("Go to TV Shows", "Unified FTP + Torrent series", "Tab", "tab", "2"),
+                ("Go to Anime", "Unified FTP + Torrent anime", "Tab", "tab", "7"),
+                ("Go to Discover", "Trending TMDB catalog", "Tab", "tab", "11"),
+                ("Go to Search (TMDB)", "Search TMDB movies, shows & anime", "Tab", "tab", "3"),
+                ("Go to Servers", "Manage FTP, HTTP & Local Folder sources", "Tab", "tab", "4"),
+                ("Go to Plugins", "Manage Stremio addons & live status", "Tab", "tab", "13"),
+                ("Go to Downloads", "Active & queued downloads", "Tab", "tab", "6"),
+                ("Go to Settings", "Appearance, Playback, Trakt & Storage", "Tab", "tab", "5"),
+                ("Sync Trakt", "Pull latest watched history from Trakt", "Action", "action", "sync_trakt"),
+                ("Sync Library / Index All Servers", "Re-scan all configured servers & local folders", "Action", "action", "index_all"),
+                ("Fetch Missing Posters", "Enrich missing TMDB posters & metadata", "Action", "action", "refresh_tmdb"),
+                ("Add Local Folder", "Add a local movie/anime folder as a media source", "Action", "action", "add_local_folder"),
+                ("Test All Plugins", "Check live status of all enabled Stremio addons", "Action", "action", "test_addons"),
+                ("Export Full Backup (JSON)", "Back up servers, plugins, library & settings", "Action", "action", "export_backup"),
+                ("Import Full Backup (JSON)", "Restore from a saved JSON backup", "Action", "action", "import_backup"),
+                ("Surprise Me", "Open a random unwatched title from your library", "Action", "action", "surprise_me"),
+                ("Keyboard Shortcuts (?)", "View all keyboard shortcuts", "Help", "action", "shortcuts"),
+            ];
+
+            for &(title, sub, badge, kind, arg) in nav_and_actions {
+                if q.is_empty()
+                    || title.to_lowercase().contains(&q)
+                    || sub.to_lowercase().contains(&q)
+                {
+                    results.push(CommandItemData {
+                        title: title.into(),
+                        subtitle: sub.into(),
+                        badge: badge.into(),
+                        action_kind: kind.into(),
+                        action_arg: arg.into(),
+                    });
+                }
+            }
+
+            // Also search Library titles when user types a query
+            if !q.is_empty() {
+                let mut seen = HashSet::new();
+                for entry in storage_c.list_torrent_library().unwrap_or_default() {
+                    if entry.title.to_lowercase().contains(&q) && seen.insert(entry.key.clone()) {
+                        let kind = if entry.media_type == "tv" {
+                            "torrent_series"
+                        } else {
+                            "torrent_movie"
+                        };
+                        results.push(CommandItemData {
+                            title: entry.title.into(),
+                            subtitle: entry.release_year.unwrap_or_default().into(),
+                            badge: "Library".into(),
+                            action_kind: "open_detail".into(),
+                            action_arg: format!("torrent:{}|{kind}", entry.key).into(),
+                        });
+                    }
+                    if results.len() >= 18 {
+                        break;
+                    }
+                }
+                let st = ui.global::<AppState>();
+                for model in [st.get_library_combined_items(), st.get_movies_list(), st.get_shows_list(), st.get_anime_list()] {
+                    for i in 0..model.row_count() {
+                        if results.len() >= 20 {
+                            break;
+                        }
+                        if let Some(c) = model.row_data(i) {
+                            let id_s = c.id.to_string();
+                            if c.title.to_lowercase().contains(&q) && seen.insert(id_s.clone()) {
+                                results.push(CommandItemData {
+                                    title: c.title,
+                                    subtitle: c.subtitle,
+                                    badge: c.server_name,
+                                    action_kind: "open_detail".into(),
+                                    action_arg: format!("{id_s}|{}", c.kind).into(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            results.truncate(16);
+            ui.global::<AppState>()
+                .set_command_palette_results(ModelRc::new(VecModel::from(results)));
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        actions.on_command_palette_execute(move |kind, arg| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let acts = ui.global::<Actions>();
+            match kind.as_str() {
+                "tab" => {
+                    if let Ok(tab_idx) = arg.parse::<i32>() {
+                        acts.invoke_switch_tab(tab_idx);
+                    }
+                }
+                "open_detail" => {
+                    if let Some((id, k)) = arg.split_once('|') {
+                        acts.invoke_open_detail(id.into(), k.into());
+                    }
+                }
+                "action" => match arg.as_str() {
+                    "sync_trakt" => acts.invoke_trakt_pull_watched(),
+                    "index_all" => acts.invoke_index_all_servers(),
+                    "refresh_tmdb" => acts.invoke_refresh_tmdb(),
+                    "add_local_folder" => acts.invoke_add_local_folder(),
+                    "test_addons" => acts.invoke_test_all_addons(),
+                    "export_backup" => acts.invoke_export_full_backup(),
+                    "import_backup" => acts.invoke_import_full_backup(),
+                    "surprise_me" => acts.invoke_surprise_me(),
+                    "shortcuts" => ui.global::<AppState>().set_shortcuts_modal_open(true),
+                    _ => {}
+                },
+                _ => {}
             }
         });
     }
@@ -11249,7 +11409,7 @@ fn refresh_library_views(ui: &AppWindow, storage: &Storage) {
         _ => None,
     };
 
-    let mut combined: Vec<MediaCardData> = ftp_cards
+    let combined: Vec<MediaCardData> = ftp_cards
         .iter()
         .chain(torrent_cards.iter())
         .filter(|c| matches_library_category(c, &category))
@@ -11278,6 +11438,7 @@ fn refresh_library_views(ui: &AppWindow, storage: &Storage) {
         })
         .cloned()
         .collect();
+    let mut combined = deduplicate_unified_cards(combined);
     sort_library_cards(&mut combined, &sort_mode);
     state.set_library_combined_items(ModelRc::new(VecModel::from(combined)));
 
@@ -11319,9 +11480,56 @@ fn refresh_library_views(ui: &AppWindow, storage: &Storage) {
                 }
             }
         }
+        cw_cards = deduplicate_unified_cards(cw_cards);
         sort_library_cards(&mut cw_cards, &sort_mode);
     }
     state.set_currently_watching_items(ModelRc::new(VecModel::from(cw_cards)));
+}
+
+/// Merge identical titles that appear in both FTP and Torrent/TMDB lists into one card
+/// with a dual-source `FTP + Torrent` badge, keeping the richer poster & watched flag.
+fn deduplicate_unified_cards(cards: Vec<MediaCardData>) -> Vec<MediaCardData> {
+    let mut out: Vec<MediaCardData> = Vec::with_capacity(cards.len());
+    let mut key_to_idx: HashMap<(String, bool), usize> = HashMap::new();
+    for card in cards {
+        let norm_title: String = card
+            .title
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let is_series = matches!(
+            card.kind.as_str(),
+            "Show" | "torrent_series" | "tv" | "Series"
+        );
+        let dedup_key = (norm_title, is_series);
+        if let Some(&existing_idx) = key_to_idx.get(&dedup_key) {
+            let existing = &mut out[existing_idx];
+            let existing_is_torrent = existing.id.starts_with("torrent:");
+            let card_is_torrent = card.id.starts_with("torrent:");
+            if existing_is_torrent != card_is_torrent {
+                existing.server_name = "FTP + Torrent".into();
+                existing.version_count = (existing.version_count + card.version_count).max(2);
+            }
+            if !existing.has_poster && card.has_poster {
+                existing.poster = card.poster;
+                existing.has_poster = true;
+            }
+            if existing.rating.is_empty() && !card.rating.is_empty() {
+                existing.rating = card.rating;
+            }
+            if card.is_watched {
+                existing.is_watched = true;
+            }
+        } else {
+            key_to_idx.insert(dedup_key, out.len());
+            out.push(card);
+        }
+    }
+    out
 }
 
 static ADDON_STATUSES: std::sync::OnceLock<Mutex<HashMap<String, (String, String)>>> =
@@ -13776,6 +13984,12 @@ struct FullBackup {
     watchlist: Vec<String>,
     playlists: Vec<models::CustomPlaylist>,
     history: Vec<WatchHistoryEntry>,
+    #[serde(default)]
+    torrent_addons: Vec<models::TorrentAddon>,
+    #[serde(default)]
+    torrent_library: Vec<models::TorrentLibraryEntry>,
+    #[serde(default)]
+    watched: Vec<String>,
 }
 
 fn show_player_osd(

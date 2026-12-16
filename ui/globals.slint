@@ -195,6 +195,14 @@ export struct AiringItemData {
     poster: image,
 }
 
+export struct CommandItemData {
+    title: string,
+    subtitle: string,
+    badge: string,
+    action-kind: string,
+    action-arg: string,
+}
+
 export struct ToastState {
     open: bool,
     title: string,
@@ -631,6 +639,10 @@ export global AppState {
     in-out property <string> release-notif-title: "";
     in-out property <string> release-notif-subtitle: "";
     in-out property <string> release-notif-action-key: "";
+    in-out property <bool> command-palette-open: false;
+    in-out property <string> command-palette-query: "";
+    in property <[CommandItemData]> command-palette-results: [];
+    in-out property <bool> shortcuts-modal-open: false;
     in property <string> update-status: "";
 }
 
@@ -801,4 +813,6 @@ export global Actions {
     callback refresh-tmdb();
     callback stop-tmdb-fetch();
     callback stop-busy-task();
+    callback command-palette-search(string);
+    callback command-palette-execute(string, string);
 }

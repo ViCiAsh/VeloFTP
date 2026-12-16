@@ -473,6 +473,37 @@ export component AppWindow inherits Window {
         width: 100%;
         height: 100%;
 
+        capture-key-pressed(event) => {
+            if event.modifiers.control && (event.text == "k" || event.text == "K") {
+                AppState.shortcuts-modal-open = false;
+                AppState.command-palette-open = !AppState.command-palette-open;
+                if AppState.command-palette-open {
+                    AppState.command-palette-query = "";
+                    Actions.command-palette-search("");
+                }
+                return accept;
+            }
+            if event.text == Key.Escape {
+                if AppState.command-palette-open {
+                    AppState.command-palette-open = false;
+                    return accept;
+                }
+                if AppState.shortcuts-modal-open {
+                    AppState.shortcuts-modal-open = false;
+                    return accept;
+                }
+            }
+            reject
+        }
+
+        key-pressed(event) => {
+            if !AppState.player.open && !AppState.command-palette-open && event.text == "?" {
+                AppState.shortcuts-modal-open = !AppState.shortcuts-modal-open;
+                return accept;
+            }
+            reject
+        }
+
     HorizontalLayout {
         x: 0px;
         y: 0px;
@@ -679,6 +710,69 @@ export component AppWindow inherits Window {
                                     AppState.active-tab = 3;
                                 }
                                 Actions.search-changed(txt);
+                            }
+                        }
+                    }
+
+                    // Quick Command Palette (Ctrl+K) & Keyboard Shortcuts (?) triggers
+                    if root.width >= 760px : VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: center;
+
+                            Rectangle {
+                                width: 68px;
+                                height: 28px;
+                                border-radius: 7px;
+                                background: cmd-btn-ta.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+                                border-width: 1px;
+                                border-color: cmd-btn-ta.has-hover ? Theme.accent : Theme.border;
+
+                                cmd-btn-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        AppState.shortcuts-modal-open = false;
+                                        AppState.command-palette-open = true;
+                                        AppState.command-palette-query = "";
+                                        Actions.command-palette-search("");
+                                    }
+                                }
+
+                                Text {
+                                    text: "Ctrl+K";
+                                    color: Theme.text-secondary;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                width: 28px;
+                                height: 28px;
+                                border-radius: 7px;
+                                background: help-btn-ta.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+                                border-width: 1px;
+                                border-color: help-btn-ta.has-hover ? Theme.accent : Theme.border;
+
+                                help-btn-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        AppState.command-palette-open = false;
+                                        AppState.shortcuts-modal-open = !AppState.shortcuts-modal-open;
+                                    }
+                                }
+
+                                Text {
+                                    text: "?";
+                                    color: Theme.text-secondary;
+                                    font-size: 12px;
+                                    font-weight: 800;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
                     }
@@ -5046,6 +5140,240 @@ export component AppWindow inherits Window {
                         variant: "ghost";
                         btn-height: 30px;
                         clicked => { Actions.dismiss-release-notif(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Global Command Palette Modal (Ctrl+K)
+    if AppState.command-palette-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: #00000088;
+
+        TouchArea {
+            clicked => { AppState.command-palette-open = false; }
+        }
+
+        Rectangle {
+            width: Math.min(620px, parent.width - 48px);
+            height: Math.min(480px, parent.height - 96px);
+            x: (parent.width - self.width) / 2;
+            y: Math.max(64px, (parent.height - self.height) / 3);
+            border-radius: Theme.radius-lg;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            clip: true;
+
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    StyledInput {
+                        horizontal-stretch: 1;
+                        input-height: 40px;
+                        icon: @image-url("assets/icons/search.svg");
+                        has-icon: true;
+                        placeholder: "Type a command, tab, or title in your library...";
+                        text <=> AppState.command-palette-query;
+                        edited(q) => { Actions.command-palette-search(q); }
+                    }
+                    AppButton {
+                        label: "Esc";
+                        variant: "ghost";
+                        btn-height: 36px;
+                        clicked => { AppState.command-palette-open = false; }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border; }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.visible-width;
+
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 4px;
+
+                        for cmd in AppState.command-palette-results : Rectangle {
+                            height: 46px;
+                            border-radius: Theme.radius-sm;
+                            background: c-ta.has-hover ? Theme.surface-hover : transparent;
+                            border-width: 1px;
+                            border-color: c-ta.has-hover ? Theme.accent : transparent;
+
+                            c-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    AppState.command-palette-open = false;
+                                    Actions.command-palette-execute(cmd.action-kind, cmd.action-arg);
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 10px;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: cmd.title;
+                                        color: Theme.text-primary;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                    if cmd.subtitle != "" : Text {
+                                        text: cmd.subtitle;
+                                        color: Theme.text-muted;
+                                        font-size: 11px;
+                                        overflow: elide;
+                                    }
+                                }
+
+                                if cmd.badge != "" : VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 20px;
+                                        border-radius: 5px;
+                                        background: Theme.surface-elevated;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        HorizontalLayout {
+                                            padding-left: 7px;
+                                            padding-right: 7px;
+                                            Text {
+                                                text: cmd.badge;
+                                                color: Theme.text-secondary;
+                                                font-size: 10px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if AppState.command-palette-results.length == 0 : Text {
+                            text: "No matching commands or titles.";
+                            color: Theme.text-muted;
+                            font-size: 13px;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Keyboard Shortcuts Cheat-Sheet Modal (?)
+    if AppState.shortcuts-modal-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: #00000088;
+
+        TouchArea {
+            clicked => { AppState.shortcuts-modal-open = false; }
+        }
+
+        Rectangle {
+            width: Math.min(540px, parent.width - 48px);
+            height: Math.min(460px, parent.height - 96px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-lg;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            clip: true;
+
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    Text {
+                        text: "Keyboard Shortcuts";
+                        color: Theme.text-primary;
+                        font-size: 18px;
+                        font-weight: 800;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    AppButton {
+                        label: "Close";
+                        variant: "ghost";
+                        btn-height: 30px;
+                        clicked => { AppState.shortcuts-modal-open = false; }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border; }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.visible-width;
+
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 8px;
+
+                        for sc in [
+                            { key: "Ctrl + K", desc: "Open Global Command Palette" },
+                            { key: "?", desc: "Toggle Keyboard Shortcuts Cheat-Sheet" },
+                            { key: "Esc", desc: "Close active modal or exit fullscreen" },
+                            { key: "Space / K", desc: "Play / Pause video" },
+                            { key: "F", desc: "Toggle Player Fullscreen" },
+                            { key: "M", desc: "Mute / Unmute audio" },
+                            { key: "← / →", desc: "Seek backward / forward" },
+                            { key: "B / V", desc: "Cycle Audio / Subtitle tracks" },
+                            { key: "G / H", desc: "Adjust subtitle delay (-0.1s / +0.1s)" },
+                            { key: "[ / ]", desc: "Decrease / Increase playback speed" },
+                            { key: "C", desc: "Open Subtitles & OpenSubtitles drawer" },
+                        ] : HorizontalLayout {
+                            spacing: 12px;
+                            Rectangle {
+                                width: 96px;
+                                height: 26px;
+                                border-radius: 6px;
+                                background: Theme.surface-elevated;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                Text {
+                                    text: sc.key;
+                                    color: Theme.accent;
+                                    font-size: 11px;
+                                    font-weight: 800;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            Text {
+                                text: sc.desc;
+                                color: Theme.text-secondary;
+                                font-size: 12.5px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                        }
                     }
                 }
             }
