@@ -8,6 +8,8 @@ use std::time::Duration;
 use tracing::{debug, info, warn};
 
 const TRAKT_API_BASE: &str = "https://api.trakt.tv";
+pub const TRAKT_PKCE_REDIRECT_URI: &str = "http://127.0.0.1:47392/callback";
+pub const TRAKT_PKCE_BIND_ADDR: &str = "127.0.0.1:47392";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct DeviceCodeResponse {
@@ -120,6 +122,160 @@ fn apply_trakt_headers(
     r
 }
 
+pub fn generate_pkce_pair() -> (String, String) {
+    // 64 hex chars from two v4 UUIDs (valid RFC 7636 verifier: 43..=128 chars from [A-Za-z0-9-._~])
+    let u1 = uuid::Uuid::new_v4().simple().to_string();
+    let u2 = uuid::Uuid::new_v4().simple().to_string();
+    let verifier = format!("{u1}{u2}");
+    let digest = sha256_bytes(verifier.as_bytes());
+    let challenge = base64url_no_pad(&digest);
+    (verifier, challenge)
+}
+
+pub fn build_pkce_authorize_url(client_id: &str, code_challenge: &str) -> String {
+    let encoded_redirect = percent_encoding::utf8_percent_encode(
+        TRAKT_PKCE_REDIRECT_URI,
+        percent_encoding::NON_ALPHANUMERIC,
+    );
+    format!(
+        "https://trakt.tv/oauth/authorize?response_type=code&client_id={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256",
+        client_id.trim(),
+        encoded_redirect,
+        code_challenge
+    )
+}
+
+pub async fn exchange_pkce_code(
+    client: &Client,
+    client_id: &str,
+    code: &str,
+    code_verifier: &str,
+) -> Result<TokenResponse> {
+    let url = format!("{TRAKT_API_BASE}/oauth/token");
+    let resp = apply_trakt_headers(client.post(&url), client_id, None)
+        .json(&json!({
+            "code": code.trim(),
+            "client_id": client_id.trim(),
+            "redirect_uri": TRAKT_PKCE_REDIRECT_URI,
+            "grant_type": "authorization_code",
+            "code_verifier": code_verifier,
+        }))
+        .send()
+        .await
+        .context("Failed to exchange Trakt PKCE code")?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(anyhow!("Trakt PKCE token exchange failed (HTTP {status}): {body}"));
+    }
+
+    resp.json::<TokenResponse>()
+        .await
+        .context("Failed to parse Trakt PKCE token response")
+}
+
+/// Pure-Rust FIPS 180-4 SHA-256 (zero external crate overhead)
+fn sha256_bytes(data: &[u8]) -> [u8; 32] {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    let bit_len = (data.len() as u64) * 8;
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while (msg.len() % 64) != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+
+    let mut out = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..(i + 1) * 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+fn base64url_no_pad(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity((bytes.len() * 4).div_ceil(3));
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3f) as usize] as char);
+        }
+    }
+    out
+}
+
 pub async fn request_device_code(client: &Client, client_id: &str) -> Result<DeviceCodeResponse> {
     let cid = client_id.trim();
     if cid.is_empty() {
@@ -186,14 +342,24 @@ pub async fn refresh_access_token(
     refresh_token: &str,
 ) -> Result<TokenResponse> {
     let url = format!("{TRAKT_API_BASE}/oauth/token");
-    let resp = apply_trakt_headers(client.post(&url), client_id, None)
-        .json(&json!({
+    let body = if client_secret.trim().is_empty() {
+        json!({
+            "refresh_token": refresh_token.trim(),
+            "client_id": client_id.trim(),
+            "redirect_uri": TRAKT_PKCE_REDIRECT_URI,
+            "grant_type": "refresh_token",
+        })
+    } else {
+        json!({
             "refresh_token": refresh_token.trim(),
             "client_id": client_id.trim(),
             "client_secret": client_secret.trim(),
             "redirect_uri": "urn:ietf:wg:oauth:2.0:oob",
             "grant_type": "refresh_token",
-        }))
+        })
+    };
+    let resp = apply_trakt_headers(client.post(&url), client_id, None)
+        .json(&body)
         .send()
         .await
         .context("Failed to refresh Trakt access token")?;
@@ -261,7 +427,6 @@ pub async fn ensure_valid_credentials(
     if settings.trakt_token_expires_at > 0
         && now + 3600 >= settings.trakt_token_expires_at
         && !settings.trakt_refresh_token.trim().is_empty()
-        && !settings.trakt_client_secret.trim().is_empty()
     {
         info!("Refreshing expiring Trakt access token");
         match refresh_access_token(
@@ -607,6 +772,14 @@ pub async fn pull_watched_history(storage: &Storage) -> Result<TraktWatchedPull>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_pkce_sha256_rfc7636_vector() {
+        // RFC 7636 Appendix B test vector
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let challenge = base64url_no_pad(&sha256_bytes(verifier.as_bytes()));
+        assert_eq!(challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    }
 
     #[test]
     fn test_scrobble_payload_movie_with_ids() {

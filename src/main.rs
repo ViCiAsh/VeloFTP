@@ -4927,7 +4927,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
-    // Trakt OAuth2 Device Code Connect
+    // Trakt OAuth2 Connect (PKCE browser callback when Client Secret is blank, or Device Code if provided)
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
@@ -4940,14 +4940,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .get_trakt_client_secret()
                 .trim()
                 .to_string();
-            if client_id.is_empty() || client_secret.is_empty() {
-                ui.global::<AppState>().set_trakt_status_text(
-                    "Please enter both Trakt Client ID and Client Secret first.".into(),
-                );
+            if client_id.is_empty() {
+                ui.global::<AppState>()
+                    .set_trakt_status_text("Please enter your Trakt Client ID first.".into());
                 return;
             }
 
-            // Persist client ID & secret immediately
+            // Persist client ID & optional secret immediately
             if let Ok(mut settings) = storage_c.get_settings() {
                 settings.trakt_client_id = client_id.clone();
                 settings.trakt_client_secret = client_secret.clone();
@@ -4956,11 +4955,169 @@ fn main() -> Result<(), Box<dyn Error>> {
 
             let my_epoch = TRAKT_AUTH_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
             ui.global::<AppState>().set_trakt_auth_pending(true);
-            ui.global::<AppState>()
-                .set_trakt_status_text("Requesting Trakt activation code...".into());
+            ui.global::<AppState>().set_trakt_user_code("".into());
 
             let ui_w = ui_weak.clone();
             let storage_bg = storage_c.clone();
+
+            // PKCE flow (recommended by Trakt — no Client Secret needed!)
+            if client_secret.is_empty() {
+                ui.global::<AppState>().set_trakt_status_text(
+                    "Opening Trakt in your browser — click Authorize to finish connecting...".into(),
+                );
+                rt_c.spawn(async move {
+                    let (verifier, challenge) = trakt::generate_pkce_pair();
+                    let auth_url = trakt::build_pkce_authorize_url(&client_id, &challenge);
+
+                    let listener = match tokio::net::TcpListener::bind(trakt::TRAKT_PKCE_BIND_ADDR).await {
+                        Ok(l) => l,
+                        Err(e) => {
+                            let msg = format!(
+                                "✗ Could not start local callback server on {}: {e}",
+                                trakt::TRAKT_PKCE_BIND_ADDR
+                            );
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = ui_w.upgrade() {
+                                    ui.global::<AppState>().set_trakt_auth_pending(false);
+                                    ui.global::<AppState>().set_trakt_status_text(msg.into());
+                                }
+                            });
+                            return;
+                        }
+                    };
+
+                    let _ = open::that(&auth_url);
+
+                    #[derive(serde::Deserialize)]
+                    struct CallbackQuery {
+                        #[serde(default)]
+                        code: Option<String>,
+                        #[serde(default)]
+                        error: Option<String>,
+                    }
+
+                    let (tx, mut rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
+                    let tx_arc = std::sync::Arc::new(std::sync::Mutex::new(Some(tx)));
+                    let tx_route = tx_arc.clone();
+
+                    let app = axum::Router::new().route(
+                        "/callback",
+                        axum::routing::get(move |axum::extract::Query(q): axum::extract::Query<CallbackQuery>| async move {
+                            if let Some(sender) = tx_route.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                                if let Some(code) = q.code {
+                                    let _ = sender.send(Ok(code));
+                                } else {
+                                    let _ = sender.send(Err(q.error.unwrap_or_else(|| "Authorization cancelled".to_string())));
+                                }
+                            }
+                            axum::response::Html(
+                                "<html><body style='background:#0d0d12;color:#f5f5f7;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'><h2>VeloFTP connected to Trakt</h2><p style='color:#a1a1aa'>You can close this tab and return to VeloFTP.</p></div></body></html>"
+                            )
+                        }),
+                    );
+
+                    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+                    tokio::spawn(async move {
+                        let _ = axum::serve(listener, app)
+                            .with_graceful_shutdown(async {
+                                let _ = shutdown_rx.await;
+                            })
+                            .await;
+                    });
+
+                    // Wait up to 3 minutes for callback or user cancellation
+                    let deadline = Instant::now() + Duration::from_secs(180);
+                    let code_result: Option<Result<String, String>> = loop {
+                        if TRAKT_AUTH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                            break None;
+                        }
+                        if Instant::now() >= deadline {
+                            break Some(Err("Timed out waiting for Trakt authorization.".to_string()));
+                        }
+                        match rx.try_recv() {
+                            Ok(res) => break Some(res),
+                            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
+                                tokio::time::sleep(Duration::from_millis(200)).await;
+                            }
+                            Err(_) => break Some(Err("Callback channel closed.".to_string())),
+                        }
+                    };
+                    let _ = shutdown_tx.send(());
+
+                    let Some(res) = code_result else {
+                        return; // Cancelled by user
+                    };
+
+                    let code = match res {
+                        Ok(c) => c,
+                        Err(e) => {
+                            let msg = format!("✗ {e}");
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = ui_w.upgrade() {
+                                    ui.global::<AppState>().set_trakt_auth_pending(false);
+                                    ui.global::<AppState>().set_trakt_status_text(msg.into());
+                                }
+                            });
+                            return;
+                        }
+                    };
+
+                    let Ok(client) = trakt::build_http_client() else { return };
+                    match trakt::exchange_pkce_code(&client, &client_id, &code, &verifier).await {
+                        Ok(tok) => {
+                            let username = trakt::fetch_username(&client, &client_id, &tok.access_token)
+                                .await
+                                .unwrap_or_default();
+                            let now = chrono::Utc::now().timestamp();
+                            let base = if tok.created_at > 0 { tok.created_at } else { now };
+                            let mut settings = storage_bg.get_settings().unwrap_or_default();
+                            settings.trakt_client_id = client_id.clone();
+                            settings.trakt_client_secret.clear();
+                            settings.trakt_access_token = tok.access_token;
+                            settings.trakt_refresh_token = tok.refresh_token;
+                            settings.trakt_token_expires_at = base + tok.expires_in;
+                            settings.trakt_username = username.clone();
+                            settings.trakt_scrobble_enabled = true;
+                            let _ = storage_bg.save_settings(&settings);
+
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = ui_w.upgrade() {
+                                    ui.global::<AppState>().set_trakt_auth_pending(false);
+                                    ui.global::<AppState>().set_trakt_connected(true);
+                                    ui.global::<AppState>().set_trakt_scrobble_enabled(true);
+                                    ui.global::<AppState>()
+                                        .set_trakt_username(username.clone().into());
+                                    ui.global::<AppState>().set_trakt_status_text(
+                                        format!(
+                                            "✓ Connected to Trakt{}",
+                                            if username.is_empty() {
+                                                String::new()
+                                            } else {
+                                                format!(" as @{username}")
+                                            }
+                                        )
+                                        .into(),
+                                    );
+                                }
+                            });
+                        }
+                        Err(e) => {
+                            let msg = format!("✗ {e}");
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = ui_w.upgrade() {
+                                    ui.global::<AppState>().set_trakt_auth_pending(false);
+                                    ui.global::<AppState>().set_trakt_status_text(msg.into());
+                                }
+                            });
+                        }
+                    }
+                });
+                return;
+            }
+
+            // Legacy Device Code flow (when Client Secret is provided)
+            ui.global::<AppState>()
+                .set_trakt_status_text("Requesting Trakt activation code...".into());
             rt_c.spawn(async move {
                 let Ok(client) = trakt::build_http_client() else { return };
                 let dev = match trakt::request_device_code(&client, &client_id).await {

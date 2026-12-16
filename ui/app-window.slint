@@ -3406,7 +3406,7 @@ export component AppWindow inherits Window {
                         }
 
                         Text {
-                            text: "Automatically scrobble FTP & Torrent playback (start, pause, stop) and sync watched history with Trakt.tv. Create a free API app at trakt.tv/oauth/applications to get your Client ID & Secret.";
+                            text: "Automatically scrobble FTP & Torrent playback (start, pause, stop) and sync watched history with Trakt.tv. In your Trakt App Settings, set Redirect URI to: http://127.0.0.1:47392/callback (Client Secret is optional — not needed for PKCE apps).";
                             color: Theme.text-muted;
                             font-size: 12px;
                             wrap: word-wrap;
@@ -3435,8 +3435,8 @@ export component AppWindow inherits Window {
                                     VerticalLayout {
                                         horizontal-stretch: 1;
                                         spacing: 6px;
-                                        Text { text: "Trakt Client Secret"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
-                                        StyledInput { placeholder: "Paste Trakt Client Secret"; is-password: true; text <=> AppState.trakt-client-secret; }
+                                        Text { text: "Trakt Client Secret (Optional — leave blank for PKCE)"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
+                                        StyledInput { placeholder: "Leave empty for PKCE apps"; is-password: true; text <=> AppState.trakt-client-secret; }
                                     }
                                 }
 
@@ -3519,8 +3519,15 @@ export component AppWindow inherits Window {
                                         label: "Connect Trakt Account";
                                         variant: "primary";
                                         btn-height: 36px;
-                                        enabled: AppState.trakt-client-id != "" && AppState.trakt-client-secret != "";
+                                        enabled: AppState.trakt-client-id != "";
                                         clicked => { Actions.trakt-connect(); }
+                                    }
+
+                                    if AppState.trakt-auth-pending && AppState.trakt-user-code == "" : AppButton {
+                                        label: "Cancel Sign-In";
+                                        variant: "secondary";
+                                        btn-height: 36px;
+                                        clicked => { Actions.trakt-cancel-auth(); }
                                     }
 
                                     if AppState.trakt-connected : AppButton {
