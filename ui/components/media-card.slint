@@ -247,13 +247,13 @@ export component MediaCard inherits Rectangle {
             // Smooth centered play glyph on hover (skips paint when hidden)
             Rectangle {
                 x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2 + (Theme.reduced-motion || touch.has-hover ? 0px : 8px);
+                y: (parent.height - self.height) / 2 + (Theme.reduced-motion || root.card-hovered ? 0px : 8px);
                 width: 44px;
                 height: 44px;
                 border-radius: 22px;
                 background: #FFFFFFEE;
-                opacity: touch.has-hover ? 1.0 : 0.0;
-                transform-scale: Theme.reduced-motion ? 1.0 : (touch.has-hover ? 1.0 : 0.88);
+                opacity: root.card-hovered ? 1.0 : 0.0;
+                transform-scale: Theme.reduced-motion ? 1.0 : (root.card-hovered ? 1.0 : 0.88);
                 visible: self.opacity > 0.01;
 
                 animate opacity { duration: Theme.dur-fast; easing: ease-out; }
@@ -277,7 +277,7 @@ export component MediaCard inherits Rectangle {
 
             Text {
                 text: root.item.title;
-                color: touch.has-hover ? Theme.text-primary : Theme.text-primary.with-alpha(0.92);
+                color: root.card-hovered ? Theme.text-primary : Theme.text-primary.with-alpha(0.92);
                 font-size: 13px;
                 font-weight: 600;
                 overflow: elide;

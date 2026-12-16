@@ -40,11 +40,14 @@ export component MagnetPlayModal inherits Rectangle {
             HorizontalLayout {
                 spacing: 10px;
 
-                Image {
-                    source: @image-url("../assets/icons/torrent.svg");
-                    width: 22px;
-                    height: 22px;
-                    colorize: Theme.accent;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../assets/icons/torrent.svg");
+                        width: 22px;
+                        height: 22px;
+                        colorize: Theme.accent;
+                    }
                 }
 
                 Text {

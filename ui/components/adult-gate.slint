@@ -41,11 +41,14 @@ export component AdultGateModal inherits Rectangle {
             HorizontalLayout {
                 spacing: 12px;
 
-                Image {
-                    source: @image-url("../assets/icons/lock.svg");
-                    width: 32px;
-                    height: 32px;
-                    colorize: Theme.warning;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../assets/icons/lock.svg");
+                        width: 32px;
+                        height: 32px;
+                        colorize: Theme.warning;
+                    }
                 }
 
                 Text {
@@ -53,6 +56,7 @@ export component AdultGateModal inherits Rectangle {
                     color: Theme.text-primary;
                     font-size: 18px;
                     font-weight: 700;
+                    vertical-alignment: center;
                 }
             }
 

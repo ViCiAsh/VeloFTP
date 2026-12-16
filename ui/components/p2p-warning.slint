@@ -39,11 +39,14 @@ export component P2PWarningModal inherits Rectangle {
                 spacing: 12px;
                 alignment: start;
 
-                Image {
-                    source: @image-url("../assets/icons/warning.svg");
-                    width: 28px;
-                    height: 28px;
-                    colorize: Theme.warning;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../assets/icons/warning.svg");
+                        width: 28px;
+                        height: 28px;
+                        colorize: Theme.warning;
+                    }
                 }
 
                 Text {
