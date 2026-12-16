@@ -66,7 +66,7 @@ type ServerHealthMap = Arc<Mutex<HashMap<String, (String, bool)>>>;
 fn init_logging_and_crash_hook() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     let logs_dir = dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("AnimeP")
+        .join("VeloFTP")
         .join("logs");
     let _ = std::fs::create_dir_all(&logs_dir);
 
@@ -9730,13 +9730,6 @@ fn resolve_poster_disk_path(path_str: &str) -> Option<PathBuf> {
     let p = Path::new(path_str);
     if p.exists() {
         Some(p.to_path_buf())
-    } else if let (Some(base), Some(fname)) = (dirs::data_local_dir(), p.file_name()) {
-        let migrated = base.join("AnimeP").join("posters").join(fname);
-        if migrated.exists() {
-            Some(migrated)
-        } else {
-            None
-        }
     } else {
         None
     }

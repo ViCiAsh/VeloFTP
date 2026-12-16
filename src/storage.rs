@@ -36,7 +36,7 @@ pub struct Storage {
 impl Storage {
     pub fn open_default() -> Result<Self> {
         let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-        let velo_dir = base.join("AnimeP");
+        let velo_dir = base.join("VeloFTP");
 
         std::fs::create_dir_all(&velo_dir)?;
         std::fs::create_dir_all(velo_dir.join("posters"))?;
@@ -49,11 +49,8 @@ impl Storage {
             .with_context(|| format!("Failed to create data dir {}", data_dir.display()))?;
         std::fs::create_dir_all(data_dir.join("posters"))?;
 
-        let legacy_path = data_dir.join("veloftp.redb");
         let media_path = data_dir.join("media.redb");
         let user_path = data_dir.join("userdata.redb");
-        let needs_legacy_migration =
-            legacy_path.exists() && (!media_path.exists() || !user_path.exists());
 
         let media_db = Database::create(&media_path)
             .with_context(|| format!("Failed to open media redb at {}", media_path.display()))?;
@@ -88,84 +85,11 @@ impl Storage {
             write_txn.commit()?;
         }
 
-        // One-time automatic lossless migration from legacy single veloftp.redb
-        if needs_legacy_migration {
-            if let Err(e) = Self::migrate_legacy_db(&legacy_path, &media_db, &user_db) {
-                tracing::warn!(
-                    "Legacy DB migration from {} failed: {e:#}",
-                    legacy_path.display()
-                );
-            }
-        }
-
         Ok(Self {
             media_db: Arc::new(media_db),
             user_db: Arc::new(user_db),
             data_dir: data_dir.to_path_buf(),
         })
-    }
-
-    fn copy_table_if_exists(
-        legacy_read: &redb::ReadTransaction,
-        target_write: &redb::WriteTransaction,
-        table_def: TableDefinition<&str, &[u8]>,
-    ) -> Result<usize> {
-        let Ok(src) = legacy_read.open_table(table_def) else {
-            return Ok(0);
-        };
-        let mut dst = target_write.open_table(table_def)?;
-        let mut count = 0usize;
-        for entry in src.iter()? {
-            let (k, v) = entry?;
-            if dst.get(k.value())?.is_none() {
-                dst.insert(k.value(), v.value())?;
-                count += 1;
-            }
-        }
-        Ok(count)
-    }
-
-    fn migrate_legacy_db(
-        legacy_path: &Path,
-        media_db: &Database,
-        user_db: &Database,
-    ) -> Result<()> {
-        let mut media_rows = 0usize;
-        let mut user_rows = 0usize;
-        {
-            let legacy_db = Database::open(legacy_path)
-                .with_context(|| format!("Failed to open legacy DB {}", legacy_path.display()))?;
-            let read_txn = legacy_db.begin_read()?;
-
-            let media_write = media_db.begin_write()?;
-            media_rows += Self::copy_table_if_exists(&read_txn, &media_write, MEDIA_TABLE)?;
-            media_rows += Self::copy_table_if_exists(&read_txn, &media_write, TMDB_TABLE)?;
-            media_rows +=
-                Self::copy_table_if_exists(&read_txn, &media_write, TORRENT_LIBRARY_TABLE)?;
-            media_write.commit()?;
-
-            let user_write = user_db.begin_write()?;
-            user_rows += Self::copy_table_if_exists(&read_txn, &user_write, SERVERS_TABLE)?;
-            user_rows += Self::copy_table_if_exists(&read_txn, &user_write, HISTORY_TABLE)?;
-            user_rows += Self::copy_table_if_exists(&read_txn, &user_write, SETTINGS_TABLE)?;
-            user_rows += Self::copy_table_if_exists(&read_txn, &user_write, WATCHLIST_TABLE)?;
-            user_rows += Self::copy_table_if_exists(&read_txn, &user_write, WATCHED_TABLE)?;
-            user_rows += Self::copy_table_if_exists(&read_txn, &user_write, PLAYLISTS_TABLE)?;
-            user_rows += Self::copy_table_if_exists(&read_txn, &user_write, TORRENT_ADDONS_TABLE)?;
-            user_rows +=
-                Self::copy_table_if_exists(&read_txn, &user_write, TORRENT_SETTINGS_TABLE)?;
-            user_rows +=
-                Self::copy_table_if_exists(&read_txn, &user_write, TORRENT_PROGRESS_TABLE)?;
-            user_write.commit()?;
-        }
-
-        let backup_path = legacy_path.with_extension("redb.bak");
-        let _ = std::fs::rename(legacy_path, &backup_path);
-        tracing::info!(
-            "Migrated legacy veloftp.redb -> media.redb ({media_rows} rows) + userdata.redb ({user_rows} rows); backup at {}",
-            backup_path.display()
-        );
-        Ok(())
     }
 
     pub fn posters_dir(&self) -> PathBuf {
@@ -914,39 +838,6 @@ mod torrent_storage_tests {
     }
 
     #[test]
-    fn test_old_database_compatibility() {
-        let temp_dir = std::env::temp_dir().join("test_old_db_compat");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        std::fs::create_dir_all(&temp_dir).unwrap();
-
-        // Create database with old schema (without torrent tables)
-        {
-            let db_path = temp_dir.join("veloftp.redb");
-            let db = Database::create(&db_path).unwrap();
-            let write_txn = db.begin_write().unwrap();
-            {
-                let _ = write_txn.open_table(SERVERS_TABLE).unwrap();
-                let _ = write_txn.open_table(MEDIA_TABLE).unwrap();
-                let _ = write_txn.open_table(SETTINGS_TABLE).unwrap();
-            }
-            write_txn.commit().unwrap();
-        }
-
-        // Open with new schema - should add torrent tables without error
-        let storage = Storage::open_in(&temp_dir).unwrap();
-
-        // Torrent tables should work
-        let addons = storage.list_torrent_addons().unwrap();
-        assert_eq!(addons.len(), 0);
-
-        let settings = storage.get_torrent_settings().unwrap();
-        assert!(!settings.p2p_warning_acknowledged);
-
-        // Cleanup
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
     fn test_torrent_library_crud() {
         let temp_dir = std::env::temp_dir().join("test_torrent_library");
         let _ = std::fs::remove_dir_all(&temp_dir);
@@ -1075,88 +966,54 @@ mod torrent_storage_tests {
     }
 
     #[test]
-    fn test_split_databases_isolation_and_legacy_migration() {
-        let temp_dir = std::env::temp_dir().join("test_split_dbs_migration");
+    fn test_split_databases_isolation() {
+        let temp_dir = std::env::temp_dir().join("test_split_dbs_isolation");
         let _ = std::fs::remove_dir_all(&temp_dir);
         std::fs::create_dir_all(&temp_dir).unwrap();
 
-        // 1. Seed a legacy single veloftp.redb with both user data and media data
         {
-            let legacy_path = temp_dir.join("veloftp.redb");
-            let db = Database::create(&legacy_path).unwrap();
-            let write_txn = db.begin_write().unwrap();
-            {
-                let mut settings_tbl = write_txn.open_table(SETTINGS_TABLE).unwrap();
-                let mut s = AppSettings::default();
-                s.tmdb_api_key = "test-tmdb-key-123".to_string();
-                s.trakt_client_id = "test-trakt-id".to_string();
-                let bytes = serde_json::to_vec(&s).unwrap();
-                settings_tbl.insert(SETTINGS_KEY, bytes.as_slice()).unwrap();
+            let storage = Storage::open_in(&temp_dir).unwrap();
+            assert!(temp_dir.join("media.redb").exists());
+            assert!(temp_dir.join("userdata.redb").exists());
 
-                let mut addons_tbl = write_txn.open_table(TORRENT_ADDONS_TABLE).unwrap();
-                let addon = TorrentAddon {
+            let mut s = AppSettings::default();
+            s.tmdb_api_key = "test-tmdb-key-123".to_string();
+            storage.save_settings(&s).unwrap();
+            storage
+                .upsert_torrent_addon(&TorrentAddon {
                     id: "addon-1".to_string(),
                     manifest_url: "https://example.com/manifest.json".to_string(),
                     manifest_json: "{}".to_string(),
                     enabled: true,
                     installed_ts: 100,
                     updated_ts: 100,
-                };
-                let addon_bytes = serde_json::to_vec(&addon).unwrap();
-                addons_tbl.insert("addon-1", addon_bytes.as_slice()).unwrap();
-
-                let mut lib_tbl = write_txn.open_table(TORRENT_LIBRARY_TABLE).unwrap();
-                let entry = TorrentLibraryEntry {
+                })
+                .unwrap();
+            storage
+                .upsert_torrent_library_entry(&TorrentLibraryEntry {
                     key: "movie:999".to_string(),
                     tmdb_id: 999,
-                    imdb_id: Some("tt0000999".to_string()),
+                    imdb_id: None,
                     media_type: "movie".to_string(),
-                    title: "Migrated Movie".to_string(),
-                    overview: "Overview".to_string(),
+                    title: "Saved Movie".to_string(),
+                    overview: String::new(),
                     poster_path: None,
                     backdrop_path: None,
-                    release_year: Some("2025".to_string()),
-                    rating: Some(8.0),
+                    release_year: None,
+                    rating: None,
                     seasons: vec![],
                     added_ts: 100,
                     refreshed_ts: 100,
-                };
-                let lib_bytes = serde_json::to_vec(&entry).unwrap();
-                lib_tbl.insert("movie:999", lib_bytes.as_slice()).unwrap();
-            }
-            write_txn.commit().unwrap();
+                })
+                .unwrap();
         }
 
-        // 2. Open with new Storage -> should create media.redb + userdata.redb and migrate + backup legacy
-        {
-            let storage = Storage::open_in(&temp_dir).unwrap();
-            assert!(temp_dir.join("media.redb").exists());
-            assert!(temp_dir.join("userdata.redb").exists());
-            assert!(temp_dir.join("veloftp.redb.bak").exists());
-            assert!(!temp_dir.join("veloftp.redb").exists());
-
-            let settings = storage.get_settings().unwrap();
-            assert_eq!(settings.tmdb_api_key, "test-tmdb-key-123");
-            assert_eq!(settings.trakt_client_id, "test-trakt-id");
-            assert_eq!(storage.list_torrent_addons().unwrap().len(), 1);
-            assert_eq!(
-                storage
-                    .get_torrent_library_entry("movie:999")
-                    .unwrap()
-                    .unwrap()
-                    .title,
-                "Migrated Movie"
-            );
-        }
-
-        // 3. Delete media.redb completely -> user settings, API keys, and plugins MUST remain intact
+        // Deleting media.redb must leave settings, API keys, and plugins intact
         std::fs::remove_file(temp_dir.join("media.redb")).unwrap();
         {
             let storage = Storage::open_in(&temp_dir).unwrap();
             assert!(storage.get_torrent_library_entry("movie:999").unwrap().is_none());
-            let settings = storage.get_settings().unwrap();
-            assert_eq!(settings.tmdb_api_key, "test-tmdb-key-123");
-            assert_eq!(settings.trakt_client_id, "test-trakt-id");
+            assert_eq!(storage.get_settings().unwrap().tmdb_api_key, "test-tmdb-key-123");
             assert_eq!(storage.list_torrent_addons().unwrap().len(), 1);
         }
 

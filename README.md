@@ -66,7 +66,7 @@ Add one or more servers, index them in the background into an embedded zero-SQL 
 - **Full Download Manager**: Live transfer speed & ETA, pause/resume/cancel/retry, **Pause All / Resume All / Clear Finished**, filter pills, configurable speed limiter, **Batch Season Download**, and **Delete** from disk.
 - **Dedicated Downloaded Page**: Persistent offline video library that recursively scans your Settings download folder, displays cached posters offline, supports search & sorting, and plays directly inside the built-in or external player.
 - **Theme Studio & Onboarding**: 3-step first-launch welcome wizard, 7 curated themes (`VeloFTP Studio`, `Midnight Cinema`, `AMOLED Pitch`, `Crimson Theater`, `Tokyo Sakura`, `Emerald Nord`, `Daylight Frost`), custom accent colors, poster density, corner geometry, and `prefers-reduced-motion` support.
-- **Native Windows Integration**: Custom frameless titlebar, **Start automatically at Windows startup**, **Close to System Tray**, **Full JSON Backup & Restore**, automatic **GitHub Update Checker**, hardware/software renderer fallback, and structured crash logs in `%LOCALAPPDATA%\AnimeP\logs`.
+- **Native Windows Integration**: Custom frameless titlebar, **Start automatically at Windows startup**, **Close to System Tray**, **Full JSON Backup & Restore**, automatic **GitHub Update Checker**, hardware/software renderer fallback, and structured crash logs in `%LOCALAPPDATA%\VeloFTP\logs`.
 
 ---
 
@@ -80,7 +80,7 @@ Download the latest release from the [**GitHub Releases**](https://github.com/Vi
    - Automatically installs the **Microsoft Visual C++ 2015–2022 Redistributable (x64)** if it is not already present on your PC.
 2. **Portable ZIP**: Extract `VeloFTP-vX.Y.Z-windows-x86_64.zip` anywhere and run `VeloFTP.exe` (`ffmpeg.exe` and `ffprobe.exe` are included alongside the executable).
 
-> **Note:** All user data, indexed libraries, poster caches, settings, and logs are stored in standard Windows AppData folders (`%LOCALAPPDATA%\AnimeP` / `%APPDATA%\AnimeP`), never inside `Program Files`.
+> **Note:** All user data, indexed libraries, poster caches, settings, and logs are stored in standard Windows AppData folders (`%LOCALAPPDATA%\VeloFTP` / `%APPDATA%\VeloFTP`), never inside `Program Files`.
 
 ---
 
