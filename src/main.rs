@@ -1337,6 +1337,132 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
+    // Play Direct Magnet URI or Raw InfoHash
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let bp_c = builtin_player.clone();
+        let rt_c = rt.clone();
+        let sessions_c = torrent_sessions.clone();
+        let engine_c = torrent_engine.clone();
+        let resolved_c = resolved_streams.clone();
+        let pending_c = pending_stream_play.clone();
+        let active_hash_c = active_torrent_hash.clone();
+        actions.on_play_magnet(move |raw_input, external_player| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let trimmed = raw_input.trim();
+            if trimmed.is_empty() {
+                ui.global::<AppState>()
+                    .set_magnet_modal_error("Please enter a magnet link or infoHash.".into());
+                return;
+            }
+
+            // Parse magnet URI or raw v1/v2 infoHash
+            let (source, display_name) = if trimmed.starts_with("magnet:") {
+                let Ok(url) = url::Url::parse(trimmed) else {
+                    ui.global::<AppState>()
+                        .set_magnet_modal_error("Invalid magnet URI format.".into());
+                    return;
+                };
+                let mut hash: Option<String> = None;
+                let mut trackers = Vec::new();
+                let mut dn: Option<String> = None;
+                for (k, v) in url.query_pairs() {
+                    match k.as_ref() {
+                        "xt" => {
+                            if let Some(h) = v.strip_prefix("urn:btih:") {
+                                hash = Some(h.to_string());
+                            } else if let Some(h) = v.strip_prefix("urn:btmh:") {
+                                hash = Some(h.to_string());
+                            }
+                        }
+                        "tr" => trackers.push(v.to_string()),
+                        "dn" if !v.trim().is_empty() => dn = Some(v.to_string()),
+                        _ => {}
+                    }
+                }
+                let Some(info_hash) = hash else {
+                    ui.global::<AppState>()
+                        .set_magnet_modal_error("Magnet link is missing xt=urn:btih:... hash.".into());
+                    return;
+                };
+                if crate::torrent_engine::build_magnet_uri(&info_hash, &[]).is_err() {
+                    ui.global::<AppState>()
+                        .set_magnet_modal_error("Invalid BitTorrent infoHash inside magnet link.".into());
+                    return;
+                }
+                (
+                    crate::stremio::StreamSource::Magnet {
+                        info_hash: info_hash.clone(),
+                        file_idx: None,
+                        trackers,
+                    },
+                    dn.unwrap_or_else(|| format!("Magnet {}", &info_hash[..info_hash.len().min(10)])),
+                )
+            } else {
+                if crate::torrent_engine::build_magnet_uri(trimmed, &[]).is_err() {
+                    ui.global::<AppState>().set_magnet_modal_error(
+                        "Enter a valid magnet:? URI or 40/64-char hex infoHash.".into(),
+                    );
+                    return;
+                }
+                (
+                    crate::stremio::StreamSource::TorrentV1 {
+                        info_hash: trimmed.to_string(),
+                        file_idx: None,
+                        trackers: Vec::new(),
+                    },
+                    format!("Torrent {}", &trimmed[..trimmed.len().min(10)]),
+                )
+            };
+
+            ui.global::<AppState>().set_magnet_modal_open(false);
+            ui.global::<AppState>().set_stream_picker_title(display_name.clone().into());
+            ui.global::<AppState>().set_stream_picker_key(format!("magnet:{}", display_name).into());
+            ui.global::<AppState>().set_stream_picker_imdb_id("".into());
+
+            let parsed = crate::stremio::ParsedStream {
+                name: display_name.clone(),
+                description: Some(display_name),
+                source,
+                behavior_hints: None,
+                addon_id: Some("magnet".to_string()),
+                addon_name: Some("Magnet".to_string()),
+            };
+
+            // Respect P2P warning acknowledgment
+            let acknowledged = storage_c
+                .get_torrent_settings()
+                .map(|s| s.p2p_warning_acknowledged)
+                .unwrap_or(false);
+            if !acknowledged {
+                let idx = {
+                    let mut guard = resolved_c.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.push(parsed);
+                    guard.len() - 1
+                };
+                *pending_c.lock().unwrap_or_else(|e| e.into_inner()) = Some((idx, external_player));
+                ui.global::<AppState>().set_p2p_warning_open(true);
+                return;
+            }
+
+            launch_torrent_stream(
+                &ui,
+                &ui_weak,
+                &storage_c,
+                &bp_c,
+                &rt_c,
+                &sessions_c,
+                &engine_c,
+                &active_hash_c,
+                proxy_port,
+                builtin_available,
+                parsed,
+                external_player,
+            );
+        });
+    }
+
     // Confirm P2P Warning Modal
     {
         let ui_weak = ui.as_weak();

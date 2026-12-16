@@ -7,6 +7,7 @@ import { DetailModal } from "components/detail-modal.slint";
 import { TorrentDetailModal } from "components/torrent-detail-modal.slint";
 import { TorrentLibraryRemoveConfirm } from "components/torrent-library-remove-confirm.slint";
 import { StreamPickerModal } from "components/stream-picker.slint";
+import { MagnetPlayModal } from "components/magnet-play-modal.slint";
 import { P2PWarningModal } from "components/p2p-warning.slint";
 import { AdultGateModal } from "components/adult-gate.slint";
 import { AddonInstallModal } from "components/addon-install-modal.slint";
@@ -1424,6 +1425,19 @@ export component AppWindow inherits Window {
                                         AppState.torrent-search-query = "";
                                         Actions.torrent-search-changed("");
                                     }
+                                }
+                            }
+
+                            AppButton {
+                                label: "Play Magnet";
+                                icon: @image-url("assets/icons/torrent.svg");
+                                has-icon: true;
+                                variant: "primary";
+                                btn-height: 32px;
+                                clicked => {
+                                    AppState.magnet-modal-input = "";
+                                    AppState.magnet-modal-error = "";
+                                    AppState.magnet-modal-open = true;
                                 }
                             }
 
@@ -3886,6 +3900,14 @@ export component AppWindow inherits Window {
 
     StreamPickerModal {
         open: AppState.stream-picker-open;
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+    }
+
+    MagnetPlayModal {
+        open: AppState.magnet-modal-open;
         x: 0px;
         y: 0px;
         width: 100%;

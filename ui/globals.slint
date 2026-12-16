@@ -454,6 +454,9 @@ export global AppState {
     in-out property <[StreamPickerData]> stream-picker-streams: [];
     in-out property <string> stream-picker-key: "";
     in-out property <string> stream-picker-imdb-id: "";
+    in-out property <bool> magnet-modal-open: false;
+    in-out property <string> magnet-modal-input: "";
+    in-out property <string> magnet-modal-error: "";
     in-out property <bool> p2p-warning-open: false;
     in-out property <bool> adult-gate-open: false;
     in-out property <string> pending-stream-action: "";
@@ -585,6 +588,7 @@ export global Actions {
     callback open-stream-picker(string, string, string, string); // key, imdb_id, title, media_type
     callback filter-stream-picker(string, string); // filter, sort
     callback select-stream(int, bool); // stream_index, external_player
+    callback play-magnet(string, bool); // magnet_or_hash, external_player
     callback confirm-p2p-warning(bool); // dont_show_again
     callback play-media(string);
     callback request-external-play(string);
