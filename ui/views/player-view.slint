@@ -675,8 +675,8 @@ export component PlayerView inherits Rectangle {
                             }
                         }
 
-                        // AniSkip OP (Intro) highlight on seek bar
-                        if AppState.aniskip-enabled && AppState.player.aniskip-op-end-ratio > AppState.player.aniskip-op-start-ratio : Rectangle {
+                        // OP (Intro) highlight on seek bar (from embedded chapters or AniSkip)
+                        if (AppState.aniskip-enabled || AppState.skip-chapters-enabled) && AppState.player.aniskip-op-end-ratio > AppState.player.aniskip-op-start-ratio : Rectangle {
                             x: parent.width * Math.clamp(AppState.player.aniskip-op-start-ratio, 0.0, 1.0);
                             y: 9px;
                             width: Math.max(4px, parent.width * (Math.clamp(AppState.player.aniskip-op-end-ratio, 0.0, 1.0) - Math.clamp(AppState.player.aniskip-op-start-ratio, 0.0, 1.0)));
@@ -685,8 +685,8 @@ export component PlayerView inherits Rectangle {
                             background: Theme.accent.with-alpha(0.75);
                         }
 
-                        // AniSkip ED (Outro) highlight on seek bar
-                        if AppState.aniskip-enabled && AppState.player.aniskip-ed-end-ratio > AppState.player.aniskip-ed-start-ratio : Rectangle {
+                        // ED (Outro) highlight on seek bar (from embedded chapters or AniSkip)
+                        if (AppState.aniskip-enabled || AppState.skip-chapters-enabled) && AppState.player.aniskip-ed-end-ratio > AppState.player.aniskip-ed-start-ratio : Rectangle {
                             x: parent.width * Math.clamp(AppState.player.aniskip-ed-start-ratio, 0.0, 1.0);
                             y: 9px;
                             width: Math.max(4px, parent.width * (Math.clamp(AppState.player.aniskip-ed-end-ratio, 0.0, 1.0) - Math.clamp(AppState.player.aniskip-ed-start-ratio, 0.0, 1.0)));
@@ -1439,12 +1439,18 @@ export component PlayerView inherits Rectangle {
                         }
 
                         StyledToggle {
+                            label: "Skip Embedded Video Chapters (OP / ED)";
+                            checked <=> AppState.skip-chapters-enabled;
+                            toggled => { Actions.save-all-settings(); }
+                        }
+
+                        StyledToggle {
                             label: "AniSkip Intro / Outro Detection";
                             checked <=> AppState.aniskip-enabled;
                             toggled => { Actions.save-all-settings(); }
                         }
 
-                        if AppState.aniskip-enabled : VerticalLayout {
+                        if AppState.aniskip-enabled || AppState.skip-chapters-enabled : VerticalLayout {
                             spacing: 6px;
 
                             StyledToggle {
@@ -1470,7 +1476,7 @@ export component PlayerView inherits Rectangle {
                                 }
 
                                 Text {
-                                    text: "AniSkip: \{AppState.player.aniskip-status-text != "" ? AppState.player.aniskip-status-text : "Idle"}";
+                                    text: AppState.player.aniskip-status-text != "" ? AppState.player.aniskip-status-text : "Idle";
                                     color: (AppState.player.aniskip-op-end-ratio > 0 || AppState.player.aniskip-ed-end-ratio > 0)
                                         ? Theme.accent
                                         : #A1A1AA;

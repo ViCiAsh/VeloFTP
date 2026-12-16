@@ -190,6 +190,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_skip_intro_seconds(intro_secs);
         state.set_skip_intro_secs_text(intro_secs.to_string().into());
         state.set_aniskip_enabled(settings.aniskip_enabled);
+        state.set_skip_chapters_enabled(settings.skip_chapters_enabled);
         state.set_aniskip_auto_skip(settings.aniskip_auto_skip);
         state.set_show_chapter_markers(settings.show_chapter_markers);
         state.set_autoplay_next(settings.autoplay_next);
@@ -397,15 +398,34 @@ fn main() -> Result<(), Box<dyn Error>> {
                 state.set_player(p.clone());
             }
 
-            // 2b. AniSkip Intro / Outro Detection, Seek-Bar Markers & Optional Auto-Skip
+            // 2b. Intro / Outro Detection (Embedded Video Chapters + AniSkip), Seek-Bar Markers & Optional Auto-Skip
             let aniskip_on = state.get_aniskip_enabled();
-            if aniskip_on && p.duration_secs > 60.0 {
+            let chapters_on = state.get_skip_chapters_enabled();
+            if (aniskip_on || chapters_on) && p.duration_secs > 60.0 {
                 let seg_key = format!("{}|{}", p.title, p.subtitle);
-                aniskip::ensure_fetched_async(&seg_key, &p.title, &p.subtitle, &rt_hud);
+                let chapters = if chapters_on {
+                    bp_c.chapters()
+                } else {
+                    Vec::new()
+                };
+                if aniskip_on {
+                    aniskip::ensure_fetched_async(&seg_key, &p.title, &p.subtitle, &rt_hud);
+                }
 
-                let status_str = aniskip::status_text(&seg_key, true);
-                let (op_s, op_e, ed_s, ed_e) =
-                    aniskip::seek_bar_ratios(&seg_key, p.duration_secs as f64);
+                let status_str = aniskip::status_text_combined(
+                    &seg_key,
+                    &chapters,
+                    p.duration_secs as f64,
+                    chapters_on,
+                    aniskip_on,
+                );
+                let (op_s, op_e, ed_s, ed_e) = aniskip::seek_bar_ratios_combined(
+                    &seg_key,
+                    &chapters,
+                    p.duration_secs as f64,
+                    chapters_on,
+                    aniskip_on,
+                );
                 let mut changed = false;
                 if p.aniskip_status_text.as_str() != status_str {
                     p.aniskip_status_text = status_str.into();
@@ -423,7 +443,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                     changed = true;
                 }
 
-                match aniskip::active_segment(&seg_key, p.position_secs as f64) {
+                match aniskip::active_segment_combined(
+                    &seg_key,
+                    p.position_secs as f64,
+                    &chapters,
+                    p.duration_secs as f64,
+                    chapters_on,
+                    aniskip_on,
+                ) {
                     Some(seg) => {
                         let lbl = seg.kind.button_label();
                         if state.get_aniskip_auto_skip()
@@ -457,7 +484,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     state.set_player(p.clone());
                 }
             } else {
-                let status_str = if aniskip_on { "Idle" } else { "Off" };
+                let status_str = if aniskip_on || chapters_on { "Idle" } else { "Off" };
                 if p.skip_segment_visible
                     || p.aniskip_op_end_ratio > 0.0
                     || p.aniskip_ed_end_ratio > 0.0
@@ -5569,6 +5596,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     restored.skip_intro_seconds.clamp(5, 600).to_string().into(),
                                 );
                                 st.set_aniskip_enabled(restored.aniskip_enabled);
+                                st.set_skip_chapters_enabled(restored.skip_chapters_enabled);
                                 st.set_aniskip_auto_skip(restored.aniskip_auto_skip);
                                 st.set_show_chapter_markers(restored.show_chapter_markers);
                                 st.set_autoplay_next(restored.autoplay_next);
@@ -7345,6 +7373,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let show_skip_intro = state.get_show_skip_intro();
             let skip_intro_seconds = state.get_skip_intro_seconds().clamp(5, 600);
             let aniskip_enabled = state.get_aniskip_enabled();
+            let skip_chapters_enabled = state.get_skip_chapters_enabled();
             let aniskip_auto_skip = state.get_aniskip_auto_skip();
             let show_chapter_markers = state.get_show_chapter_markers();
             let autoplay_next = state.get_autoplay_next();
@@ -7428,6 +7457,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     show_skip_intro,
                     skip_intro_seconds,
                     aniskip_enabled,
+                    skip_chapters_enabled,
                     aniskip_auto_skip,
                     show_chapter_markers,
                     autoplay_next,

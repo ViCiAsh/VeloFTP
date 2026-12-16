@@ -176,6 +176,8 @@ pub struct AppSettings {
     pub skip_intro_seconds: i32,
     #[serde(default = "default_aniskip_enabled")]
     pub aniskip_enabled: bool,
+    #[serde(default = "default_skip_chapters_enabled")]
+    pub skip_chapters_enabled: bool,
     #[serde(default)]
     pub aniskip_auto_skip: bool,
     #[serde(default = "default_show_chapter_markers")]
@@ -269,6 +271,7 @@ impl Default for AppSettings {
             show_skip_intro: true,
             skip_intro_seconds: 85,
             aniskip_enabled: true,
+            skip_chapters_enabled: true,
             aniskip_auto_skip: false,
             show_chapter_markers: true,
             autoplay_next: true,
@@ -344,6 +347,10 @@ fn default_show_skip_intro() -> bool {
 }
 
 fn default_aniskip_enabled() -> bool {
+    true
+}
+
+fn default_skip_chapters_enabled() -> bool {
     true
 }
 
