@@ -636,3 +636,407 @@ mod torrent_search_tests {
         assert_eq!(page.total_results, 200);
     }
 }
+
+// T09: TMDB title and episode provider
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct TmdbMovieDetails {
+    pub tmdb_id: u64,
+    pub imdb_id: Option<String>,
+    pub title: String,
+    pub overview: String,
+    pub release_date: Option<String>,
+    pub vote_average: Option<f32>,
+    pub poster_path: Option<String>,
+    pub backdrop_path: Option<String>,
+    pub original_language: Option<String>,
+    pub genres: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct TmdbSeriesDetails {
+    pub tmdb_id: u64,
+    pub imdb_id: Option<String>,
+    pub name: String,
+    pub overview: String,
+    pub first_air_date: Option<String>,
+    pub vote_average: Option<f32>,
+    pub poster_path: Option<String>,
+    pub backdrop_path: Option<String>,
+    pub original_language: Option<String>,
+    pub genres: Vec<String>,
+    pub number_of_seasons: u32,
+    pub number_of_episodes: u32,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct TmdbEpisode {
+    pub id: u64,
+    pub name: String,
+    pub overview: String,
+    pub season_number: u32,
+    pub episode_number: u32,
+    pub air_date: Option<String>,
+    pub vote_average: Option<f32>,
+    pub still_path: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct TmdbSeason {
+    pub season_number: u32,
+    pub episodes: Vec<TmdbEpisode>,
+}
+
+#[allow(dead_code)]
+pub async fn get_movie_imdb_id(
+    api_key: &str,
+    tmdb_id: u64,
+) -> Result<Option<String>> {
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return Err(anyhow::anyhow!("TMDB API key not configured"));
+    }
+
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()?;
+
+    let url = format!("{TMDB_API_BASE}/movie/{tmdb_id}/external_ids");
+    let resp = send_tmdb_get(&client, &url, api_key).await?;
+    if !resp.status().is_success() {
+        return Err(anyhow::anyhow!("TMDB external_ids HTTP {}", resp.status()));
+    }
+
+    #[derive(Deserialize)]
+    struct ExternalIds {
+        imdb_id: Option<String>,
+    }
+
+    let ids: ExternalIds = resp.json().await?;
+    Ok(ids.imdb_id)
+}
+
+#[allow(dead_code)]
+pub async fn get_series_external_ids(
+    api_key: &str,
+    tmdb_id: u64,
+) -> Result<(Option<String>, Option<String>)> {
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return Err(anyhow::anyhow!("TMDB API key not configured"));
+    }
+
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()?;
+
+    let url = format!("{TMDB_API_BASE}/tv/{tmdb_id}/external_ids");
+    let resp = send_tmdb_get(&client, &url, api_key).await?;
+    if !resp.status().is_success() {
+        return Err(anyhow::anyhow!("TMDB external_ids HTTP {}", resp.status()));
+    }
+
+    #[derive(Deserialize)]
+    struct ExternalIds {
+        imdb_id: Option<String>,
+        tvdb_id: Option<u64>,
+    }
+
+    let ids: ExternalIds = resp.json().await?;
+    Ok((ids.imdb_id, ids.tvdb_id.map(|v| v.to_string())))
+}
+
+#[allow(dead_code)]
+pub async fn get_movie_details(
+    api_key: &str,
+    tmdb_id: u64,
+) -> Result<TmdbMovieDetails> {
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return Err(anyhow::anyhow!("TMDB API key not configured"));
+    }
+
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()?;
+
+    let url = format!("{TMDB_API_BASE}/movie/{tmdb_id}?append_to_response=external_ids");
+    let resp = send_tmdb_get(&client, &url, api_key).await?;
+    if !resp.status().is_success() {
+        return Err(anyhow::anyhow!("TMDB movie details HTTP {}", resp.status()));
+    }
+
+    #[derive(Deserialize)]
+    struct MovieDetailResp {
+        id: u64,
+        title: String,
+        #[serde(default)]
+        overview: String,
+        #[serde(default)]
+        release_date: Option<String>,
+        #[serde(default)]
+        vote_average: Option<f32>,
+        #[serde(default)]
+        poster_path: Option<String>,
+        #[serde(default)]
+        backdrop_path: Option<String>,
+        #[serde(default)]
+        original_language: Option<String>,
+        #[serde(default)]
+        genres: Vec<GenreObj>,
+        #[serde(default)]
+        external_ids: Option<ExternalIds>,
+    }
+
+    #[derive(Deserialize)]
+    struct ExternalIds {
+        imdb_id: Option<String>,
+    }
+
+    let det: MovieDetailResp = resp.json().await?;
+    let imdb_id = det.external_ids.and_then(|e| e.imdb_id);
+
+    Ok(TmdbMovieDetails {
+        tmdb_id: det.id,
+        imdb_id,
+        title: det.title,
+        overview: det.overview,
+        release_date: det.release_date,
+        vote_average: det.vote_average,
+        poster_path: det.poster_path,
+        backdrop_path: det.backdrop_path,
+        original_language: det.original_language,
+        genres: det.genres.into_iter().map(|g| g.name).collect(),
+    })
+}
+
+#[allow(dead_code)]
+pub async fn get_series_details(
+    api_key: &str,
+    tmdb_id: u64,
+) -> Result<TmdbSeriesDetails> {
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return Err(anyhow::anyhow!("TMDB API key not configured"));
+    }
+
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()?;
+
+    let url = format!("{TMDB_API_BASE}/tv/{tmdb_id}?append_to_response=external_ids");
+    let resp = send_tmdb_get(&client, &url, api_key).await?;
+    if !resp.status().is_success() {
+        return Err(anyhow::anyhow!("TMDB series details HTTP {}", resp.status()));
+    }
+
+    #[derive(Deserialize)]
+    struct SeriesDetailResp {
+        id: u64,
+        name: String,
+        #[serde(default)]
+        overview: String,
+        #[serde(default)]
+        first_air_date: Option<String>,
+        #[serde(default)]
+        vote_average: Option<f32>,
+        #[serde(default)]
+        poster_path: Option<String>,
+        #[serde(default)]
+        backdrop_path: Option<String>,
+        #[serde(default)]
+        original_language: Option<String>,
+        #[serde(default)]
+        genres: Vec<GenreObj>,
+        #[serde(default)]
+        number_of_seasons: Option<u32>,
+        #[serde(default)]
+        number_of_episodes: Option<u32>,
+        #[serde(default)]
+        external_ids: Option<ExternalIds>,
+    }
+
+    #[derive(Deserialize)]
+    struct ExternalIds {
+        imdb_id: Option<String>,
+    }
+
+    let det: SeriesDetailResp = resp.json().await?;
+    let imdb_id = det.external_ids.and_then(|e| e.imdb_id);
+
+    Ok(TmdbSeriesDetails {
+        tmdb_id: det.id,
+        imdb_id,
+        name: det.name,
+        overview: det.overview,
+        first_air_date: det.first_air_date,
+        vote_average: det.vote_average,
+        poster_path: det.poster_path,
+        backdrop_path: det.backdrop_path,
+        original_language: det.original_language,
+        genres: det.genres.into_iter().map(|g| g.name).collect(),
+        number_of_seasons: det.number_of_seasons.unwrap_or(0),
+        number_of_episodes: det.number_of_episodes.unwrap_or(0),
+    })
+}
+
+#[allow(dead_code)]
+pub async fn get_season_episodes(
+    api_key: &str,
+    tmdb_id: u64,
+    season_number: u32,
+) -> Result<TmdbSeason> {
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return Err(anyhow::anyhow!("TMDB API key not configured"));
+    }
+
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()?;
+
+    let url = format!("{TMDB_API_BASE}/tv/{tmdb_id}/season/{season_number}");
+    let resp = send_tmdb_get(&client, &url, api_key).await?;
+    if !resp.status().is_success() {
+        return Err(anyhow::anyhow!("TMDB season HTTP {}", resp.status()));
+    }
+
+    #[derive(Deserialize)]
+    struct SeasonResp {
+        #[serde(default)]
+        episodes: Vec<EpisodeResp>,
+    }
+
+    #[derive(Deserialize)]
+    struct EpisodeResp {
+        id: u64,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        overview: String,
+        #[serde(default)]
+        season_number: u32,
+        #[serde(default)]
+        episode_number: u32,
+        #[serde(default)]
+        air_date: Option<String>,
+        #[serde(default)]
+        vote_average: Option<f32>,
+        #[serde(default)]
+        still_path: Option<String>,
+    }
+
+    let season: SeasonResp = resp.json().await?;
+    let episodes = season
+        .episodes
+        .into_iter()
+        .map(|ep| TmdbEpisode {
+            id: ep.id,
+            name: ep.name,
+            overview: ep.overview,
+            season_number: ep.season_number,
+            episode_number: ep.episode_number,
+            air_date: ep.air_date,
+            vote_average: ep.vote_average,
+            still_path: ep.still_path,
+        })
+        .collect();
+
+    Ok(TmdbSeason {
+        season_number,
+        episodes,
+    })
+}
+
+#[cfg(test)]
+mod torrent_details_tests {
+    use super::*;
+
+    #[test]
+    fn test_movie_details_creation() {
+        let details = TmdbMovieDetails {
+            tmdb_id: 12345,
+            imdb_id: Some("tt1234567".to_string()),
+            title: "Test Movie".to_string(),
+            overview: "Test overview".to_string(),
+            release_date: Some("2023-01-01".to_string()),
+            vote_average: Some(8.5),
+            poster_path: Some("/poster.jpg".to_string()),
+            backdrop_path: Some("/backdrop.jpg".to_string()),
+            original_language: Some("en".to_string()),
+            genres: vec!["Action".to_string(), "Drama".to_string()],
+        };
+
+        assert_eq!(details.tmdb_id, 12345);
+        assert_eq!(details.imdb_id, Some("tt1234567".to_string()));
+        assert_eq!(details.title, "Test Movie");
+        assert_eq!(details.genres.len(), 2);
+    }
+
+    #[test]
+    fn test_series_details_creation() {
+        let details = TmdbSeriesDetails {
+            tmdb_id: 12345,
+            imdb_id: Some("tt1234567".to_string()),
+            name: "Test Series".to_string(),
+            overview: "Test overview".to_string(),
+            first_air_date: Some("2023-01-01".to_string()),
+            vote_average: Some(8.5),
+            poster_path: Some("/poster.jpg".to_string()),
+            backdrop_path: Some("/backdrop.jpg".to_string()),
+            original_language: Some("en".to_string()),
+            genres: vec!["Drama".to_string()],
+            number_of_seasons: 3,
+            number_of_episodes: 30,
+        };
+
+        assert_eq!(details.tmdb_id, 12345);
+        assert_eq!(details.imdb_id, Some("tt1234567".to_string()));
+        assert_eq!(details.number_of_seasons, 3);
+        assert_eq!(details.number_of_episodes, 30);
+    }
+
+    #[test]
+    fn test_episode_creation() {
+        let episode = TmdbEpisode {
+            id: 999,
+            name: "Pilot".to_string(),
+            overview: "First episode".to_string(),
+            season_number: 1,
+            episode_number: 1,
+            air_date: Some("2023-01-01".to_string()),
+            vote_average: Some(8.0),
+            still_path: Some("/still.jpg".to_string()),
+        };
+
+        assert_eq!(episode.id, 999);
+        assert_eq!(episode.season_number, 1);
+        assert_eq!(episode.episode_number, 1);
+    }
+
+    #[test]
+    fn test_season_creation() {
+        let season = TmdbSeason {
+            season_number: 0, // Specials
+            episodes: vec![
+                TmdbEpisode {
+                    id: 1,
+                    name: "Special 1".to_string(),
+                    overview: "".to_string(),
+                    season_number: 0,
+                    episode_number: 1,
+                    air_date: None,
+                    vote_average: None,
+                    still_path: None,
+                },
+            ],
+        };
+
+        assert_eq!(season.season_number, 0);
+        assert_eq!(season.episodes.len(), 1);
+    }
+}
