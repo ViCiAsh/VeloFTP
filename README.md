@@ -2,8 +2,8 @@
   <img src="git_assets/Logo.jpeg" alt="VeloFTP Banner" width="100%" />
 
   <h1>VeloFTP</h1>
-  <p><strong>A fast, modern desktop cinema browser and streamer for FTP &amp; HTTP directory index media servers.</strong></p>
-  <p>Built with <strong>Rust</strong> and <strong>Slint</strong> — zero external database required, hardware-accelerated UI, and a full-featured built-in cinema player.</p>
+  <p><strong>A fast, modern desktop cinema browser and streamer for FTP, HTTP index servers, and Stremio/Torrent addons.</strong></p>
+  <p>Built with <strong>Rust</strong> and <strong>Slint</strong> — zero external database required, hardware-accelerated UI, Trakt.tv sync, and a full-featured built-in cinema player.</p>
 
   <p>
     <a href="https://github.com/ViCiAsh/VeloFTP/releases/latest">
@@ -21,9 +21,9 @@
 
 ## Overview
 
-**VeloFTP** turns raw FTP (`ftp://`) and HTTP directory index (`http://` / `https://`) servers (such as local ISP/BDIX media servers, Apache/Nginx autoindex, or H5AI indexes) into a sleek, Netflix-style desktop library.
+**VeloFTP** turns raw FTP (`ftp://`), HTTP directory index (`http://` / `https://`) servers (such as local ISP/BDIX media servers, Apache/Nginx autoindex, or H5AI indexes), and **Stremio-compatible Torrent/HTTP addons** into a sleek, Netflix-style desktop cinema app.
 
-Add one or more servers, index them in the background into an embedded zero-SQL database (`redb`), and stream immediately with the built-in cinema player — or launch any external player like VLC, mpv, or PotPlayer.
+Discover titles through **TMDB-first catalogs**, track your library and airing schedules with **Trakt.tv** sync, and stream immediately via on-demand FTP search or built-in **librqbit** P2P streaming inside the hardware-accelerated cinema player — or launch any external player like VLC, mpv, or PotPlayer.
 
 ---
 
@@ -45,20 +45,24 @@ Add one or more servers, index them in the background into an embedded zero-SQL 
 
 ## Features
 
-### Library & Discovery
-- **FTP & HTTP Directory Crawling**: Concurrent background BFS crawler with live incremental library updates, folder exclusion lists, server latency & throughput checks (`Ping All`), scheduled auto-sync, and JSON server import/export.
-- **Live Directory Browser**: Browse any server's raw folder tree directly and stream files without waiting for a full index.
-- **Smart Categorization**: Automatically parses titles, years, resolutions (`4K`/`1080p`/`720p`), seasons, episodes, and fansub conventions into **Movies**, **TV Shows**, **Anime**, and **Docs & Others**.
-- **Duplicate Merging & Version Picker**: Automatically groups multiple sources/qualities of the same title so you can pick the best server or encode before playing.
-- **Curation & Discovery**: **Continue Watching** (with per-item remove & Clear History), **My List (Watchlist)**, **Custom Playlists**, **Collections & "More Like This"**, **Watched** badges, **Surprise Me** random unwatched picker, **Watch Trailer** preview, and **Watch Stats & Insights**.
-- **Optional TMDB Enrichment**: Enter your own TMDB API key in Settings to automatically fetch and locally cache posters, backdrops, ratings, genres, and synopses — plus manual **Fix Match** per title.
+### Discovery, Library & Airing Schedule
+- **TMDB-First Discovery & Content Preferences**: Browse **Trending**, **Popular**, **Top Rated**, and **New Releases** across Movies, TV Shows, Anime, and Docs & Others with multi-select language & genre **Content Preferences** and paged **Refresh**.
+- **Unified Library & List Statuses**: Organize saved FTP, Torrent, and Trakt titles with **Currently Watching**, **Plan to Watch**, **Completed**, **On Hold**, and **Dropped** statuses, hover quick-actions (toggle watched, remove), and split embedded `redb` storage (`media.redb` + `userdata.redb`).
+- **Upcoming Episodes & Weekly Airing Calendar**: Live **Upcoming Episodes** strip in Library with cached anime/series posters, imminent release highlights (**Airs Today** / **Tomorrow**), Windows release notifications, and a full day-by-day **Airing Schedule** modal (`Mon`–`Sun`).
+- **Series & Episode Ergonomics**: Hero **Continue / Resume / Play Next Episode** CTA, **Season Watched Progress Bar**, **Mark All / Mark Episode Range / Reset All**, plus inline **Episode Search**, **Hide Watched**, and **Oldest / Newest** sort controls.
+- **Trakt.tv Integration**: OAuth PKCE sign-in, two-way watch history & watchlist sync, live playback scrobbling, and 1–10 star ratings.
+
+### Sources: FTP/HTTP & Stremio/Torrent Addons
+- **Lightweight Path-Only FTP/HTTP Indexing & Live Search**: Fast concurrent BFS path indexing with incremental on-demand live FTP stream search, folder exclusion lists, server latency checks (`Ping All`), scheduled auto-sync, JSON server import/export, and a **Live Directory Browser**.
+- **Stremio Addon Plugins & Built-in Torrent Streaming**: Install Stremio-compatible HTTP & torrent addons (including one-click **AniScraper** preset), stream directly via embedded **librqbit** P2P engine or **Magnet / InfoHash** modal, and filter streams by quality (`4K`/`1080p`/`720p`), plugin, direct vs P2P, seeders, or size.
 
 ### Built-in Cinema Player
-- **Out-of-the-Box Playback**: Powered by bundled **FFmpeg / FFprobe** + **Rodio** with optional hardware-accelerated decoding (`-hwaccel auto`) and native 1080p Lanczos scaling.
+- **Out-of-the-Box Playback**: Powered by bundled **FFmpeg / FFprobe** + **Rodio** with optional hardware-accelerated decoding (`DXVA2 / D3D11VA`), native Lanczos scaling, and **seamless single-frame borderless fullscreen** on Windows.
+- **Smart Intro / Outro Skipping**: Automatically detects OP/ED intervals from **embedded MKV/MP4 video chapters** (with multilingual + generic chapter heuristics) and **AniSkip v2** (season-aware Jikan lookup + caching), displays colored **OP/ED highlights on the seek bar**, shows a dynamic floating **Skip Intro / Skip Outro** pill, and offers an optional **Auto-Skip** toggle right in Player Settings — alongside the customizable fixed-duration fallback.
 - **Natural Cinema Controls**: Click anywhere to pause/resume, scroll wheel to adjust volume (`0%`–`150%`), centered Play/Pause with **Previous / Next Video** switching, live **OSD feedback pill**, **Mini Floating Player (PiP)**, **Stats for Nerds (`I`)**, and **Windows hardware media keys** support.
 - **Subtitles Studio**: Embedded MKV/MP4 tracks, sidecar `.srt`/`.vtt`/`.ass` auto-load (including for offline videos), local file browser, **OpenSubtitles** online search & download, live sync delay (`±0.1s` / `±0.5s`), **percentage size slider + direct input (`50%`–`250%`)**, **vertical position slider**, and Bold/Italic/Color/Background styles.
 - **Audio & Playback Controls**: Multi-audio track switching, **Preferred Default Audio & Subtitle Languages**, **Audio EQ presets** (Normal, Dialogue Boost, Night Mode, Bass Boost), playback speed (`0.5x`–`2.0x`), aspect ratio cycling, **3D SBS / OU → 2D** auto-conversion, **A–B Repeat**, **Sleep Timer**, **PNG Snapshots**, **Always-on-Top**, and **Screen Lock**.
-- **Episode Flow**: **In-player Season Episode switcher drawer**, MKV chapter markers, **customizable Skip Intro** (toggle + custom duration), automatic resume, and a **15-second Up-Next** auto-play countdown for TV & Anime episodes.
+- **Episode Flow**: **In-player Season Episode switcher drawer**, MKV chapter markers, automatic resume, and a **15-second Up-Next** auto-play countdown for TV & Anime episodes.
 - **Discord Rich Presence**: Optional toggle in Settings displays your currently playing title, resolution/codec, and **real-time video progress bar** on Discord.
 - **External Player Picker**: Auto-detects Windows default and installed players (VLC, mpv, PotPlayer, MPC-HC, etc.) and supports custom `.exe` paths.
 
@@ -97,7 +101,7 @@ Download the latest release from the [**GitHub Releases**](https://github.com/Vi
 | `V` | Cycle Subtitle Track |
 | `G` / `H` | Subtitle Delay `-0.1s` / `+0.1s` |
 | `[` / `]` / `\` | Playback Speed `-` / `+` / Reset (`1.0x`) |
-| `S` | Skip Intro (customizable duration) |
+| `S` | Skip Intro / Outro (Embedded Chapter, AniSkip, or custom duration) |
 | `PageUp` / `N` | Previous / Next Video |
 | `I` | Toggle Stats for Nerds |
 | `W` | Toggle Mini Floating Player (PiP) |
@@ -105,7 +109,7 @@ Download the latest release from the [**GitHub Releases**](https://github.com/Vi
 | `R` | Loop Video |
 | `T` | Toggle Always-on-Top |
 | `P` | Save PNG Snapshot |
-| `Esc` | Close Drawer / Exit Player |
+| `Esc` | Close Active Modal / Drawer / Exit Fullscreen or Player |
 
 ---
 
