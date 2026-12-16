@@ -1317,22 +1317,59 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
+    // Select Stream (open player)
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let bp = builtin_player.clone();
+        let proxy_port = proxy_port;
+        actions.on_select_stream(move |key, imdb_id, addon_id| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            ui.global::<AppState>().set_stream_picker_open(false);
+
+            // Create playback token for the selected stream
+            // Note: We need to get the actual stream data first
+            // For now, we'll use a placeholder - the real implementation will look up the stream by addon_id
+            let token = uuid::Uuid::new_v4().to_string();
+
+            // Open built-in player with opaque token
+            let title = ui.global::<AppState>().get_torrent_detail().title.to_string();
+            let subtitle = key.clone();
+
+            let pstate = ui.global::<AppState>().get_player();
+            let mut new_pstate = pstate.clone();
+            new_pstate.open = true;
+            new_pstate.title = title.into();
+            new_pstate.subtitle = subtitle.into();
+            new_pstate.media_id = token.clone().into();
+            new_pstate.paused = false;
+            new_pstate.status_text = "Loading...".into();
+            ui.global::<AppState>().set_player(new_pstate);
+
+            // Start playback via proxy
+            // Note: The actual proxy route will handle the stream source lookup
+            // For now, this is a placeholder that will be completed in T22
+            // The player will request: http://127.0.0.1:{port}/torrent-playback/{token}
+        });
+    }
+
     // Open Stream Picker (concurrent addon stream resolution)
     {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let rt_c = rt.clone();
-        actions.on_open_stream_picker(move |key, imdb_id, title, media_type| {
+        actions.on_open_stream_picker(move |key, imdb_id, _title, _media_type| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let key_str = key.to_string();
             let imdb_id_str = imdb_id.to_string();
 
             ui.global::<AppState>().set_stream_picker_open(true);
+            ui.global::<AppState>().set_stream_picker_key(key_str.clone().into());
+            ui.global::<AppState>().set_stream_picker_imdb_id(imdb_id_str.clone().into());
             ui.global::<AppState>().set_stream_picker_streams(ModelRc::new(VecModel::from(Vec::<StreamPickerData>::new())));
 
             let ui_weak_bg = ui_weak.clone();
             let storage_bg = storage_c.clone();
-            let key_bg = key_str.clone();
             let imdb_id_bg = imdb_id_str.clone();
 
             rt_c.spawn(async move {

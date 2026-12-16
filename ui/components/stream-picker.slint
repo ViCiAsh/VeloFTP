@@ -143,7 +143,7 @@ export component StreamPickerModal inherits Rectangle {
                                     variant: "primary";
                                     btn-height: 32px;
                                     clicked => {
-                                        // T18: Connect to playback
+                                        Actions.select-stream(AppState.stream-picker-key, AppState.stream-picker-imdb-id, stream.addon-id);
                                     }
                                 }
                             }
