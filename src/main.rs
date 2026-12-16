@@ -4984,11 +4984,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             let win = ui.window();
             let next_pip = !pstate.pip_mode;
             if next_pip {
-                let was_max = win.is_maximized();
-                if pstate.fullscreen || win.is_fullscreen() {
-                    win.set_fullscreen(false);
+                let was_max = if pstate.fullscreen || win.is_fullscreen() {
+                    apply_player_fullscreen(&ui, false);
                     pstate.fullscreen = false;
-                }
+                    state.get_win_maximized() || win.is_maximized()
+                } else {
+                    win.is_maximized()
+                };
                 if was_max {
                     win.set_maximized(false);
                     state.set_win_maximized(false);
@@ -5443,21 +5445,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             let state = ui.global::<AppState>();
             let mut pstate = state.get_player();
             let next_fs = !pstate.fullscreen;
-            let win = ui.window();
             if next_fs {
-                // On Windows frameless windows, unmaximize first so fullscreen covers the taskbar
-                if win.is_maximized() {
-                    state.set_win_maximized(true);
-                    win.set_maximized(false);
-                }
                 pstate.pip_mode = false;
-                win.set_fullscreen(true);
-            } else {
-                win.set_fullscreen(false);
-                if state.get_win_maximized() {
-                    win.set_maximized(true);
-                }
             }
+            apply_player_fullscreen(&ui, next_fs);
             pstate.fullscreen = next_fs;
             state.set_player(pstate);
         });
@@ -8418,11 +8409,7 @@ fn close_builtin_player_ui(
     pstate.sleep_timer_label = "Off".into();
     state.set_player(pstate);
     if was_fs {
-        let win = ui.window();
-        win.set_fullscreen(false);
-        if state.get_win_maximized() {
-            win.set_maximized(true);
-        }
+        apply_player_fullscreen(ui, false);
     }
     if was_pip || pip_saved_rect.as_ref().map(|r| r.lock().unwrap_or_else(|e| e.into_inner()).is_some()).unwrap_or(false) {
         let win = ui.window();
@@ -12150,6 +12137,11 @@ fn spawn_currently_watching_release_checker(
                 cw_tv_ids.dedup();
 
                 let today = chrono::Local::now().date_naive();
+                let posters_dir = storage.posters_dir();
+                let img_client = reqwest::Client::builder()
+                    .timeout(Duration::from_secs(10))
+                    .build()
+                    .unwrap_or_default();
                 let mut sent_banner = false;
                 let mut upcoming: Vec<(i64, u64, String, String, String, String, Option<String>)> =
                     Vec::new();
@@ -12186,11 +12178,31 @@ fn spawn_currently_watching_release_checker(
                                             next_ep.name
                                         )
                                     };
-                                    let poster_path = storage
-                                        .get_torrent_library_entry(&format!("tv:{tmdb_id}"))
-                                        .ok()
-                                        .flatten()
-                                        .and_then(|e| e.poster_path);
+                                    let tmdb_poster = det.poster_path.clone().or_else(|| {
+                                        storage
+                                            .get_torrent_library_entry(&format!("tv:{tmdb_id}"))
+                                            .ok()
+                                            .flatten()
+                                            .and_then(|e| e.poster_path)
+                                    });
+                                    let poster_local = match tmdb_poster.as_deref() {
+                                        Some(p) => {
+                                            if let Some(cached) =
+                                                cached_tmdb_local_path(&posters_dir, "w342", Some(p))
+                                            {
+                                                Some(cached)
+                                            } else {
+                                                tmdb::cache_tmdb_image(
+                                                    &img_client,
+                                                    &posters_dir,
+                                                    "w342",
+                                                    p,
+                                                )
+                                                .await
+                                            }
+                                        }
+                                        None => None,
+                                    };
                                     upcoming.push((
                                         days_until,
                                         tmdb_id,
@@ -12198,7 +12210,7 @@ fn spawn_currently_watching_release_checker(
                                         ep_lbl,
                                         next_air_str[..10].to_string(),
                                         countdown,
-                                        poster_path,
+                                        poster_local,
                                     ));
                                 }
                             }
@@ -13684,6 +13696,262 @@ fn resolve_history_thumbnail(storage: &Storage, media_id: &str) -> Option<String
         }
     }
     None
+}
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct WinRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+#[cfg(target_os = "windows")]
+#[derive(Clone, Copy)]
+struct SavedFullscreenState {
+    style: isize,
+    rect: WinRect,
+    work_rect: WinRect,
+    was_maximized: bool,
+}
+
+#[cfg(target_os = "windows")]
+static FULLSCREEN_SAVED_STATE: std::sync::OnceLock<Mutex<Option<SavedFullscreenState>>> =
+    std::sync::OnceLock::new();
+
+#[cfg(target_os = "windows")]
+fn find_main_app_hwnd() -> isize {
+    const GW_OWNER: u32 = 4;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThreadId() -> u32;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetActiveWindow() -> isize;
+        fn EnumThreadWindows(
+            dw_thread_id: u32,
+            lpfn: unsafe extern "system" fn(isize, isize) -> i32,
+            l_param: isize,
+        ) -> i32;
+        fn IsWindowVisible(hwnd: isize) -> i32;
+        fn GetWindow(hwnd: isize, u_cmd: u32) -> isize;
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: isize, l_param: isize) -> i32 {
+        unsafe {
+            if IsWindowVisible(hwnd) != 0 && GetWindow(hwnd, GW_OWNER) == 0 {
+                let out = l_param as *mut isize;
+                *out = hwnd;
+                return 0; // stop enumeration
+            }
+        }
+        1
+    }
+
+    unsafe {
+        let active = GetActiveWindow();
+        if active != 0 && GetWindow(active, GW_OWNER) == 0 {
+            return active;
+        }
+        let mut found: isize = 0;
+        let tid = GetCurrentThreadId();
+        EnumThreadWindows(tid, enum_proc, &mut found as *mut isize as isize);
+        found
+    }
+}
+
+/// Seamless, single-frame borderless fullscreen toggle on Windows.
+/// Avoids winit's `set_maximized(false)` + `set_fullscreen(true)` double-transition
+/// and suppresses DWM restore/maximize animations so fullscreening feels instant and in-place.
+fn apply_player_fullscreen(ui: &AppWindow, enter: bool) {
+    let state = ui.global::<AppState>();
+    let win = ui.window();
+
+    #[cfg(target_os = "windows")]
+    {
+        const GWL_STYLE: i32 = -16;
+        const WS_MAXIMIZE: isize = 0x0100_0000;
+        const WS_CAPTION: isize = 0x00C0_0000;
+        const WS_THICKFRAME: isize = 0x0004_0000;
+        const WS_MINIMIZEBOX: isize = 0x0002_0000;
+        const WS_MAXIMIZEBOX: isize = 0x0001_0000;
+        const WS_SYSMENU: isize = 0x0008_0000;
+        const MONITOR_DEFAULTTONEAREST: u32 = 2;
+        const HWND_TOP: isize = 0;
+        const SWP_NOZORDER: u32 = 0x0004;
+        const SWP_FRAMECHANGED: u32 = 0x0020;
+        const SWP_SHOWWINDOW: u32 = 0x0040;
+        const SWP_NOOWNERZORDER: u32 = 0x0200;
+        const SW_MAXIMIZE: i32 = 3;
+        const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
+
+        #[repr(C)]
+        struct MonitorInfo {
+            cb_size: u32,
+            rc_monitor: WinRect,
+            rc_work: WinRect,
+            dw_flags: u32,
+        }
+
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetWindowLongPtrW(hwnd: isize, n_index: i32) -> isize;
+            fn SetWindowLongPtrW(hwnd: isize, n_index: i32, dw_new_long: isize) -> isize;
+            fn GetWindowRect(hwnd: isize, lp_rect: *mut WinRect) -> i32;
+            fn MonitorFromWindow(hwnd: isize, dw_flags: u32) -> isize;
+            fn GetMonitorInfoW(h_monitor: isize, lpmi: *mut MonitorInfo) -> i32;
+            fn SetWindowPos(
+                hwnd: isize,
+                hwnd_insert_after: isize,
+                x: i32,
+                y: i32,
+                cx: i32,
+                cy: i32,
+                u_flags: u32,
+            ) -> i32;
+            fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
+        }
+        #[link(name = "dwmapi")]
+        unsafe extern "system" {
+            fn DwmSetWindowAttribute(
+                hwnd: isize,
+                dw_attribute: u32,
+                pv_attribute: *const std::ffi::c_void,
+                cb_attribute: u32,
+            ) -> i32;
+        }
+
+        let hwnd = find_main_app_hwnd();
+        if hwnd != 0 {
+            let slot = FULLSCREEN_SAVED_STATE.get_or_init(|| Mutex::new(None));
+            unsafe {
+                let disable_anim: i32 = 1;
+                let enable_anim: i32 = 0;
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_TRANSITIONS_FORCEDISABLED,
+                    &disable_anim as *const i32 as *const std::ffi::c_void,
+                    std::mem::size_of::<i32>() as u32,
+                );
+
+                if enter {
+                    let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                    let mut rect = WinRect::default();
+                    GetWindowRect(hwnd, &mut rect);
+                    let was_maximized = (style & WS_MAXIMIZE) != 0 || win.is_maximized();
+                    let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    let mut mi = MonitorInfo {
+                        cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+                        rc_monitor: WinRect::default(),
+                        rc_work: WinRect::default(),
+                        dw_flags: 0,
+                    };
+                    if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                        {
+                            let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+                            if guard.is_none() {
+                                *guard = Some(SavedFullscreenState {
+                                    style,
+                                    rect,
+                                    work_rect: mi.rc_work,
+                                    was_maximized,
+                                });
+                            }
+                        }
+                        state.set_win_maximized(was_maximized);
+                        let fs_style = style
+                            & !(WS_CAPTION
+                                | WS_THICKFRAME
+                                | WS_MINIMIZEBOX
+                                | WS_MAXIMIZEBOX
+                                | WS_SYSMENU
+                                | WS_MAXIMIZE);
+                        SetWindowLongPtrW(hwnd, GWL_STYLE, fs_style);
+                        let rc = mi.rc_monitor;
+                        SetWindowPos(
+                            hwnd,
+                            HWND_TOP,
+                            rc.left,
+                            rc.top,
+                            rc.right - rc.left,
+                            rc.bottom - rc.top,
+                            SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                        );
+                        DwmSetWindowAttribute(
+                            hwnd,
+                            DWMWA_TRANSITIONS_FORCEDISABLED,
+                            &enable_anim as *const i32 as *const std::ffi::c_void,
+                            std::mem::size_of::<i32>() as u32,
+                        );
+                        return;
+                    }
+                } else {
+                    let saved = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    if let Some(saved) = saved {
+                        if saved.was_maximized {
+                            SetWindowLongPtrW(hwnd, GWL_STYLE, saved.style & !WS_MAXIMIZE);
+                            let wr = saved.work_rect;
+                            SetWindowPos(
+                                hwnd,
+                                HWND_TOP,
+                                wr.left,
+                                wr.top,
+                                wr.right - wr.left,
+                                wr.bottom - wr.top,
+                                SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+                            );
+                            ShowWindow(hwnd, SW_MAXIMIZE);
+                            state.set_win_maximized(true);
+                        } else {
+                            SetWindowLongPtrW(hwnd, GWL_STYLE, saved.style);
+                            let r = saved.rect;
+                            SetWindowPos(
+                                hwnd,
+                                HWND_TOP,
+                                r.left,
+                                r.top,
+                                r.right - r.left,
+                                r.bottom - r.top,
+                                SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+                            );
+                            state.set_win_maximized(false);
+                        }
+                        DwmSetWindowAttribute(
+                            hwnd,
+                            DWMWA_TRANSITIONS_FORCEDISABLED,
+                            &enable_anim as *const i32 as *const std::ffi::c_void,
+                            std::mem::size_of::<i32>() as u32,
+                        );
+                        return;
+                    }
+                }
+
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_TRANSITIONS_FORCEDISABLED,
+                    &enable_anim as *const i32 as *const std::ffi::c_void,
+                    std::mem::size_of::<i32>() as u32,
+                );
+            }
+        }
+    }
+
+    if enter {
+        if win.is_maximized() {
+            state.set_win_maximized(true);
+            win.set_maximized(false);
+        }
+        win.set_fullscreen(true);
+    } else {
+        win.set_fullscreen(false);
+        if state.get_win_maximized() {
+            win.set_maximized(true);
+        }
+    }
 }
 
 fn detect_os_reduced_motion() -> bool {
