@@ -5963,8 +5963,13 @@ fn start_builtin_playback(
     pstate.up_next_visible = false;
     pstate.hover_time_text = SharedString::default();
     pstate.hover_chapter_text = SharedString::default();
+    let cur_ep_idx = season_eps
+        .iter()
+        .position(|e| e.media_id.as_str() == item.id.as_str())
+        .unwrap_or(0) as i32;
     pstate.has_prev_episode = has_prev;
     pstate.has_next_episode = has_next;
+    pstate.current_episode_index = cur_ep_idx;
     pstate.local_path = SharedString::default();
     pstate.season_episodes = ModelRc::new(VecModel::from(season_eps));
     pstate.has_chapters = false;
@@ -8239,6 +8244,7 @@ fn start_torrent_builtin_playback(
     let mut season_eps: Vec<EpisodeItemData> = Vec::new();
     let mut has_prev_ep = false;
     let mut has_next_ep = false;
+    let mut cur_ep_idx: i32 = 0;
 
     let parts: Vec<&str> = progress_key.split(':').collect();
     if parts.len() == 4 && parts[0] == "tv" && tdetail.is_series && !tdetail.imdb_id.is_empty() {
@@ -8276,6 +8282,7 @@ fn start_torrent_builtin_playback(
             }
         }
         if let Some(idx) = cur_idx {
+            cur_ep_idx = idx as i32;
             has_prev_ep = idx > 0;
             has_next_ep = idx + 1 < season_eps.len();
         }
@@ -8313,6 +8320,7 @@ fn start_torrent_builtin_playback(
     pstate.hover_chapter_text = SharedString::default();
     pstate.has_prev_episode = has_prev_ep;
     pstate.has_next_episode = has_next_ep;
+    pstate.current_episode_index = cur_ep_idx;
     pstate.local_path = SharedString::default();
     pstate.season_episodes = ModelRc::new(VecModel::from(season_eps));
     pstate.has_chapters = false;

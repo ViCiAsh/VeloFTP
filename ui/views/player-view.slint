@@ -1534,11 +1534,14 @@ export component PlayerView inherits Rectangle {
                 }
             }
 
-            // Drawer 4: In-Player Season Episode Switcher
+            // Drawer 4: In-Player Season Episode Switcher (auto-scrolls to current episode)
             if AppState.player.active-drawer == 4 : ScrollView {
                 width: 100%;
                 height: 100%;
                 content-width: drawer.width - 12px;
+                init => {
+                    self.viewport-y = -Math.max(0px, AppState.player.current-episode-index * 54px - 108px);
+                }
 
                 VerticalLayout {
                     alignment: start;
