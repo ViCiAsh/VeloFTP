@@ -18,11 +18,16 @@ use tokio::net::TcpListener;
 use tokio_util::io::ReaderStream;
 use tracing::{error, info};
 
+#[cfg(feature = "torrent-engine")]
+use crate::torrent_engine::{TorrentEngine, EngineConfig};
+
 #[derive(Clone)]
 struct ProxyState {
     storage: Storage,
     http_client: Client,
     torrent_sessions: Arc<tokio::sync::RwLock<HashMap<String, TorrentProxySession>>>,
+    #[cfg(feature = "torrent-engine")]
+    torrent_engine: Option<Arc<TorrentEngine>>,
 }
 
 #[derive(Clone)]
@@ -37,6 +42,15 @@ pub async fn start_proxy(storage: Storage) -> Result<u16> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
 
+    #[cfg(feature = "torrent-engine")]
+    let torrent_engine = {
+        let config = EngineConfig::default();
+        TorrentEngine::new(config).ok().map(Arc::new)
+    };
+
+    #[cfg(not(feature = "torrent-engine"))]
+    let torrent_engine: Option<Arc<()>> = None;
+
     let state = Arc::new(ProxyState {
         storage,
         http_client: Client::builder()
@@ -44,6 +58,8 @@ pub async fn start_proxy(storage: Storage) -> Result<u16> {
             .connect_timeout(std::time::Duration::from_secs(15))
             .build()?,
         torrent_sessions: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
+        #[cfg(feature = "torrent-engine")]
+        torrent_engine,
     });
 
     let app = Router::new()
@@ -408,12 +424,109 @@ async fn torrent_playback(
                 .body(Body::from_stream(stream))
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
         }
-        crate::stremio::StreamSource::Magnet { .. } |
-        crate::stremio::StreamSource::TorrentV1 { .. } |
-        crate::stremio::StreamSource::TorrentV2 { .. } => {
-            // Torrent sources handled by libtorrent engine via separate route
-            // This is a placeholder - actual torrent playback goes through libtorrent
-            (StatusCode::NOT_IMPLEMENTED, "Torrent engine playback not yet implemented").into_response()
+        crate::stremio::StreamSource::Magnet { info_hash, file_idx, trackers } |
+        crate::stremio::StreamSource::TorrentV1 { info_hash, file_idx, trackers } |
+        crate::stremio::StreamSource::TorrentV2 { info_hash, file_idx, trackers } => {
+            #[cfg(feature = "torrent-engine")]
+            {
+                // Torrent sources via libtorrent engine
+                let Some(engine) = &state.torrent_engine else {
+                    return (StatusCode::NOT_IMPLEMENTED, "Torrent engine not available").into_response();
+                };
+
+                // Add torrent if not already active
+                let torrent_id = match engine.add_info_hash(info_hash, *file_idx, trackers.clone()) {
+                    Ok(id) => id,
+                    Err(e) => {
+                        return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to add torrent: {}", e)).into_response();
+                    }
+                };
+
+                // Wait for metadata (30 second timeout)
+                let metadata = match engine.wait_for_metadata(&torrent_id, 30).await {
+                    Ok(m) => m,
+                    Err(e) => {
+                        engine.remove_torrent(&torrent_id);
+                        return (StatusCode::GATEWAY_TIMEOUT, format!("Metadata timeout: {}", e)).into_response();
+                    }
+                };
+
+                // Select file
+                let selected_index = match engine.select_file(&torrent_id, *file_idx) {
+                    Ok(idx) => idx,
+                    Err(e) => {
+                        engine.remove_torrent(&torrent_id);
+                        return (StatusCode::BAD_REQUEST, format!("File selection failed: {}", e)).into_response();
+                    }
+                };
+
+                // Get file info
+                let file = &metadata.files[selected_index as usize];
+                let total_size = file.size;
+
+                // Parse Range header
+                let range_header = headers
+                    .get(header::RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| s.to_string());
+
+                let (start, end, is_partial) = match range_header.as_deref() {
+                    Some(hdr) => match parse_byte_range(hdr, total_size) {
+                        RangeParse::Valid(s, e) => (s, e, true),
+                        RangeParse::Unsatisfiable => {
+                            let mut rb = Response::builder().status(StatusCode::RANGE_NOT_SATISFIABLE);
+                            rb = rb.header(header::CONTENT_RANGE, format!("bytes */{}", total_size));
+                            engine.remove_torrent(&torrent_id);
+                            return rb.body(Body::empty()).unwrap_or_else(|_| StatusCode::RANGE_NOT_SATISFIABLE.into_response());
+                        }
+                        RangeParse::Invalid => (0, total_size.saturating_sub(1), false),
+                    },
+                    None => (0, total_size.saturating_sub(1), false),
+                };
+
+                if start > end {
+                    engine.remove_torrent(&torrent_id);
+                    return (StatusCode::RANGE_NOT_SATISFIABLE, "Invalid range").into_response();
+                }
+
+                // Create range reader
+                let length = end - start + 1;
+                let mut reader = match engine.create_range_reader(&torrent_id, selected_index, start, length) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        engine.remove_torrent(&torrent_id);
+                        return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to create reader: {}", e)).into_response();
+                    }
+                };
+
+                // Read data
+                let mut data = vec![0u8; length as usize];
+                let read = match reader.read_at(start, &mut data) {
+                    Ok(n) => n,
+                    Err(e) => {
+                        engine.remove_torrent(&torrent_id);
+                        return (StatusCode::INTERNAL_SERVER_ERROR, format!("Read failed: {}", e)).into_response();
+                    }
+                };
+
+                let mut builder = Response::builder()
+                    .status(if is_partial { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
+                    .header(header::CONTENT_TYPE, "application/octet-stream")
+                    .header(header::CONTENT_LENGTH, read.to_string())
+                    .header(header::ACCEPT_RANGES, "bytes");
+
+                if is_partial {
+                    builder = builder.header(header::CONTENT_RANGE, format!("bytes {}-{}/{}", start, start + read as u64 - 1, total_size));
+                }
+
+                engine.remove_torrent(&torrent_id);
+                builder.body(Body::from(data)).unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+            }
+
+            #[cfg(not(feature = "torrent-engine"))]
+            {
+                (StatusCode::NOT_IMPLEMENTED, "Torrent engine not available (enable torrent-engine feature)").into_response()
+            }
         }
         crate::stremio::StreamSource::Unsupported { reason } => {
             (StatusCode::BAD_REQUEST, format!("Unsupported stream: {}", reason)).into_response()
