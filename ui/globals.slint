@@ -388,6 +388,7 @@ export global AppState {
     in-out property <int> torrent-section: 0; // 0 = Library, 1 = Search
     in-out property <string> torrent-search-query: "";
     in-out property <int> torrent-search-type: 0; // 0 = All, 1 = Movies, 2 = Series
+    in property <[MediaCardData]> torrent-search-results: [];
     in property <[string]> server-filter-options: ["All Servers"];
     in property <[string]> genre-filter-options: ["All Genres"];
     in property <HeroData> hero;
@@ -489,6 +490,7 @@ export global Actions {
     callback open-external-url(string);
     callback dismiss-download-toast();
     callback search-changed(string);
+    callback torrent-search-changed(string);
     callback filter-changed(string, string);
     callback open-detail(string, string);
     callback toggle-watchlist(string);

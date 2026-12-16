@@ -585,6 +585,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
+    // Torrent Search (debounced + off-thread + epoch-guarded)
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_torrent_search_changed(move |query| {
+            update_torrent_search_results_async(
+                ui_weak.clone(),
+                storage_c.clone(),
+                query.to_string(),
+                rt_c.clone(),
+            );
+        });
+    }
+
     // Filter / Sort / Genre / Unwatched changed (off-thread so 70k+ libraries stay 60fps)
     {
         let ui_weak = ui.as_weak();
@@ -5533,6 +5548,7 @@ fn build_category_blueprints(
 
 static UI_REFRESH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static SEARCH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static TORRENT_SEARCH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DETAIL_OPEN_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static POSTER_DECODE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static UP_NEXT_CANCELLED: AtomicBool = AtomicBool::new(false);
@@ -6099,6 +6115,196 @@ fn update_search_results_async(
             });
         }
     });
+}
+
+fn update_torrent_search_results_async(
+    ui_weak: Weak<AppWindow>,
+    _storage: Storage,
+    query: String,
+    rt: Arc<tokio::runtime::Runtime>,
+) {
+    let my_epoch = TORRENT_SEARCH_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
+    let q = query.trim().to_lowercase();
+
+    if q.is_empty() {
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.global::<AppState>()
+                .set_torrent_search_results(ModelRc::new(VecModel::from(Vec::<MediaCardData>::new())));
+        }
+        return;
+    }
+
+    rt.spawn(async move {
+        // Debounce rapid keystrokes
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        if TORRENT_SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+            return;
+        }
+
+        // Get TMDB API key from settings
+        let tmdb_key = {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.global::<AppState>().get_tmdb_api_key().to_string()
+            } else {
+                return;
+            }
+        };
+
+        if tmdb_key.trim().is_empty() {
+            return;
+        }
+
+        // Determine search type
+        let search_type = if let Some(ui) = ui_weak.upgrade() {
+            ui.global::<AppState>().get_torrent_search_type()
+        } else {
+            0
+        };
+
+        let type_str = match search_type {
+            0 => "multi",
+            1 => "movie",
+            2 => "tv",
+            _ => "multi",
+        };
+
+        let client = match reqwest::Client::builder()
+            .timeout(Duration::from_secs(12))
+            .build()
+        {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+
+        let tmdb_api_base = "https://api.themoviedb.org/3";
+        let tmdb_img_base = "https://image.tmdb.org/t/p";
+        let url = format!(
+            "{}/search/{}?query={}&page=1&include_adult=false",
+            tmdb_api_base,
+            type_str,
+            urlencoding_simple(&q)
+        );
+
+        let resp = match client.get(&url)
+            .bearer_auth(&tmdb_key)
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => r,
+            _ => return,
+        };
+
+        #[derive(serde::Deserialize)]
+        struct SearchResp {
+            results: Vec<SearchHit>,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct SearchHit {
+            id: u64,
+            #[serde(default)]
+            title: Option<String>,
+            #[serde(default)]
+            name: Option<String>,
+            #[serde(default)]
+            overview: String,
+            #[serde(default)]
+            release_date: Option<String>,
+            #[serde(default)]
+            first_air_date: Option<String>,
+            #[serde(default)]
+            vote_average: Option<f32>,
+            #[serde(default)]
+            poster_path: Option<String>,
+            #[serde(default)]
+            backdrop_path: Option<String>,
+        }
+
+        let search: SearchResp = match resp.json().await {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+
+        let mut card_data = Vec::new();
+        for hit in search.results.into_iter().take(50) {
+            let (media_type, title) = if hit.title.is_some() {
+                ("movie".to_string(), hit.title.unwrap_or_default())
+            } else {
+                ("tv".to_string(), hit.name.unwrap_or_default())
+            };
+
+            let year = hit.release_date
+                .or(hit.first_air_date)
+                .and_then(|d| d.get(..4).map(|y| y.to_string()))
+                .unwrap_or_default();
+
+            let rating = hit.vote_average
+                .filter(|r| *r > 0.0)
+                .map(|r| format!("{r:.1}"))
+                .unwrap_or_default();
+
+            let poster_path = hit.poster_path.map(|p| format!("{}/w342{}", tmdb_img_base, p));
+
+            let subtitle = format!("{} {}", year, rating).trim().to_string();
+            let media_id = format!("{}:{}", media_type, hit.id);
+
+            card_data.push((
+                media_id,
+                title,
+                subtitle,
+                media_type,
+                rating,
+                poster_path,
+                hit.overview,
+            ));
+        }
+
+        if TORRENT_SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+            return;
+        }
+
+        let _ = slint::invoke_from_event_loop(move || {
+            if TORRENT_SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                return;
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                let cards: Vec<MediaCardData> = card_data.into_iter().map(|(id, title, subtitle, media_type, rating, poster_path, _overview)| {
+                    let (poster, has_poster) = load_image(poster_path.as_deref());
+                    MediaCardData {
+                        id: id.into(),
+                        title: title.into(),
+                        subtitle: subtitle.into(),
+                        kind: if media_type == "movie" { "Movie" } else { "Show" }.into(),
+                        category_badge: if media_type == "movie" { "Movie" } else { "Series" }.into(),
+                        quality: "".into(),
+                        server_name: "TMDB".into(),
+                        rating: rating.into(),
+                        poster,
+                        has_poster,
+                        is_watched: false,
+                        version_count: 0,
+                    }
+                }).collect();
+
+                ui.global::<AppState>()
+                    .set_torrent_search_results(ModelRc::new(VecModel::from(cards)));
+            }
+        });
+    });
+}
+
+fn urlencoding_simple(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            b' ' => out.push_str("%20"),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 fn build_hero_data(

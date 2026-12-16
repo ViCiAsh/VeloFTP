@@ -1473,7 +1473,10 @@ export component AppWindow inherits Window {
                                 width: 100%;
                                 placeholder: "Search movies and series on TMDB...";
                                 text: AppState.torrent-search-query;
-                                edited(t) => { AppState.torrent-search-query = t; }
+                                edited(t) => {
+                                    AppState.torrent-search-query = t;
+                                    Actions.torrent-search-changed(t);
+                                }
                             }
 
                             HorizontalLayout {
@@ -1501,23 +1504,11 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        Rectangle {
-                            width: 100%;
-                            height: 200px;
-                            border-radius: Theme.radius-md;
-                            background: Theme.surface;
-                            border-width: 1px;
-                            border-color: Theme.border;
-
-                            Text {
-                                width: parent.width - 32px;
-                                text: "Search TMDB for movies and series. Select a result to view details and stream options.";
-                                color: Theme.text-secondary;
-                                font-size: 13px;
-                                wrap: word-wrap;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
+                        VirtualizedMediaGrid {
+                            vertical-stretch: 1;
+                            side-padding: root.width < 720px ? 14px : 28px;
+                            items: AppState.torrent-search-results;
+                            empty-text: AppState.torrent-search-query != "" ? "No results found." : "Search TMDB for movies and series. Select a result to view details and stream options.";
                         }
                     }
                 }
