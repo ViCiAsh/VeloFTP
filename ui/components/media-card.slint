@@ -4,7 +4,12 @@ import { Theme, MediaCardData } from "../globals.slint";
 // Poster stands on its own with subtle elevation, typography sits cleanly below on the canvas.
 export component MediaCard inherits Rectangle {
     in property <MediaCardData> item;
+    in property <bool> show-quick-actions: false;
     callback clicked();
+    callback quick-toggle-watched();
+    callback quick-remove();
+
+    private property <bool> card-hovered: touch.has-hover || qw-ta.has-hover || qr-ta.has-hover;
 
     width: Theme.card-width;
     height: Theme.card-height;
@@ -25,10 +30,10 @@ export component MediaCard inherits Rectangle {
             border-radius: Theme.radius-md;
             background: Theme.surface;
             clip: true;
-            border-width: touch.has-hover ? 1.5px : 1px;
-            border-color: touch.has-hover ? Theme.accent : (Theme.is-light ? #0000001A : #FFFFFF1A);
+            border-width: root.card-hovered ? 1.5px : 1px;
+            border-color: root.card-hovered ? Theme.accent : (Theme.is-light ? #0000001A : #FFFFFF1A);
             opacity: touch.pressed ? 0.9 : 1.0;
-            transform-scale: Theme.reduced-motion ? 1.0 : (touch.pressed ? 0.97 : (touch.has-hover ? 1.03 : 1.0));
+            transform-scale: Theme.reduced-motion ? 1.0 : (touch.pressed ? 0.97 : (root.card-hovered ? 1.03 : 1.0));
 
             animate border-color { duration: Theme.dur-fast; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
             animate opacity { duration: Theme.dur-fast; easing: ease-out; }
@@ -77,10 +82,76 @@ export component MediaCard inherits Rectangle {
                 width: 100%;
                 height: 100%;
                 background: #00000055;
-                opacity: touch.has-hover ? 1.0 : 0.0;
+                opacity: root.card-hovered ? 1.0 : 0.0;
                 visible: self.opacity > 0.01;
 
                 animate opacity { duration: Theme.dur-fast; easing: ease-out; }
+            }
+
+            // Library Hover Quick-Actions (Toggle Watched + Remove)
+            Rectangle {
+                x: 8px;
+                y: parent.height - 38px;
+                height: 30px;
+                width: 66px;
+                border-radius: 15px;
+                background: #0B0D14D8;
+                border-width: 1px;
+                border-color: #FFFFFF22;
+                opacity: root.show-quick-actions && root.card-hovered ? 1.0 : 0.0;
+                visible: root.show-quick-actions && self.opacity > 0.01;
+
+                animate opacity { duration: Theme.dur-fast; easing: ease-out; }
+
+                HorizontalLayout {
+                    padding: 3px;
+                    spacing: 4px;
+                    alignment: center;
+
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 12px;
+                        background: qw-ta.has-hover ? Theme.accent-soft : transparent;
+
+                        qw-ta := TouchArea {
+                            enabled: root.show-quick-actions && root.card-hovered;
+                            mouse-cursor: pointer;
+                            clicked => { root.quick-toggle-watched(); }
+                        }
+
+                        Image {
+                            source: root.item.is-watched ? @image-url("../assets/icons/eye.svg") : @image-url("../assets/icons/eye-off.svg");
+                            width: 13px;
+                            height: 13px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            colorize: root.item.is-watched || qw-ta.has-hover ? Theme.accent : #FFFFFFDD;
+                        }
+                    }
+
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 12px;
+                        background: qr-ta.has-hover ? #EF444433 : transparent;
+
+                        qr-ta := TouchArea {
+                            enabled: root.show-quick-actions && root.card-hovered;
+                            mouse-cursor: pointer;
+                            clicked => { root.quick-remove(); }
+                        }
+
+                        Image {
+                            source: @image-url("../assets/icons/close.svg");
+                            width: 12px;
+                            height: 12px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            colorize: qr-ta.has-hover ? #F87171 : #FFFFFFCC;
+                        }
+                    }
+                }
             }
 
             // Minimal corner quality tag

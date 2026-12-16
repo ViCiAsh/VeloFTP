@@ -171,6 +171,7 @@ component VirtualizedMediaGrid inherits Rectangle {
     in property <[MediaCardData]> items;
     in property <string> empty-text: "No items found.";
     in property <length> side-padding: 28px;
+    in property <bool> library-mode: false;
 
     private property <length> usable-w: Math.max(self.width - root.side-padding * 2, Theme.card-width);
     private property <int> cols: Math.max(1, Math.floor((usable-w + 18px) / (Theme.card-width + 18px)));
@@ -245,8 +246,15 @@ component VirtualizedMediaGrid inherits Rectangle {
 
                         if item-idx < root.items.length : MediaCard {
                             item: root.items[item-idx];
+                            show-quick-actions: root.library-mode;
                             clicked => {
                                 Actions.open-detail(root.items[item-idx].id, root.items[item-idx].kind);
+                            }
+                            quick-toggle-watched => {
+                                Actions.quick-card-toggle-watched(root.items[item-idx].id, root.items[item-idx].kind);
+                            }
+                            quick-remove => {
+                                Actions.quick-card-remove-library(root.items[item-idx].id, root.items[item-idx].kind, root.items[item-idx].title);
                             }
                         }
                     }
@@ -1451,6 +1459,7 @@ export component AppWindow inherits Window {
                 if AppState.library-section == 0 : VirtualizedMediaGrid {
                     vertical-stretch: 1;
                     side-padding: root.width < 720px ? 14px : 28px;
+                    library-mode: true;
                     items: AppState.library-combined-items;
                     empty-text: "Your Library is empty. Save any FTP or Torrent title, or pull your watch history from Trakt in Settings.";
                 }
@@ -1459,6 +1468,7 @@ export component AppWindow inherits Window {
                 if AppState.library-section == 1 : VirtualizedMediaGrid {
                     vertical-stretch: 1;
                     side-padding: root.width < 720px ? 14px : 28px;
+                    library-mode: true;
                     items: AppState.currently-watching-items;
                     empty-text: "No shows or movies marked as Currently Watching yet. Open any title and click '+ Currently Watching' to track it here.";
                 }

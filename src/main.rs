@@ -3777,6 +3777,68 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
+    // Library Card Hover Quick-Actions (Toggle Watched / Remove from Library)
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_quick_card_toggle_watched(move |id, _kind| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let id_str = id.to_string();
+            let ts = now_unix_ts();
+            if let Some(tkey) = id_str.strip_prefix("torrent:") {
+                let cur = storage_c
+                    .get_torrent_progress(tkey)
+                    .ok()
+                    .flatten()
+                    .map(|p| p.watched)
+                    .unwrap_or(false);
+                let next = !cur;
+                let _ = storage_c.upsert_torrent_progress(&crate::models::TorrentProgress {
+                    key: tkey.to_string(),
+                    position_secs: 0.0,
+                    duration_secs: 0.0,
+                    watched: next,
+                    updated_ts: ts,
+                });
+                let cards = build_torrent_library_cards(&storage_c);
+                ui.global::<AppState>()
+                    .set_torrent_library_items(ModelRc::new(VecModel::from(cards)));
+                refresh_library_views(&ui, &storage_c);
+                ui.global::<AppState>().set_status_banner(
+                    if next { "Marked as watched" } else { "Marked as unwatched" }.into(),
+                );
+            } else {
+                let watched_set = storage_c.list_watched().unwrap_or_default();
+                let next = !watched_set.contains(&id_str);
+                let _ = storage_c.set_watched(&id_str, next);
+                refresh_library_views(&ui, &storage_c);
+                ui.global::<AppState>().set_status_banner(
+                    if next { "Marked as watched" } else { "Marked as unwatched" }.into(),
+                );
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_quick_card_remove_library(move |id, _kind, title| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let id_str = id.to_string();
+            if let Some(tkey) = id_str.strip_prefix("torrent:") {
+                let st = ui.global::<AppState>();
+                st.set_torrent_remove_key(tkey.into());
+                st.set_torrent_remove_title(title);
+                st.set_torrent_remove_confirm_open(true);
+            } else {
+                let _ = storage_c.set_watched(&format!("wl:{id_str}"), false);
+                let _ = storage_c.set_watched(&format!("cw:{id_str}"), false);
+                refresh_library_views(&ui, &storage_c);
+                ui.global::<AppState>()
+                    .set_status_banner(format!("Removed '{}' from Library", title).into());
+            }
+        });
+    }
+
     // Filter / Sort episodes in Torrent Detail Modal
     {
         let ui_weak = ui.as_weak();

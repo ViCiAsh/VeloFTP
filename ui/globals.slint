@@ -703,6 +703,8 @@ export global Actions {
     callback rate-on-trakt(string, int);
     callback library-sort-changed(string);
     callback toggle-watched(string);
+    callback quick-card-toggle-watched(string, string);
+    callback quick-card-remove-library(string, string, string);
     callback toggle-ftp-episode-watched(string); // media_id
     callback mark-ftp-show-all-watched(string, bool); // item_key, watched
     callback mark-ftp-episodes-range-watched(string, int, int, int); // item_key, season, from_ep, to_ep
