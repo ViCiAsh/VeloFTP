@@ -1,0 +1,243 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, AppState, Actions, TorrentEpisodeData } from "../globals.slint";
+import { AppButton } from "app-button.slint";
+import { ChoicePill } from "controls.slint";
+
+export component TorrentDetailModal inherits Rectangle {
+    in property <bool> open: false;
+
+    background: #000000B8;
+    opacity: root.open ? 1.0 : 0.0;
+    visible: self.opacity > 0.01;
+
+    animate opacity { duration: Theme.dur-fast; easing: ease-out; }
+
+    TouchArea {
+        enabled: root.open;
+        clicked => { Actions.close-torrent-detail(); }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (Theme.reduced-motion || root.open ? 0px : 18px);
+        width: Math.min(parent.width - 28px, 860px);
+        height: Math.min(parent.height - 28px, 640px);
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        transform-scale: Theme.reduced-motion ? 1.0 : (root.open ? 1.0 : 0.97);
+        clip: true;
+
+        animate y { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+        animate transform-scale { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
+        TouchArea {}
+
+        // Backdrop
+        if AppState.torrent-detail.has-backdrop : Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 260px;
+            clip: true;
+
+            Image {
+                source: AppState.torrent-detail.backdrop;
+                width: 100%;
+                height: 100%;
+                image-fit: cover;
+            }
+
+            Rectangle {
+                y: parent.height - 120px;
+                width: 100%;
+                height: 120px;
+                background: Theme.surface;
+                opacity: 0.85;
+            }
+        }
+
+        ScrollView {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+
+            VerticalLayout {
+                padding: 24px;
+                padding-top: AppState.torrent-detail.has-backdrop ? 140px : 24px;
+                spacing: 18px;
+
+                // Title & Meta
+                VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: AppState.torrent-detail.title;
+                        color: Theme.text-primary;
+                        font-size: 24px;
+                        font-weight: 800;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: AppState.torrent-detail.meta-line;
+                        color: Theme.text-secondary;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                // Overview
+                Text {
+                    text: AppState.torrent-detail.overview;
+                    color: Theme.text-secondary;
+                    font-size: 14px;
+                    wrap: word-wrap;
+                    max-height: 120px;
+                }
+
+                // Library Actions
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    AppButton {
+                        label: AppState.torrent-detail.in-library ? "Remove from Library" : "Add to Library";
+                        variant: AppState.torrent-detail.in-library ? "secondary" : "primary";
+                        btn-height: 36px;
+                        clicked => {
+                            // T14: Library actions
+                        }
+                    }
+
+                    if AppState.torrent-detail.imdb-id != "" : Text {
+                        text: "IMDb: " + AppState.torrent-detail.imdb-id;
+                        color: Theme.text-muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // Season selector for series
+                if AppState.torrent-detail.is-series && AppState.torrent-detail.seasons.length > 0 : HorizontalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: "Season:";
+                        color: Theme.text-secondary;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+
+                    for s in AppState.torrent-detail.seasons : ChoicePill {
+                        label: s == 0 ? "Specials" : "S" + s;
+                        active: AppState.torrent-detail.selected-season == s;
+                        clicked => { AppState.torrent-detail.selected-season = s; }
+                    }
+                }
+
+                // Episodes list
+                if AppState.torrent-detail.is-series : VerticalLayout {
+                    spacing: 10px;
+
+                    Text {
+                        text: "Episodes";
+                        color: Theme.text-primary;
+                        font-size: 16px;
+                        font-weight: 700;
+                    }
+
+                    for ep in AppState.torrent-detail.episodes : Rectangle {
+                        width: 100%;
+                        border-radius: Theme.radius-sm;
+                        background: ep.season == AppState.torrent-detail.selected-season ? Theme.surface-hover : transparent;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 6px;
+
+                            HorizontalLayout {
+                                spacing: 10px;
+
+                                Text {
+                                    text: "S" + ep.season + "E" + ep.episode;
+                                    color: Theme.text-primary;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    min-width: 50px;
+                                }
+
+                                Text {
+                                    text: ep.name;
+                                    color: Theme.text-primary;
+                                    font-size: 14px;
+                                    font-weight: 500;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+
+                                AppButton {
+                                    label: "Stream";
+                                    variant: "primary";
+                                    btn-height: 28px;
+                                    clicked => {
+                                        // T17: Stream picker
+                                    }
+                                }
+                            }
+
+                            if ep.air-date != "" : Text {
+                                text: ep.air-date;
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                            }
+
+                            if ep.overview != "" : Text {
+                                text: ep.overview;
+                                color: Theme.text-secondary;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                                max-height: 60px;
+                            }
+                        }
+                    }
+                }
+
+                // Stream button for movies
+                if !AppState.torrent-detail.is-series : AppButton {
+                    label: "Find Streams";
+                    variant: "primary";
+                    btn-height: 40px;
+                    clicked => {
+                        // T17: Stream picker
+                    }
+                }
+            }
+        }
+
+        // Close button
+        Rectangle {
+            x: parent.width - 40px;
+            y: 12px;
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: Theme.surface-hover;
+
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Actions.close-torrent-detail(); }
+            }
+
+            Text {
+                text: "×";
+                color: Theme.text-primary;
+                font-size: 20px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

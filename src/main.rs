@@ -627,8 +627,40 @@ fn main() -> Result<(), Box<dyn Error>> {
         let show_id_ref = active_show_id.clone();
         let rt_c = rt.clone();
         actions.on_open_detail(move |id, kind| {
+            let id_str = id.to_string();
+
+            // Check if this is a torrent search result (prefixed ID)
+            if id_str.starts_with("movie:") || id_str.starts_with("tv:") {
+                let Some(ui) = ui_weak.upgrade() else { return };
+
+                // Parse TMDB ID and type from prefixed ID
+                let parts: Vec<&str> = id_str.split(':').collect();
+                if parts.len() == 2 {
+                    if let Ok(tmdb_id) = parts[1].parse::<i32>() {
+                        let media_type = parts[0].to_string();
+                        let tmdb_key = ui.global::<AppState>().get_tmdb_api_key().to_string();
+                        if !tmdb_key.trim().is_empty() {
+                            // Trigger open_torrent_detail with parsed values
+                            let ui_weak_t = ui_weak.clone();
+                            let rt_t = rt_c.clone();
+                            // Use a small delay to let the current callback finish
+                            rt_t.spawn(async move {
+                                tokio::time::sleep(Duration::from_millis(10)).await;
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(ui) = ui_weak_t.upgrade() {
+                                        ui.global::<Actions>().invoke_open_torrent_detail(tmdb_id, media_type.into());
+                                    }
+                                });
+                            });
+                        }
+                        return;
+                    }
+                }
+            }
+
+            // Regular media server detail
             if kind == "Show" {
-                *show_id_ref.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.to_string());
+                *show_id_ref.lock().unwrap_or_else(|e| e.into_inner()) = Some(id_str.clone());
             } else {
                 *show_id_ref.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
@@ -636,7 +668,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 ui_weak.clone(),
                 storage_c.clone(),
                 dl_c.clone(),
-                id.to_string(),
+                id_str,
                 kind.to_string(),
                 None,
                 rt_c.clone(),
@@ -732,6 +764,191 @@ fn main() -> Result<(), Box<dyn Error>> {
             let mut detail = ui.global::<AppState>().get_detail();
             detail.open = false;
             ui.global::<AppState>().set_detail(detail);
+        });
+    }
+
+    // Close Torrent Detail Modal
+    {
+        let ui_weak = ui.as_weak();
+        actions.on_close_torrent_detail(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut detail = ui.global::<AppState>().get_torrent_detail();
+            detail.open = false;
+            ui.global::<AppState>().set_torrent_detail(detail);
+        });
+    }
+
+    // Open Torrent Detail Modal (from search result click)
+    {
+        let ui_weak = ui.as_weak();
+        let _storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_open_torrent_detail(move |tmdb_id, media_type| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let type_str = media_type.to_string();
+
+            let mut detail = ui.global::<AppState>().get_torrent_detail();
+            detail.open = true;
+            detail.tmdb_id = tmdb_id;
+            detail.is_series = type_str == "tv";
+            detail.seasons = ModelRc::new(VecModel::from(Vec::<i32>::new()));
+            detail.episodes = ModelRc::new(VecModel::from(Vec::<TorrentEpisodeData>::new()));
+            detail.imdb_id = "".into();
+            detail.in_library = false;
+            ui.global::<AppState>().set_torrent_detail(detail);
+
+            // Fetch details from TMDB
+            let tmdb_key = ui.global::<AppState>().get_tmdb_api_key().to_string();
+            if tmdb_key.trim().is_empty() {
+                return;
+            }
+
+            let ui_weak_bg = ui_weak.clone();
+            rt_c.spawn(async move {
+                let client = match reqwest::Client::builder()
+                    .timeout(Duration::from_secs(12))
+                    .build()
+                {
+                    Ok(c) => c,
+                    Err(_) => return,
+                };
+
+                let tmdb_api_base = "https://api.themoviedb.org/3";
+                let tmdb_img_base = "https://image.tmdb.org/t/p";
+
+                if type_str == "movie" {
+                    let url = format!("{}/movie/{}?append_to_response=external_ids", tmdb_api_base, tmdb_id);
+                    let resp = match client.get(&url).bearer_auth(&tmdb_key).send().await {
+                        Ok(r) if r.status().is_success() => r,
+                        _ => return,
+                    };
+
+                    #[derive(serde::Deserialize)]
+                    struct MovieDetail {
+                        id: u64,
+                        title: String,
+                        #[serde(default)]
+                        overview: String,
+                        #[serde(default)]
+                        release_date: Option<String>,
+                        #[serde(default)]
+                        vote_average: Option<f32>,
+                        #[serde(default)]
+                        poster_path: Option<String>,
+                        #[serde(default)]
+                        backdrop_path: Option<String>,
+                        #[serde(default)]
+                        external_ids: Option<ExternalIds>,
+                    }
+
+                    #[derive(serde::Deserialize)]
+                    struct ExternalIds {
+                        imdb_id: Option<String>,
+                    }
+
+                    let det: MovieDetail = match resp.json().await {
+                        Ok(d) => d,
+                        Err(_) => return,
+                    };
+
+                    let imdb_id = det.external_ids.and_then(|e| e.imdb_id).unwrap_or_default();
+                    let year = det.release_date.and_then(|d| d.get(..4).map(|y| y.to_string())).unwrap_or_default();
+                    let rating = det.vote_average.filter(|r| *r > 0.0).map(|r| format!("{r:.1}")).unwrap_or_default();
+                    let meta = format!("{} {}", year, rating).trim().to_string();
+                    let poster_url = det.poster_path.map(|p| format!("{}/w342{}", tmdb_img_base, p));
+                    let backdrop_url = det.backdrop_path.map(|p| format!("{}/w780{}", tmdb_img_base, p));
+
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_weak_bg.upgrade() {
+                            let (poster, has_poster) = load_image(poster_url.as_deref());
+                            let (backdrop, has_backdrop) = load_image(backdrop_url.as_deref());
+
+                            let mut detail = ui.global::<AppState>().get_torrent_detail();
+                            detail.title = det.title.into();
+                            detail.meta_line = meta.into();
+                            detail.overview = det.overview.into();
+                            detail.imdb_id = imdb_id.into();
+                            detail.poster = poster;
+                            detail.has_poster = has_poster;
+                            detail.backdrop = backdrop;
+                            detail.has_backdrop = has_backdrop;
+                            ui.global::<AppState>().set_torrent_detail(detail);
+                        }
+                    });
+                } else {
+                    // TV series
+                    let url = format!("{}/tv/{}?append_to_response=external_ids", tmdb_api_base, tmdb_id);
+                    let resp = match client.get(&url).bearer_auth(&tmdb_key).send().await {
+                        Ok(r) if r.status().is_success() => r,
+                        _ => return,
+                    };
+
+                    #[derive(serde::Deserialize)]
+                    struct SeriesDetail {
+                        id: u64,
+                        name: String,
+                        #[serde(default)]
+                        overview: String,
+                        #[serde(default)]
+                        first_air_date: Option<String>,
+                        #[serde(default)]
+                        vote_average: Option<f32>,
+                        #[serde(default)]
+                        poster_path: Option<String>,
+                        #[serde(default)]
+                        backdrop_path: Option<String>,
+                        #[serde(default)]
+                        number_of_seasons: Option<u32>,
+                        #[serde(default)]
+                        external_ids: Option<ExternalIds>,
+                    }
+
+                    #[derive(serde::Deserialize)]
+                    struct ExternalIds {
+                        imdb_id: Option<String>,
+                    }
+
+                    let det: SeriesDetail = match resp.json().await {
+                        Ok(d) => d,
+                        Err(_) => return,
+                    };
+
+                    let imdb_id = det.external_ids.and_then(|e| e.imdb_id).unwrap_or_default();
+                    let year = det.first_air_date.and_then(|d| d.get(..4).map(|y| y.to_string())).unwrap_or_default();
+                    let rating = det.vote_average.filter(|r| *r > 0.0).map(|r| format!("{r:.1}")).unwrap_or_default();
+                    let seasons_count = det.number_of_seasons.unwrap_or(0);
+                    let meta = format!("{} {} S{}", year, rating, seasons_count).trim().to_string();
+                    let poster_url = det.poster_path.map(|p| format!("{}/w342{}", tmdb_img_base, p));
+                    let backdrop_url = det.backdrop_path.map(|p| format!("{}/w780{}", tmdb_img_base, p));
+
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_weak_bg.upgrade() {
+                            let (poster, has_poster) = load_image(poster_url.as_deref());
+                            let (backdrop, has_backdrop) = load_image(backdrop_url.as_deref());
+
+                            let mut detail = ui.global::<AppState>().get_torrent_detail();
+                            detail.title = det.name.into();
+                            detail.meta_line = meta.into();
+                            detail.overview = det.overview.into();
+                            detail.imdb_id = imdb_id.into();
+                            detail.poster = poster;
+                            detail.has_poster = has_poster;
+                            detail.backdrop = backdrop;
+                            detail.has_backdrop = has_backdrop;
+
+                            // Populate seasons (0..N)
+                            let mut seasons_vec: Vec<i32> = (0..=(seasons_count as i32)).collect();
+                            if seasons_count == 0 {
+                                seasons_vec = vec![1];
+                            }
+                            detail.seasons = ModelRc::new(VecModel::from(seasons_vec));
+                            detail.selected_season = 1;
+
+                            ui.global::<AppState>().set_torrent_detail(detail);
+                        }
+                    });
+                }
+            });
         });
     }
 

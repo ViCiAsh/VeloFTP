@@ -4,6 +4,7 @@ import { AppButton } from "components/app-button.slint";
 import { StyledInput, StyledToggle, ChoicePill } from "components/controls.slint";
 import { MediaCard } from "components/media-card.slint";
 import { DetailModal } from "components/detail-modal.slint";
+import { TorrentDetailModal } from "components/torrent-detail-modal.slint";
 import { ExternalPlayerModal } from "components/external-player-modal.slint";
 import { SkeletonPosterGrid, SkeletonDirectoryList } from "components/skeleton-loader.slint";
 import { DownloadToast } from "components/download-toast.slint";
@@ -3652,6 +3653,14 @@ export component AppWindow inherits Window {
 
     DetailModal {
         open: AppState.detail.open;
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+    }
+
+    TorrentDetailModal {
+        open: AppState.torrent-detail.open;
         x: 0px;
         y: 0px;
         width: 100%;

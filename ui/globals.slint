@@ -105,6 +105,32 @@ export struct DetailData {
     fix-match-status: string,
 }
 
+export struct TorrentEpisodeData {
+    season: int,
+    episode: int,
+    name: string,
+    overview: string,
+    air-date: string,
+}
+
+export struct TorrentDetailData {
+    open: bool,
+    is-series: bool,
+    tmdb-id: int,
+    imdb-id: string,
+    title: string,
+    meta-line: string,
+    overview: string,
+    in-library: bool,
+    poster: image,
+    has-poster: bool,
+    backdrop: image,
+    has-backdrop: bool,
+    seasons: [int],
+    selected-season: int,
+    episodes: [TorrentEpisodeData],
+}
+
 export struct ToastState {
     open: bool,
     title: string,
@@ -410,6 +436,7 @@ export global AppState {
     in property <[DownloadItemData]> downloads-list;
     in-out property <BrowserState> browser;
     in-out property <DetailData> detail;
+    in-out property <TorrentDetailData> torrent-detail;
     in-out property <ExternalPickerState> external-picker;
     in-out property <PlayerState> player;
     in property <string> status-banner: "Ready";
@@ -497,6 +524,8 @@ export global Actions {
     callback toggle-watched(string);
     callback select-season(int);
     callback close-detail();
+    callback close-torrent-detail();
+    callback open-torrent-detail(int, string);
     callback play-media(string);
     callback request-external-play(string);
     callback open-external-picker(string);
