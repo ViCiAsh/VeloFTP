@@ -176,6 +176,39 @@ pub async fn refresh_addon_manifest(
     test_addon(storage, addon_id, client).await
 }
 
+pub fn set_addon_enabled(
+    storage: Arc<Storage>,
+    addon_id: &str,
+    enabled: bool,
+) -> Result<TorrentAddon> {
+    let addon = storage.get_torrent_addon(addon_id)?.ok_or_else(|| {
+        anyhow::anyhow!("Addon not found: {}", addon_id)
+    })?;
+
+    let mut updated = addon.clone();
+    updated.enabled = enabled;
+    storage.upsert_torrent_addon(&updated)?;
+
+    Ok(updated)
+}
+
+pub fn remove_addon(storage: Arc<Storage>, addon_id: &str) -> Result<()> {
+    storage.delete_torrent_addon(addon_id)
+}
+
+pub fn get_addon_config_url(manifest_url: &str) -> Result<String> {
+    let normalized = normalize_url(manifest_url)?;
+    let url_str = normalized.as_str();
+
+    if let Some(idx) = url_str.find("/manifest.json") {
+        Ok(url_str[..idx].to_string())
+    } else if let Some(idx) = url_str.find("/manifest") {
+        Ok(url_str[..idx].to_string())
+    } else {
+        Ok(url_str.trim_end_matches('/').to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,5 +260,117 @@ mod tests {
         assert_eq!(existing[0].manifest_url, "https://example.com/manifest.json");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_enable_disable_addon() {
+        let temp_dir = env::temp_dir().join("test_addon_toggle");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let storage = Arc::new(Storage::open_in(&temp_dir).unwrap());
+
+        let addon = TorrentAddon {
+            id: "test-toggle".to_string(),
+            manifest_url: "https://example.com/manifest.json".to_string(),
+            manifest_json: "{}".to_string(),
+            enabled: true,
+            installed_ts: 1000,
+            updated_ts: 1000,
+        };
+        storage.upsert_torrent_addon(&addon).unwrap();
+
+        // Disable
+        let updated = set_addon_enabled(storage.clone(), "test-toggle", false).unwrap();
+        assert!(!updated.enabled);
+
+        let retrieved = storage.get_torrent_addon("test-toggle").unwrap().unwrap();
+        assert!(!retrieved.enabled);
+
+        // Enable
+        let updated = set_addon_enabled(storage.clone(), "test-toggle", true).unwrap();
+        assert!(updated.enabled);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_remove_addon() {
+        let temp_dir = env::temp_dir().join("test_addon_remove");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let storage = Arc::new(Storage::open_in(&temp_dir).unwrap());
+
+        let addon = TorrentAddon {
+            id: "test-remove".to_string(),
+            manifest_url: "https://example.com/manifest.json".to_string(),
+            manifest_json: "{}".to_string(),
+            enabled: true,
+            installed_ts: 1000,
+            updated_ts: 1000,
+        };
+        storage.upsert_torrent_addon(&addon).unwrap();
+
+        assert!(storage.get_torrent_addon("test-remove").unwrap().is_some());
+
+        remove_addon(storage.clone(), "test-remove").unwrap();
+
+        assert!(storage.get_torrent_addon("test-remove").unwrap().is_none());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_multiple_configs_same_addon_id() {
+        let temp_dir = env::temp_dir().join("test_addon_multi");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let storage = Arc::new(Storage::open_in(&temp_dir).unwrap());
+
+        let addon1 = TorrentAddon {
+            id: "addon-config-1".to_string(),
+            manifest_url: "https://example.com/manifest.json?token=abc".to_string(),
+            manifest_json: "{}".to_string(),
+            enabled: true,
+            installed_ts: 1000,
+            updated_ts: 1000,
+        };
+
+        let addon2 = TorrentAddon {
+            id: "addon-config-2".to_string(),
+            manifest_url: "https://example.com/manifest.json?token=def".to_string(),
+            manifest_json: "{}".to_string(),
+            enabled: true,
+            installed_ts: 1000,
+            updated_ts: 1000,
+        };
+
+        storage.upsert_torrent_addon(&addon1).unwrap();
+        storage.upsert_torrent_addon(&addon2).unwrap();
+
+        let all = storage.list_torrent_addons().unwrap();
+        assert_eq!(all.len(), 2);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_get_addon_config_url() {
+        assert_eq!(
+            get_addon_config_url("https://example.com/manifest.json").unwrap(),
+            "https://example.com"
+        );
+
+        assert_eq!(
+            get_addon_config_url("https://example.com/addon/manifest.json").unwrap(),
+            "https://example.com/addon"
+        );
+
+        assert_eq!(
+            get_addon_config_url("stremio://example.com/manifest.json").unwrap(),
+            "https://example.com"
+        );
     }
 }
