@@ -27,9 +27,9 @@ pub struct TrackChoice {
 
 #[derive(Debug, Clone)]
 pub struct ChapterMarker {
-    #[allow(dead_code)]
     pub title: String,
     pub start_secs: f64,
+    pub end_secs: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -376,6 +376,14 @@ impl BuiltinPlayer {
                 "Off".to_string()
             }
         }
+    }
+
+    pub fn chapters(&self) -> Vec<ChapterMarker> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .chapters
+            .clone()
     }
 
     pub fn chapter_title_at(&self, secs: f64) -> String {
@@ -1111,6 +1119,8 @@ struct FfprobeChapter {
     #[serde(default)]
     start_time: Option<String>,
     #[serde(default)]
+    end_time: Option<String>,
+    #[serde(default)]
     tags: HashMap<String, String>,
 }
 
@@ -1303,6 +1313,7 @@ fn probe_media(url: &str, sidecar_url: Option<&str>) -> Result<ProbeInfo> {
         .enumerate()
         .filter_map(|(i, c)| {
             let start = c.start_time?.parse::<f64>().ok()?;
+            let end = c.end_time.and_then(|e| e.parse::<f64>().ok());
             let title = c
                 .tags
                 .get("title")
@@ -1312,6 +1323,7 @@ fn probe_media(url: &str, sidecar_url: Option<&str>) -> Result<ProbeInfo> {
             Some(ChapterMarker {
                 title,
                 start_secs: start,
+                end_secs: end,
             })
         })
         .collect();
