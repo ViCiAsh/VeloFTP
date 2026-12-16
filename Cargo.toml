@@ -1,11 +1,11 @@
 [package]
 name = "veloftp"
-version = "1.1.5"
+version = "1.2.0"
 edition = "2024"
 authors = ["ViCiAsh"]
 license = "GPL-3.0-only"
 repository = "https://github.com/ViCiAsh/VeloFTP"
-description = "VeloFTP — Fast desktop cinema browser and streamer for FTP and HTTP media servers"
+description = "VeloFTP — Fast desktop cinema browser and streamer for FTP, HTTP, and Stremio/Torrent media sources"
 
 [features]
 default = []

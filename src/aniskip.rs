@@ -426,7 +426,7 @@ pub fn status_text(seg_key: &str, enabled: bool) -> &'static str {
 async fn fetch_skip_segments(parsed: &ParsedAnimeEpisode) -> Option<Vec<SkipSegment>> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(6))
-        .user_agent("VeloFTP/1.1")
+        .user_agent("VeloFTP/1.2")
         .build()
         .ok()?;
 
