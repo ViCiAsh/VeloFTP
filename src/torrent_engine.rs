@@ -295,6 +295,69 @@ mod engine {
             }
             Ok(())
         }
+
+        pub fn create_range_reader(&self, torrent_id: &str, file_index: u32, offset: u64, length: u64) -> Result<RangeReader, EngineError> {
+            let session = self.active_torrents.lock().unwrap()
+                .get(torrent_id)
+                .ok_or(EngineError::LibtorrentError("Torrent not found".to_string()))?;
+
+            let metadata = session.metadata.as_ref().ok_or(EngineError::NoFilesFound)?;
+            if file_index >= metadata.files.len() as u32 {
+                return Err(EngineError::InvalidFileIndex);
+            }
+
+            let file = &metadata.files[file_index as usize];
+            if offset + length > file.size {
+                return Err(EngineError::InvalidFileIndex);
+            }
+
+            let handle = session.handle.clone();
+            let piece_length = metadata.piece_length;
+
+            Ok(RangeReader {
+                handle,
+                file_index,
+                offset,
+                length,
+                piece_length,
+                read: 0,
+                buffer: Vec::new(),
+                buffer_start: 0,
+            })
+        }
+    }
+
+    pub struct RangeReader {
+        handle: lt::ffi::torrent_handle,
+        file_index: u32,
+        offset: u64,
+        length: u64,
+        piece_length: u32,
+        read: u64,
+        buffer: Vec<u8>,
+        buffer_start: u64,
+    }
+
+    impl RangeReader {
+        pub async fn read_piece(&mut self, piece_index: u32) -> Result<&[u8], EngineError> {
+            let piece_data = self.handle.read_piece(piece_index)
+                .map_err(|e| EngineError::LibtorrentError(format!("Read piece failed: {}", e)))?;
+
+            Ok(piece_data.as_slice())
+        }
+
+        pub fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, EngineError> {
+            let piece_index = (offset / self.piece_length as u64) as u32;
+            let piece_offset = (offset % self.piece_length as u64) as usize;
+
+            let piece_data = self.handle.read_piece(piece_index)
+                .map_err(|e| EngineError::LibtorrentError(format!("Read piece failed: {}", e)))?;
+
+            let bytes_to_copy = std::cmp::min(buf.len(), piece_data.len() - piece_offset);
+            buf[..bytes_to_copy].copy_from_slice(&piece_data[piece_offset..piece_offset + bytes_to_copy]);
+
+            Ok(bytes_to_copy)
+        }
     }
 
     pub fn parse_magnet_info_hash(magnet: &str) -> Option<(String, Vec<String>)> {
