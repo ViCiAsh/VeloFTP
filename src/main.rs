@@ -274,6 +274,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         server_health.clone(),
         rt.clone(),
     );
+    fetch_unified_discover_catalog_async(
+        ui.as_weak(),
+        storage.clone(),
+        server_health.clone(),
+        rt.clone(),
+    );
 
     // Auto-hide Player HUD + Sleep Timer + Up-Next Countdown (500ms tick)
     let hud_timer = Timer::default();
@@ -637,6 +643,34 @@ fn main() -> Result<(), Box<dyn Error>> {
                 query.to_string(),
                 rt_c.clone(),
             );
+        });
+    }
+
+    // Source Filter changed (All | FTP | Torrent) across Movies, TV Shows, Anime, Docs, and Search
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let health_c = server_health.clone();
+        let rt_c = rt.clone();
+        actions.on_source_filter_changed(move |_src| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            refresh_ui_models_async(
+                ui_weak.clone(),
+                storage_c.clone(),
+                health_c.clone(),
+                rt_c.clone(),
+            );
+            if ui.global::<AppState>().get_active_tab() == 3 {
+                let q = ui.global::<AppState>().get_search_query().to_string();
+                if !q.trim().is_empty() {
+                    update_search_results_async(
+                        ui_weak.clone(),
+                        storage_c.clone(),
+                        q,
+                        rt_c.clone(),
+                    );
+                }
+            }
         });
     }
 
@@ -9432,10 +9466,47 @@ fn apply_computed_ui_snapshot(
         snap.anime_spotlight,
     ));
     state.set_watchlist_items(to_model(PosterModelSlot::Watchlist, snap.watchlist_cards));
-    state.set_movies_list(to_model(PosterModelSlot::Movies, snap.movies));
-    state.set_shows_list(to_model(PosterModelSlot::Shows, snap.shows));
-    state.set_anime_list(to_model(PosterModelSlot::Anime, snap.anime));
-    state.set_others_list(to_model(PosterModelSlot::Others, snap.others));
+    let source_filter = state.get_source_filter().to_string();
+    let unwatched_only = state.get_unwatched_only();
+    let discover_snap = DISCOVER_CACHE
+        .get()
+        .map(|m| m.lock().unwrap_or_else(|e| e.into_inner()).clone())
+        .unwrap_or_default();
+
+    let movies_model = to_model(PosterModelSlot::Movies, snap.movies);
+    let shows_model = to_model(PosterModelSlot::Shows, snap.shows);
+    let anime_model = to_model(PosterModelSlot::Anime, snap.anime);
+    let others_model = to_model(PosterModelSlot::Others, snap.others);
+
+    state.set_movies_list(apply_unified_catalog_merge(
+        movies_model,
+        &discover_snap.movies,
+        storage,
+        &source_filter,
+        unwatched_only,
+        false,
+    ));
+    state.set_shows_list(apply_unified_catalog_merge(
+        shows_model,
+        &discover_snap.shows,
+        storage,
+        &source_filter,
+        unwatched_only,
+        false,
+    ));
+    state.set_anime_list(apply_unified_catalog_merge(
+        anime_model,
+        &discover_snap.anime,
+        storage,
+        &source_filter,
+        unwatched_only,
+        true,
+    ));
+    state.set_others_list(if source_filter == "Torrent" {
+        ModelRc::new(VecModel::from(Vec::<MediaCardData>::new()))
+    } else {
+        others_model
+    });
     refresh_library_views(ui, storage);
 
     let pl_models: Vec<PlaylistItemData> = snap
@@ -9519,6 +9590,193 @@ fn apply_computed_ui_snapshot(
     }
 }
 
+#[derive(Default, Clone)]
+struct DiscoverCatalogCache {
+    movies: Vec<tmdb::TmdbSearchResult>,
+    shows: Vec<tmdb::TmdbSearchResult>,
+    anime: Vec<tmdb::TmdbSearchResult>,
+}
+
+static DISCOVER_CACHE: std::sync::OnceLock<Mutex<DiscoverCatalogCache>> =
+    std::sync::OnceLock::new();
+
+fn tmdb_search_result_to_card(
+    r: &tmdb::TmdbSearchResult,
+    posters_dir: &Path,
+    watched_keys: &HashSet<String>,
+    is_anime: bool,
+) -> MediaCardData {
+    let local = cached_tmdb_local_path(posters_dir, "w342", r.poster_path.as_deref());
+    let (poster, has_poster) = load_image(local.as_deref());
+    let year = r
+        .release_date
+        .as_deref()
+        .and_then(|d| d.get(0..4))
+        .unwrap_or("")
+        .to_string();
+    let rating_str = r
+        .vote_average
+        .filter(|v| *v > 0.0)
+        .map(|v| format!("{v:.1}"))
+        .unwrap_or_default();
+    let subtitle = match (year.is_empty(), rating_str.is_empty()) {
+        (false, false) => format!("{year} · ★ {rating_str}"),
+        (false, true) => year,
+        (true, false) => format!("★ {rating_str}"),
+        (true, true) => {
+            if r.media_type == "movie" {
+                "Movie".into()
+            } else {
+                "Series".into()
+            }
+        }
+    };
+    let prog_key = format!("{}:{}", r.media_type, r.tmdb_id);
+    MediaCardData {
+        id: format!("torrent:{prog_key}").into(),
+        title: r.title.clone().into(),
+        subtitle: subtitle.into(),
+        kind: if r.media_type == "movie" {
+            "Movie"
+        } else {
+            "Show"
+        }
+        .into(),
+        category_badge: if is_anime {
+            "ANIME"
+        } else if r.media_type == "movie" {
+            "MOVIE"
+        } else {
+            "SERIES"
+        }
+        .into(),
+        quality: "".into(),
+        server_name: "Torrent".into(),
+        rating: rating_str.into(),
+        poster,
+        has_poster,
+        is_watched: watched_keys.contains(&prog_key),
+        version_count: 0,
+    }
+}
+
+fn apply_unified_catalog_merge(
+    ftp_model: ModelRc<MediaCardData>,
+    tmdb_results: &[tmdb::TmdbSearchResult],
+    storage: &Storage,
+    source_filter: &str,
+    unwatched_only: bool,
+    is_anime: bool,
+) -> ModelRc<MediaCardData> {
+    if source_filter == "FTP" || tmdb_results.is_empty() {
+        return if source_filter == "Torrent" {
+            ModelRc::new(VecModel::from(Vec::<MediaCardData>::new()))
+        } else {
+            ftp_model
+        };
+    }
+
+    let watched_keys: HashSet<String> = storage
+        .list_torrent_progress()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.watched)
+        .map(|p| p.key)
+        .collect();
+    let posters_dir = storage.posters_dir();
+
+    if source_filter == "Torrent" {
+        let cards: Vec<MediaCardData> = tmdb_results
+            .iter()
+            .map(|r| tmdb_search_result_to_card(r, &posters_dir, &watched_keys, is_anime))
+            .filter(|c| !unwatched_only || !c.is_watched)
+            .collect();
+        return ModelRc::new(VecModel::from(cards));
+    }
+
+    // "All": keep FTP cards in place (preserving PosterModelSlot indices!) and append deduplicated Torrent cards
+    if let Some(vec_model) = ftp_model.as_any().downcast_ref::<VecModel<MediaCardData>>() {
+        let mut seen_titles: HashSet<String> = HashSet::new();
+        for i in 0..vec_model.row_count() {
+            if let Some(c) = vec_model.row_data(i) {
+                seen_titles.insert(c.title.trim().to_lowercase());
+            }
+        }
+        for r in tmdb_results {
+            if seen_titles.contains(&r.title.trim().to_lowercase()) {
+                continue;
+            }
+            let card = tmdb_search_result_to_card(r, &posters_dir, &watched_keys, is_anime);
+            if unwatched_only && card.is_watched {
+                continue;
+            }
+            seen_titles.insert(r.title.trim().to_lowercase());
+            vec_model.push(card);
+        }
+    }
+    ftp_model
+}
+
+fn fetch_unified_discover_catalog_async(
+    ui_weak: Weak<AppWindow>,
+    storage: Storage,
+    health: ServerHealthMap,
+    rt: Arc<tokio::runtime::Runtime>,
+) {
+    let rt_bg = rt.clone();
+    rt.spawn(async move {
+        let api_key = storage
+            .get_settings()
+            .ok()
+            .map(|s| s.tmdb_api_key)
+            .unwrap_or_default();
+        if api_key.trim().is_empty() {
+            return;
+        }
+        let (movies_res, shows_res, anime_res) = tokio::join!(
+            tmdb::fetch_tmdb_trending(&api_key, tmdb::TmdbSearchType::Movies),
+            tmdb::fetch_tmdb_trending(&api_key, tmdb::TmdbSearchType::Series),
+            tmdb::fetch_tmdb_trending(&api_key, tmdb::TmdbSearchType::Anime),
+        );
+        let movies = movies_res.unwrap_or_default();
+        let shows = shows_res.unwrap_or_default();
+        let anime = anime_res.unwrap_or_default();
+        if movies.is_empty() && shows.is_empty() && anime.is_empty() {
+            return;
+        }
+
+        // Cache missing w342 posters in parallel-safe batches
+        if let Ok(client) = reqwest::Client::builder()
+            .timeout(Duration::from_secs(12))
+            .build()
+        {
+            let posters_dir = storage.posters_dir();
+            let mut to_cache: Vec<String> = Vec::new();
+            for r in movies.iter().chain(shows.iter()).chain(anime.iter()) {
+                if let Some(ref p) = r.poster_path {
+                    if cached_tmdb_local_path(&posters_dir, "w342", Some(p)).is_none() {
+                        to_cache.push(p.clone());
+                    }
+                }
+            }
+            to_cache.sort();
+            to_cache.dedup();
+            for p in to_cache.into_iter().take(60) {
+                let _ = tmdb::cache_tmdb_image(&client, &posters_dir, "w342", &p).await;
+            }
+        }
+
+        let lock = DISCOVER_CACHE.get_or_init(|| Mutex::new(DiscoverCatalogCache::default()));
+        {
+            let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+            g.movies = movies;
+            g.shows = shows;
+            g.anime = anime;
+        }
+        refresh_ui_models_async(ui_weak, storage, health, rt_bg);
+    });
+}
+
 fn update_search_results_async(
     ui_weak: Weak<AppWindow>,
     storage: Storage,
@@ -9526,7 +9784,13 @@ fn update_search_results_async(
     rt: Arc<tokio::runtime::Runtime>,
 ) {
     let my_epoch = SEARCH_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
-    let q = query.trim().to_lowercase();
+    let q_raw = query.trim().to_string();
+    let q = q_raw.to_lowercase();
+    let source_filter = ui_weak
+        .upgrade()
+        .map(|ui| ui.global::<AppState>().get_source_filter().to_string())
+        .unwrap_or_else(|| "All".to_string());
+
     if q.is_empty() {
         if let Some(ui) = ui_weak.upgrade() {
             ui.global::<AppState>()
@@ -9536,49 +9800,130 @@ fn update_search_results_async(
     }
 
     rt.spawn(async move {
-        // Debounce rapid keystrokes so typing never piles up DB scans
-        tokio::time::sleep(Duration::from_millis(120)).await;
+        // Debounce rapid keystrokes so typing never piles up DB/TMDB scans
+        tokio::time::sleep(Duration::from_millis(160)).await;
         if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
             return;
         }
 
-        let results_res = tokio::task::spawn_blocking(move || {
-            let items = storage.list_media().unwrap_or_default();
-            if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
-                return None;
-            }
-            let tmdb_map = build_tmdb_map(&storage);
-            let watched = storage.list_watched().unwrap_or_default();
-            let matching: Vec<&MediaItem> = items
-                .iter()
-                .filter(|i| {
-                    i.title.to_lowercase().contains(&q)
-                        || i.file_name.to_lowercase().contains(&q)
-                        || i.server_name.to_lowercase().contains(&q)
-                })
-                .collect();
-            let mut bps = build_category_blueprints(&matching, &tmdb_map, &watched, "Title A-Z");
-            bps.truncate(200);
-            Some(bps)
-        })
-        .await;
+        let storage_ftp = storage.clone();
+        let q_ftp = q.clone();
+        let want_ftp = source_filter != "Torrent";
+        let want_torrent = source_filter != "FTP";
 
-        if let Ok(Some(bps)) = results_res {
+        let ftp_fut = async move {
+            if !want_ftp {
+                return Some(Vec::<CardBlueprint>::new());
+            }
+            tokio::task::spawn_blocking(move || {
+                let items = storage_ftp.list_media().unwrap_or_default();
+                if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                    return None;
+                }
+                let tmdb_map = build_tmdb_map(&storage_ftp);
+                let watched = storage_ftp.list_watched().unwrap_or_default();
+                let matching: Vec<&MediaItem> = items
+                    .iter()
+                    .filter(|i| {
+                        i.title.to_lowercase().contains(&q_ftp)
+                            || i.file_name.to_lowercase().contains(&q_ftp)
+                            || i.server_name.to_lowercase().contains(&q_ftp)
+                    })
+                    .collect();
+                let mut bps = build_category_blueprints(&matching, &tmdb_map, &watched, "Title A-Z");
+                bps.truncate(150);
+                Some(bps)
+            })
+            .await
+            .ok()
+            .flatten()
+        };
+
+        let storage_tmdb = storage.clone();
+        let q_tmdb = q_raw.clone();
+        let tmdb_fut = async move {
+            if !want_torrent {
+                return Vec::<tmdb::TmdbSearchResult>::new();
+            }
+            let api_key = storage_tmdb
+                .get_settings()
+                .ok()
+                .map(|s| s.tmdb_api_key)
+                .unwrap_or_default();
+            if api_key.trim().is_empty() {
+                return Vec::new();
+            }
+            let page = tmdb::search_tmdb_paginated(
+                &api_key,
+                &q_tmdb,
+                tmdb::TmdbSearchType::All,
+                1,
+            )
+            .await
+            .ok();
+            let results = page.map(|p| p.results).unwrap_or_default();
+            if !results.is_empty() {
+                if let Ok(client) = reqwest::Client::builder()
+                    .timeout(Duration::from_secs(10))
+                    .build()
+                {
+                    let posters_dir = storage_tmdb.posters_dir();
+                    for r in results.iter().take(20) {
+                        if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                            break;
+                        }
+                        if let Some(ref p) = r.poster_path {
+                            if cached_tmdb_local_path(&posters_dir, "w342", Some(p)).is_none() {
+                                let _ =
+                                    tmdb::cache_tmdb_image(&client, &posters_dir, "w342", p).await;
+                            }
+                        }
+                    }
+                }
+            }
+            results
+        };
+
+        let (ftp_opt, tmdb_results) = tokio::join!(ftp_fut, tmdb_fut);
+        if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+            return;
+        }
+        let bps = ftp_opt.unwrap_or_default();
+        let watched_keys: HashSet<String> = storage
+            .list_torrent_progress()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| p.watched)
+            .map(|p| p.key)
+            .collect();
+        let posters_dir = storage.posters_dir();
+
+        let _ = slint::invoke_from_event_loop(move || {
             if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
                 return;
             }
-            let _ = slint::invoke_from_event_loop(move || {
-                if SEARCH_EPOCH.load(Ordering::SeqCst) != my_epoch {
-                    return;
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut cards: Vec<MediaCardData> =
+                    bps.into_iter().map(|b| b.into_media_card()).collect();
+                let mut seen_titles: HashSet<String> = cards
+                    .iter()
+                    .map(|c| c.title.trim().to_lowercase())
+                    .collect();
+                for r in &tmdb_results {
+                    let norm = r.title.trim().to_lowercase();
+                    if seen_titles.insert(norm) {
+                        cards.push(tmdb_search_result_to_card(
+                            r,
+                            &posters_dir,
+                            &watched_keys,
+                            false,
+                        ));
+                    }
                 }
-                if let Some(ui) = ui_weak.upgrade() {
-                    let cards: Vec<MediaCardData> =
-                        bps.into_iter().map(|b| b.into_media_card()).collect();
-                    ui.global::<AppState>()
-                        .set_search_results(ModelRc::new(VecModel::from(cards)));
-                }
-            });
-        }
+                ui.global::<AppState>()
+                    .set_search_results(ModelRc::new(VecModel::from(cards)));
+            }
+        });
     });
 }
 

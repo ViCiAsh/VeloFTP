@@ -88,6 +88,17 @@ component FilterToolbar inherits VerticalLayout {
     FlexboxLayout {
         spacing: 6px;
 
+        for src in ["All", "FTP", "Torrent"] : ChoicePill {
+            label: src;
+            active: AppState.source-filter == src;
+            clicked => {
+                AppState.source-filter = src;
+                Actions.source-filter-changed(src);
+            }
+        }
+
+        Rectangle { width: 8px; height: 1px; }
+
         for srv in AppState.server-filter-options : ChoicePill {
             label: srv;
             active: AppState.selected-server-filter == srv;
@@ -573,7 +584,7 @@ export component AppWindow inherits Window {
                         NavButton { label: "TV Shows"; badge: "\{AppState.shows-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/tv.svg"); active: AppState.active-tab == 2; clicked => { Actions.switch-tab(2); } }
                         NavButton { label: "Anime"; badge: "\{AppState.anime-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/anime.svg"); active: AppState.active-tab == 7; clicked => { Actions.switch-tab(7); } }
                         NavButton { label: "Docs & Others"; badge: "\{AppState.others-list.length}"; compact: root.compact-nav; icon: @image-url("assets/icons/other.svg"); active: AppState.active-tab == 8; clicked => { Actions.switch-tab(8); } }
-                        NavButton { label: "Torrents"; compact: root.compact-nav; icon: @image-url("assets/icons/torrent.svg"); active: AppState.active-tab == 14; clicked => { Actions.switch-tab(14); } }
+                        NavButton { label: "Discover"; compact: root.compact-nav; icon: @image-url("assets/icons/torrent.svg"); active: AppState.active-tab == 14; clicked => { Actions.switch-tab(14); } }
                         NavButton { label: "Search"; compact: root.compact-nav; icon: @image-url("assets/icons/search.svg"); active: AppState.active-tab == 3; clicked => { Actions.switch-tab(3); } }
 
                         // 17px divider + 4px top/bottom spacing = 25px exact offset (290 + 25 = 315px)
@@ -1600,22 +1611,42 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Tab 3: Search (Media Servers only)
+            // Tab 3: Unified Search (FTP Servers + Torrents/TMDB)
             if AppState.active-tab == 3 : VerticalLayout {
                 vertical-stretch: 1;
                 spacing: 14px;
 
-                VerticalLayout {
+                HorizontalLayout {
                     padding-left: root.width < 720px ? 14px : 28px;
                     padding-right: root.width < 720px ? 14px : 28px;
-                    Text { text: "Search Results (\{AppState.search-results.length})"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
+                    spacing: 10px;
+                    Text {
+                        text: "Search Results (\{AppState.search-results.length})";
+                        color: Theme.text-primary;
+                        font-size: 22px;
+                        font-weight: 800;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: end;
+                        for src in ["All", "FTP", "Torrent"] : ChoicePill {
+                            label: src;
+                            active: AppState.source-filter == src;
+                            clicked => {
+                                AppState.source-filter = src;
+                                Actions.source-filter-changed(src);
+                            }
+                        }
+                    }
                 }
 
                 VirtualizedMediaGrid {
                     vertical-stretch: 1;
                     side-padding: root.width < 720px ? 14px : 28px;
                     items: AppState.search-results;
-                    empty-text: "Type in the search bar above to find movies, shows, anime, or files on your media servers.";
+                    empty-text: "Type in the search bar above to find movies, shows, and anime across your FTP servers and Torrents.";
                 }
             }
 
