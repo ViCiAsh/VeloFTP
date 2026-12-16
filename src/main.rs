@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod aniskip;
 mod builtin_player;
 mod crawler;
 mod discord_rpc;
@@ -397,14 +398,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             // 2b. AniSkip Intro / Outro Detection (fetches OP/ED intervals once per episode)
             if state.get_show_skip_intro() && p.duration_secs > 60.0 {
                 let seg_key = format!("{}|{}", p.title, p.subtitle);
-                ensure_aniskip_fetched_async(&seg_key, &p.title, &p.subtitle, &rt_hud);
-                let active_seg = lookup_active_aniskip_segment(&seg_key, p.position_secs as f64);
-                match active_seg {
-                    Some((lbl, end_secs)) => {
-                        if !p.skip_segment_visible || p.skip_segment_label.as_str() != lbl.as_str() {
+                aniskip::ensure_fetched_async(&seg_key, &p.title, &p.subtitle, &rt_hud);
+                match aniskip::active_segment(&seg_key, p.position_secs as f64) {
+                    Some(seg) => {
+                        let lbl = seg.kind.button_label();
+                        if !p.skip_segment_visible || p.skip_segment_label.as_str() != lbl {
                             p.skip_segment_visible = true;
                             p.skip_segment_label = lbl.into();
-                            p.skip_segment_end_secs = end_secs as f32;
+                            p.skip_segment_end_secs = seg.end_secs as f32;
                             state.set_player(p.clone());
                         }
                     }
@@ -8542,6 +8543,7 @@ fn close_builtin_player_ui(
     pstate.active_drawer = 0;
     pstate.up_next_visible = false;
     pstate.skip_segment_visible = false;
+    aniskip::clear_active();
     pstate.sleep_timer_label = "Off".into();
     state.set_player(pstate);
     if was_fs {
@@ -14228,158 +14230,6 @@ fn sync_ftp_detail_episode_stats(detail: &mut DetailData) {
         detail.next_episode_media_id = "".into();
         detail.next_episode_label = "".into();
     }
-}
-
-#[derive(Default)]
-struct AniSkipCache {
-    fetched_key: String,
-    segments: Vec<(String, f64, f64)>,
-}
-
-static ANISKIP_CACHE: std::sync::OnceLock<Mutex<AniSkipCache>> = std::sync::OnceLock::new();
-
-fn parse_anime_title_and_episode(title: &str, subtitle: &str) -> Option<(String, u32)> {
-    let combined = format!("{title} {subtitle}");
-    let re = regex::Regex::new(r"(?i)(?:S\d+\s*E(\d+)|\bEp(?:isode)?\.?\s*(\d+)\b|\bE(\d{1,3})\b)")
-        .ok()?;
-    let caps = re.captures(&combined)?;
-    let ep_str = caps
-        .get(1)
-        .or_else(|| caps.get(2))
-        .or_else(|| caps.get(3))?
-        .as_str();
-    let ep_num: u32 = ep_str.parse().ok()?;
-    if ep_num == 0 {
-        return None;
-    }
-    let clean_title = title
-        .split('·')
-        .next()
-        .unwrap_or(title)
-        .split(" - ")
-        .next()
-        .unwrap_or(title)
-        .trim()
-        .to_string();
-    if clean_title.len() < 2 {
-        return None;
-    }
-    Some((clean_title, ep_num))
-}
-
-fn ensure_aniskip_fetched_async(
-    seg_key: &str,
-    title: &str,
-    subtitle: &str,
-    rt: &Arc<tokio::runtime::Runtime>,
-) {
-    let cache = ANISKIP_CACHE.get_or_init(|| Mutex::new(AniSkipCache::default()));
-    {
-        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.fetched_key == seg_key {
-            return;
-        }
-        guard.fetched_key = seg_key.to_string();
-        guard.segments.clear();
-    }
-
-    let Some((show_title, ep_num)) = parse_anime_title_and_episode(title, subtitle) else {
-        return;
-    };
-    let key_owned = seg_key.to_string();
-    rt.spawn(async move {
-        let Ok(client) = reqwest::Client::builder()
-            .timeout(Duration::from_secs(6))
-            .user_agent("VeloFTP/1.1")
-            .build()
-        else {
-            return;
-        };
-
-        // 1. Resolve MAL ID via Jikan
-        let jikan_url = format!(
-            "https://api.jikan.moe/v4/anime?q={}&limit=1",
-            urlencoding_simple(&show_title)
-        );
-        let Ok(resp) = client.get(&jikan_url).send().await else {
-            return;
-        };
-        if !resp.status().is_success() {
-            return;
-        }
-        let Ok(val) = resp.json::<serde_json::Value>().await else {
-            return;
-        };
-        let Some(mal_id) = val
-            .get("data")
-            .and_then(|d| d.as_array())
-            .and_then(|arr| arr.first())
-            .and_then(|item| item.get("mal_id"))
-            .and_then(|id| id.as_u64())
-        else {
-            return;
-        };
-
-        // 2. Query AniSkip v2 for OP / ED intervals
-        let aniskip_url = format!(
-            "https://api.aniskip.com/v2/skip-times/{mal_id}/{ep_num}?types=op&types=ed&episodeLength=0"
-        );
-        let Ok(sresp) = client.get(&aniskip_url).send().await else {
-            return;
-        };
-        if !sresp.status().is_success() {
-            return;
-        }
-        let Ok(sval) = sresp.json::<serde_json::Value>().await else {
-            return;
-        };
-        let Some(results) = sval.get("results").and_then(|r| r.as_array()) else {
-            return;
-        };
-
-        let mut segs: Vec<(String, f64, f64)> = Vec::new();
-        for item in results {
-            let skip_type = item
-                .get("skipType")
-                .and_then(|t| t.as_str())
-                .unwrap_or("");
-            let label = match skip_type {
-                "op" => "Skip Intro",
-                "ed" => "Skip Outro",
-                _ => continue,
-            };
-            if let Some(iv) = item.get("interval") {
-                let start = iv.get("startTime").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let end = iv.get("endTime").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                if end > start + 5.0 {
-                    segs.push((label.to_string(), start, end));
-                }
-            }
-        }
-
-        if !segs.is_empty() {
-            if let Some(c) = ANISKIP_CACHE.get() {
-                let mut guard = c.lock().unwrap_or_else(|e| e.into_inner());
-                if guard.fetched_key == key_owned {
-                    guard.segments = segs;
-                }
-            }
-        }
-    });
-}
-
-fn lookup_active_aniskip_segment(seg_key: &str, pos_secs: f64) -> Option<(String, f64)> {
-    let cache = ANISKIP_CACHE.get()?;
-    let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if guard.fetched_key != seg_key {
-        return None;
-    }
-    for (lbl, start, end) in &guard.segments {
-        if pos_secs >= *start && pos_secs < (*end - 0.5) {
-            return Some((lbl.clone(), *end));
-        }
-    }
-    None
 }
 
 fn detect_os_reduced_motion() -> bool {
