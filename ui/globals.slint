@@ -517,6 +517,16 @@ export global AppState {
     // Settings & player style preferences
     in-out property <string> tmdb-api-key: "";
     in-out property <string> opensubtitles-api-key: "";
+    in-out property <string> trakt-client-id: "";
+    in-out property <string> trakt-client-secret: "";
+    in-out property <bool> trakt-connected: false;
+    in-out property <string> trakt-username: "";
+    in-out property <bool> trakt-scrobble-enabled: true;
+    in-out property <bool> trakt-auth-pending: false;
+    in-out property <string> trakt-user-code: "";
+    in-out property <string> trakt-verification-url: "";
+    in-out property <string> trakt-status-text: "";
+    in-out property <bool> trakt-syncing: false;
     in-out property <string> player-path: "";
     in-out property <string> download-dir: "";
     in-out property <bool> auto-launch-windows-default: true;
@@ -712,6 +722,10 @@ export global Actions {
 
     // Settings & Theme persistence
     callback save-all-settings();
+    callback trakt-connect();
+    callback trakt-cancel-auth();
+    callback trakt-disconnect();
+    callback trakt-pull-watched();
     callback refresh-tmdb();
     callback stop-tmdb-fetch();
     callback stop-busy-task();
