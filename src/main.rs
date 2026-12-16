@@ -14382,10 +14382,6 @@ fn lookup_active_aniskip_segment(seg_key: &str, pos_secs: f64) -> Option<(String
     None
 }
 
-fn urlencoding_simple(s: &str) -> String {
-    percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string()
-}
-
 fn detect_os_reduced_motion() -> bool {
     #[cfg(target_os = "windows")]
     {
