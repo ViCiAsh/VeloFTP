@@ -225,6 +225,14 @@ pub struct AppSettings {
     pub smart_autoplay_best_stream: bool,
     #[serde(default = "default_preferred_stream_quality")]
     pub preferred_stream_quality: String,
+    #[serde(default = "default_pref_all")]
+    pub pref_content_language: String,
+    #[serde(default)]
+    pub pref_favorite_genres: String,
+    #[serde(default = "default_pref_discovery_sort")]
+    pub pref_discovery_sort: String,
+    #[serde(default = "default_cache_size_limit_mb")]
+    pub cache_size_limit_mb: i32,
 }
 
 impl Default for AppSettings {
@@ -285,8 +293,24 @@ impl Default for AppSettings {
             max_concurrent_downloads: 2,
             smart_autoplay_best_stream: false,
             preferred_stream_quality: "1080p".to_string(),
+            pref_content_language: "All".to_string(),
+            pref_favorite_genres: String::new(),
+            pref_discovery_sort: "Trending".to_string(),
+            cache_size_limit_mb: 500,
         }
     }
+}
+
+fn default_pref_all() -> String {
+    "All".to_string()
+}
+
+fn default_pref_discovery_sort() -> String {
+    "Trending".to_string()
+}
+
+fn default_cache_size_limit_mb() -> i32 {
+    500
 }
 
 fn default_max_concurrent_downloads() -> i32 {

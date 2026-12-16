@@ -614,6 +614,12 @@ export global AppState {
     in-out property <int> max-concurrent-downloads: 2;
     in-out property <bool> smart-autoplay-best-stream: false;
     in-out property <string> preferred-stream-quality: "1080p";
+    in-out property <string> pref-content-language: "All";
+    in-out property <string> pref-favorite-genres: "";
+    in-out property <string> pref-discovery-sort: "Trending";
+    in-out property <string> catalog-sort-mode: "Trending";
+    in-out property <int> cache-size-limit-mb: 500;
+    in property <string> cache-usage-text: "0 MB";
     in-out property <bool> start-at-startup: false;
     in-out property <bool> start-minimized: false;
     in-out property <bool> close-to-tray: false;
@@ -817,4 +823,6 @@ export global Actions {
     callback stop-busy-task();
     callback command-palette-search(string);
     callback command-palette-execute(string, string);
+    callback clear-non-library-cache();
+    callback refresh-tmdb-catalogs();
 }

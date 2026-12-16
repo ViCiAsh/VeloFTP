@@ -742,6 +742,175 @@ pub async fn fetch_tmdb_trending(
     Ok(results)
 }
 
+fn tmdb_language_code(lang: &str) -> Option<&'static str> {
+    match lang.trim() {
+        "English" => Some("en"),
+        "Japanese" => Some("ja"),
+        "Korean" => Some("ko"),
+        "Hindi" => Some("hi"),
+        "Bengali" => Some("bn"),
+        "Spanish" => Some("es"),
+        "French" => Some("fr"),
+        _ => None,
+    }
+}
+
+fn tmdb_genre_id(genre: &str, is_tv: bool) -> Option<u32> {
+    match genre.trim().to_lowercase().as_str() {
+        "action" => Some(if is_tv { 10759 } else { 28 }),
+        "adventure" => Some(if is_tv { 10759 } else { 12 }),
+        "animation" => Some(16),
+        "comedy" => Some(35),
+        "crime" => Some(80),
+        "documentary" => Some(99),
+        "drama" => Some(18),
+        "fantasy" => Some(if is_tv { 10765 } else { 14 }),
+        "horror" => Some(27),
+        "mystery" => Some(9648),
+        "romance" => Some(10749),
+        "sci-fi" | "science fiction" => Some(if is_tv { 10765 } else { 878 }),
+        "thriller" => Some(53),
+        _ => None,
+    }
+}
+
+/// Fetch preference-tailored TMDB discovery catalog (Movies, TV Shows, Anime, Documentaries).
+pub async fn discover_catalog_with_prefs(
+    api_key: &str,
+    kind: &str,      // "movie", "tv", "anime", "documentary"
+    sort_mode: &str, // "Trending", "Popular", "Top Rated", "New Releases"
+    genre: &str,     // "All Genres" or comma-separated / single genre name
+    language: &str,  // "All", "English", "Japanese", etc.
+    page: u32,
+) -> Result<Vec<TmdbSearchResult>> {
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return Ok(Vec::new());
+    }
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()?;
+
+    let is_tv = matches!(kind, "tv" | "anime");
+    let media_type_str = if is_tv { "tv" } else { "movie" };
+    let lang_code = if kind == "anime" {
+        Some("ja")
+    } else {
+        tmdb_language_code(language)
+    };
+
+    let mut genre_ids: Vec<u32> = Vec::new();
+    if kind == "anime" {
+        genre_ids.push(16);
+    } else if kind == "documentary" {
+        genre_ids.push(99);
+    }
+    for part in genre.split(',') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("all") || trimmed.eq_ignore_ascii_case("all genres") {
+            continue;
+        }
+        if let Some(gid) = tmdb_genre_id(trimmed, is_tv) {
+            if !genre_ids.contains(&gid) {
+                genre_ids.push(gid);
+            }
+        }
+    }
+
+    let use_trending = sort_mode.eq_ignore_ascii_case("Trending")
+        && genre_ids.is_empty()
+        && lang_code.is_none();
+
+    let url = if use_trending {
+        format!("{TMDB_API_BASE}/trending/{media_type_str}/week?page={page}")
+    } else {
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let sort_param = match sort_mode {
+            "Top Rated" => "vote_average.desc&vote_count.gte=250",
+            "New Releases" => {
+                if is_tv {
+                    "first_air_date.desc&vote_count.gte=20"
+                } else {
+                    "primary_release_date.desc&vote_count.gte=40"
+                }
+            }
+            _ => "popularity.desc",
+        };
+        let mut u = format!(
+            "{TMDB_API_BASE}/discover/{media_type_str}?sort_by={sort_param}&page={page}&include_adult=false"
+        );
+        if sort_mode == "New Releases" {
+            if is_tv {
+                u.push_str(&format!("&first_air_date.lte={today}"));
+            } else {
+                u.push_str(&format!("&primary_release_date.lte={today}"));
+            }
+        }
+        if !genre_ids.is_empty() {
+            let joined: Vec<String> = genre_ids.iter().map(|g| g.to_string()).collect();
+            u.push_str(&format!("&with_genres={}", joined.join(",")));
+        }
+        if let Some(lc) = lang_code {
+            u.push_str(&format!("&with_original_language={lc}"));
+        }
+        u
+    };
+
+    let resp = send_tmdb_get(&client, &url, api_key).await?;
+    if !resp.status().is_success() {
+        return Err(anyhow::anyhow!("TMDB discover HTTP {}", resp.status()));
+    }
+
+    #[derive(Deserialize)]
+    struct DiscResp {
+        #[serde(default)]
+        results: Vec<DiscItem>,
+    }
+    #[derive(Deserialize)]
+    struct DiscItem {
+        id: u64,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        overview: String,
+        #[serde(default)]
+        release_date: Option<String>,
+        #[serde(default)]
+        first_air_date: Option<String>,
+        #[serde(default)]
+        vote_average: Option<f32>,
+        #[serde(default)]
+        poster_path: Option<String>,
+        #[serde(default)]
+        backdrop_path: Option<String>,
+        #[serde(default)]
+        original_language: Option<String>,
+    }
+
+    let parsed: DiscResp = resp.json().await?;
+    Ok(parsed
+        .results
+        .into_iter()
+        .map(|hit| {
+            let title = hit.title.or(hit.name).unwrap_or_default();
+            TmdbSearchResult {
+                tmdb_id: hit.id,
+                media_type: media_type_str.to_string(),
+                title,
+                overview: hit.overview,
+                release_date: hit.release_date,
+                first_air_date: hit.first_air_date,
+                vote_average: hit.vote_average,
+                poster_path: hit.poster_path,
+                backdrop_path: hit.backdrop_path,
+                original_language: hit.original_language,
+            }
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod torrent_search_tests {
     use super::*;

@@ -195,6 +195,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_max_concurrent_downloads(settings.max_concurrent_downloads.clamp(1, 6));
         state.set_smart_autoplay_best_stream(settings.smart_autoplay_best_stream);
         state.set_preferred_stream_quality(settings.preferred_stream_quality.clone().into());
+        state.set_pref_content_language(settings.pref_content_language.clone().into());
+        state.set_pref_favorite_genres(settings.pref_favorite_genres.clone().into());
+        state.set_pref_discovery_sort(settings.pref_discovery_sort.clone().into());
+        state.set_catalog_sort_mode(settings.pref_discovery_sort.clone().into());
+        state.set_cache_size_limit_mb(settings.cache_size_limit_mb);
+        let _ = storage.enforce_cache_limit_mb(settings.cache_size_limit_mb);
+        state.set_cache_usage_text(format_cache_usage_label(&storage, settings.cache_size_limit_mb).into());
         download_mgr.set_max_concurrent(settings.max_concurrent_downloads.clamp(1, 6) as usize);
         state.set_start_at_startup(settings.start_at_startup);
         state.set_start_minimized(settings.start_minimized);
@@ -226,6 +233,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             let addon_items = build_addon_items(&storage);
             state.set_addon_list(ModelRc::new(VecModel::from(addon_items)));
         }
+        // Fetch fresh TMDB-first catalogs on every startup using user's Content Preferences
+        refresh_tmdb_catalogs_async(ui.as_weak(), storage.clone(), rt.clone());
         // Quietly check GitHub Releases for a newer version in the background
         spawn_update_check(ui.as_weak(), rt.clone(), false);
         // Check Currently Watching shows for newly aired episodes (Windows + in-app notification)
@@ -2553,12 +2562,27 @@ fn main() -> Result<(), Box<dyn Error>> {
                 ep_number,
             );
             let has_imdb = imdb_id_str.starts_with("tt");
-            if !has_imdb && ftp_streams.is_empty() {
+            let enabled_servers: Vec<ServerConfig> = storage_c
+                .list_servers()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|s| s.enabled)
+                .collect();
+            if !has_imdb && ftp_streams.is_empty() && enabled_servers.is_empty() {
                 ui.global::<AppState>().set_status_banner(
-                    "No FTP files or IMDb ID available for this title".into(),
+                    "No FTP servers or IMDb ID available for this title".into(),
                 );
                 return;
             }
+
+            let indexed_server_names: HashSet<String> = ftp_streams
+                .iter()
+                .map(|s| s.server_name.to_string())
+                .collect();
+            let servers_to_probe: Vec<ServerConfig> = enabled_servers
+                .into_iter()
+                .filter(|s| !indexed_server_names.contains(&s.name))
+                .collect();
 
             let default_tab = if !ftp_streams.is_empty() && has_imdb {
                 storage_c
@@ -2582,13 +2606,80 @@ fn main() -> Result<(), Box<dyn Error>> {
                 SharedString::from("All Plugins"),
             ])));
             st.set_stream_picker_sort("Quality".into());
-            st.set_stream_picker_title(title_str.into());
-            st.set_stream_picker_key(key_str.into());
+            st.set_stream_picker_title(title_str.clone().into());
+            st.set_stream_picker_key(key_str.clone().into());
             st.set_stream_picker_imdb_id(imdb_id_str.clone().into());
             st.set_stream_picker_media_type(media_type_str.clone().into());
             st.set_stream_picker_streams(ModelRc::new(VecModel::from(
                 Vec::<StreamPickerData>::new(),
             )));
+
+            // Hybrid On-Demand Live FTP Search across enabled servers without indexed hits
+            if !servers_to_probe.is_empty() {
+                let ui_w_ftp = ui_weak.clone();
+                let probe_title = clean_title.to_string();
+                let probe_key = key_str.clone();
+                let req_s = (ep_season > 0).then_some(ep_season as u16);
+                let req_e = (ep_number > 0).then_some(ep_number as u16);
+                rt_c.spawn(async move {
+                    let mut set = tokio::task::JoinSet::new();
+                    for srv in servers_to_probe {
+                        let t = probe_title.clone();
+                        set.spawn(async move {
+                            let hits = sources::live_search_server_for_title(&srv, &t, req_s, req_e).await;
+                            (srv, hits)
+                        });
+                    }
+                    let mut live_opts: Vec<(String, String, String, String, String)> = Vec::new();
+                    while let Some(Ok((srv, hits))) = set.join_next().await {
+                        for h in hits {
+                            let parsed = parser::parse_media_filename(&h.name, &[]);
+                            let quality = parsed.quality.unwrap_or_else(|| "HD".to_string());
+                            let size_text = if h.size_bytes > 0 {
+                                format_bytes(h.size_bytes)
+                            } else {
+                                "Live FTP".to_string()
+                            };
+                            let mid = format!("live-ftp:{}|{}", srv.id, h.path);
+                            live_opts.push((mid, srv.name.clone(), quality, size_text, h.name));
+                        }
+                    }
+                    if live_opts.is_empty() {
+                        return;
+                    }
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_w_ftp.upgrade() {
+                            let st = ui.global::<AppState>();
+                            if !st.get_stream_picker_open()
+                                || st.get_stream_picker_key().as_str() != probe_key.as_str()
+                            {
+                                return;
+                            }
+                            let existing = st.get_stream_picker_ftp_streams();
+                            let mut merged: Vec<FtpStreamOption> = Vec::with_capacity(existing.row_count() + live_opts.len());
+                            for i in 0..existing.row_count() {
+                                if let Some(row) = existing.row_data(i) {
+                                    merged.push(row);
+                                }
+                            }
+                            for (mid, sname, qual, sz, fname) in live_opts {
+                                let label = format!("{sname} · {qual} · {sz}");
+                                merged.push(FtpStreamOption {
+                                    media_id: mid.into(),
+                                    server_name: sname.into(),
+                                    quality: qual.into(),
+                                    size_text: sz.into(),
+                                    file_name: fname.into(),
+                                    label: label.into(),
+                                    download_state: 0,
+                                    download_progress: 0.0,
+                                });
+                            }
+                            st.set_stream_picker_ftp_streams(ModelRc::new(VecModel::from(merged)));
+                        }
+                    });
+                });
+            }
 
             if !has_imdb {
                 return;
@@ -3682,6 +3773,60 @@ fn main() -> Result<(), Box<dyn Error>> {
         actions.on_play_media(move |media_id| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let id = media_id.to_string();
+
+            // Play an on-demand live-searched FTP/HTTP/Local stream directly via /stream/direct/{server_id}
+            if let Some(rest) = id.strip_prefix("live-ftp:") {
+                if let Some((srv_id, remote_path)) = rest.split_once('|') {
+                    let srv_name = storage_c
+                        .list_servers()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|s| s.id == srv_id)
+                        .map(|s| s.name)
+                        .unwrap_or_else(|| "FTP".to_string());
+                    let display_title = ui.global::<AppState>().get_stream_picker_title().to_string();
+                    let label = format!("FTP · {srv_name}");
+                    if let Ok(mut s) = storage_c.get_settings() {
+                        s.last_used_source_label = label.clone();
+                        s.last_used_source_tab = 0;
+                        let _ = storage_c.save_settings(&s);
+                    }
+                    let st = ui.global::<AppState>();
+                    st.set_last_used_source(label.into());
+                    st.set_stream_picker_open(false);
+                    let stream_url = reqwest::Url::parse_with_params(
+                        &format!("http://127.0.0.1:{proxy_port}/stream/direct/{srv_id}"),
+                        &[("path", remote_path)],
+                    )
+                    .map(|u| u.to_string())
+                    .unwrap_or_else(|_| {
+                        format!("http://127.0.0.1:{proxy_port}/stream/direct/{srv_id}?path={remote_path}")
+                    });
+                    let mut pstate = st.get_player();
+                    pstate.open = true;
+                    pstate.media_id = id.clone().into();
+                    pstate.title = if display_title.is_empty() {
+                        remote_path.rsplit('/').next().unwrap_or("Video").into()
+                    } else {
+                        display_title.clone().into()
+                    };
+                    pstate.subtitle = format!("Live FTP · {srv_name}").into();
+                    pstate.tech_badge = "FTP".into();
+                    pstate.paused = false;
+                    pstate.hud_visible = true;
+                    pstate.status_text = "Connecting to FTP stream...".into();
+                    st.set_player(pstate);
+                    let cbs = make_playback_callbacks(
+                        ui_weak.clone(),
+                        storage_c.clone(),
+                        bp.clone(),
+                        None,
+                        proxy_port,
+                    );
+                    bp.open(stream_url, display_title, None, 0.0, 0, cbs);
+                }
+                return;
+            }
 
             // Resume Torrent item from Continue Watching shelf -> directly open episode/movie Stream Picker
             if let Some(rest) = id.strip_prefix("torrent-cw:") {
@@ -5248,6 +5393,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 st.set_max_concurrent_downloads(restored.max_concurrent_downloads.clamp(1, 6));
                                 st.set_smart_autoplay_best_stream(restored.smart_autoplay_best_stream);
                                 st.set_preferred_stream_quality(restored.preferred_stream_quality.into());
+                                st.set_pref_content_language(restored.pref_content_language.into());
+                                st.set_pref_favorite_genres(restored.pref_favorite_genres.into());
+                                st.set_pref_discovery_sort(restored.pref_discovery_sort.clone().into());
+                                st.set_catalog_sort_mode(restored.pref_discovery_sort.into());
+                                st.set_cache_size_limit_mb(restored.cache_size_limit_mb);
+                                let _ = storage_bg.enforce_cache_limit_mb(restored.cache_size_limit_mb);
+                                st.set_cache_usage_text(
+                                    format_cache_usage_label(&storage_bg, restored.cache_size_limit_mb).into(),
+                                );
                                 dl_bg.set_max_concurrent(restored.max_concurrent_downloads.clamp(1, 6) as usize);
                                 let addons = build_addon_items(&storage_bg);
                                 st.set_addon_list(ModelRc::new(VecModel::from(addons)));
@@ -5563,6 +5717,55 @@ fn main() -> Result<(), Box<dyn Error>> {
                 },
                 _ => {}
             }
+        });
+    }
+
+    // Clear Non-Library Temporary Cache (keeps Library & Currently Watching artwork intact)
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_clear_non_library_cache(move || {
+            let ui_w = ui_weak.clone();
+            let st_bg = storage_c.clone();
+            rt_c.spawn_blocking(move || {
+                let limit_mb = st_bg
+                    .get_settings()
+                    .map(|s| s.cache_size_limit_mb)
+                    .unwrap_or(500);
+                let res = st_bg.clear_non_library_cache();
+                let usage_lbl = format_cache_usage_label(&st_bg, limit_mb);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        let st = ui.global::<AppState>();
+                        st.set_cache_usage_text(usage_lbl.into());
+                        match res {
+                            Ok((count, freed)) => {
+                                st.set_status_banner(
+                                    format!(
+                                        "Cleared {count} cached file(s) ({}) — Library posters preserved",
+                                        format_bytes(freed)
+                                    )
+                                    .into(),
+                                );
+                            }
+                            Err(e) => {
+                                st.set_status_banner(format!("Cache clear warning: {e}").into());
+                            }
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    // Refresh TMDB-First Discovery Catalogs (Movies, TV Shows, Anime, Docs & Home)
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_refresh_tmdb_catalogs(move || {
+            refresh_tmdb_catalogs_async(ui_weak.clone(), storage_c.clone(), rt_c.clone());
         });
     }
 
@@ -6901,6 +7104,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             let max_concurrent_downloads = state.get_max_concurrent_downloads().clamp(1, 6);
             let smart_autoplay_best_stream = state.get_smart_autoplay_best_stream();
             let preferred_stream_quality = state.get_preferred_stream_quality().to_string();
+            let pref_content_language = state.get_pref_content_language().to_string();
+            let pref_favorite_genres = state.get_pref_favorite_genres().to_string();
+            let pref_discovery_sort = state.get_pref_discovery_sort().to_string();
+            let cache_size_limit_mb = state.get_cache_size_limit_mb();
             dl_c.set_max_concurrent(max_concurrent_downloads as usize);
             let start_at_startup = state.get_start_at_startup();
             let start_minimized = state.get_start_minimized();
@@ -7002,7 +7209,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                     max_concurrent_downloads,
                     smart_autoplay_best_stream,
                     preferred_stream_quality,
+                    pref_content_language,
+                    pref_favorite_genres,
+                    pref_discovery_sort,
+                    cache_size_limit_mb,
                 };
+                let _ = storage_bg.enforce_cache_limit_mb(cache_size_limit_mb);
 
                 let startup_changed = start_at_startup != existing.start_at_startup
                     || start_minimized != existing.start_minimized;
@@ -14573,6 +14785,265 @@ fn clean_local_video_title(path: &Path) -> String {
         (Some(s), Some(e)) => format!("{} S{:02}E{:02}", parsed.title, s, e),
         _ => parsed.title,
     }
+}
+
+fn format_cache_usage_label(storage: &Storage, limit_mb: i32) -> String {
+    let (_, bytes) = storage.non_library_cache_stats();
+    let used = format_bytes(bytes);
+    if limit_mb <= 0 {
+        format!("{used} / Unlimited")
+    } else if limit_mb >= 1024 {
+        format!("{used} / {} GB", limit_mb / 1024)
+    } else {
+        format!("{used} / {limit_mb} MB")
+    }
+}
+
+fn refresh_tmdb_catalogs_async(
+    ui_weak: Weak<AppWindow>,
+    storage: Storage,
+    rt: Arc<tokio::runtime::Runtime>,
+) {
+    let (sort_mode, genre_override, lang_pref, fav_genre, tmdb_key, cache_limit_mb) =
+        if let Some(ui) = ui_weak.upgrade() {
+            let st = ui.global::<AppState>();
+            let mut key = st.get_tmdb_api_key().to_string();
+            if key.trim().is_empty() {
+                key = storage
+                    .get_settings()
+                    .map(|s| s.tmdb_api_key)
+                    .unwrap_or_default();
+            }
+            (
+                st.get_catalog_sort_mode().to_string(),
+                st.get_selected_genre_filter().to_string(),
+                st.get_pref_content_language().to_string(),
+                st.get_pref_favorite_genres().to_string(),
+                key,
+                st.get_cache_size_limit_mb(),
+            )
+        } else {
+            let s = storage.get_settings().unwrap_or_default();
+            (
+                s.pref_discovery_sort.clone(),
+                "All Genres".to_string(),
+                s.pref_content_language,
+                s.pref_favorite_genres,
+                s.tmdb_api_key,
+                s.cache_size_limit_mb,
+            )
+        };
+
+    if tmdb_key.trim().is_empty() {
+        return;
+    }
+
+    let effective_genre = if !genre_override.is_empty() && genre_override != "All Genres" {
+        genre_override
+    } else {
+        fav_genre
+    };
+
+    rt.spawn(async move {
+        let (movies_res, shows_res, anime_res, docs_res) = tokio::join!(
+            tmdb::discover_catalog_with_prefs(&tmdb_key, "movie", &sort_mode, &effective_genre, &lang_pref, 1),
+            tmdb::discover_catalog_with_prefs(&tmdb_key, "tv", &sort_mode, &effective_genre, &lang_pref, 1),
+            tmdb::discover_catalog_with_prefs(&tmdb_key, "anime", &sort_mode, &effective_genre, "Japanese", 1),
+            tmdb::discover_catalog_with_prefs(&tmdb_key, "documentary", &sort_mode, "", &lang_pref, 1),
+        );
+
+        let movies = movies_res.unwrap_or_default();
+        let shows = shows_res.unwrap_or_default();
+        let anime = anime_res.unwrap_or_default();
+        let docs = docs_res.unwrap_or_default();
+
+        // Update shared DiscoverCatalogCache so search/filters stay in sync
+        {
+            let lock = DISCOVER_CACHE.get_or_init(|| Mutex::new(DiscoverCatalogCache::default()));
+            let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if !movies.is_empty() {
+                g.movies = movies.clone();
+            }
+            if !shows.is_empty() {
+                g.shows = shows.clone();
+            }
+            if !anime.is_empty() {
+                g.anime = anime.clone();
+            }
+        }
+
+        // Cache posters concurrently (bounded semaphore) & hero backdrop for top title
+        let posters_dir = storage.posters_dir();
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap_or_default();
+
+        let hero_item = movies.first().or_else(|| shows.first()).cloned();
+        let hero_backdrop_local = if let Some(ref h) = hero_item {
+            match h.backdrop_path.as_deref() {
+                Some(bp) => tmdb::cache_tmdb_image(&client, &posters_dir, "w780", bp).await,
+                None => None,
+            }
+        } else {
+            None
+        };
+
+        let mut all_paths: Vec<String> = Vec::new();
+        for item in movies
+            .iter()
+            .chain(shows.iter())
+            .chain(anime.iter())
+            .chain(docs.iter())
+        {
+            if let Some(ref p) = item.poster_path {
+                all_paths.push(p.clone());
+            }
+        }
+        all_paths.sort();
+        all_paths.dedup();
+
+        let sem = Arc::new(tokio::sync::Semaphore::new(6));
+        let mut futs = Vec::new();
+        for p in all_paths {
+            let c = client.clone();
+            let dir = posters_dir.clone();
+            let s = sem.clone();
+            futs.push(tokio::spawn(async move {
+                let _p = s.acquire().await;
+                let _ = tmdb::cache_tmdb_image(&c, &dir, "w342", &p).await;
+            }));
+        }
+        for f in futs {
+            let _ = f.await;
+        }
+
+        let _ = storage.enforce_cache_limit_mb(cache_limit_mb);
+        let usage_lbl = format_cache_usage_label(&storage, cache_limit_mb);
+
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let st = ui.global::<AppState>();
+                let watched_progs: HashSet<String> = storage
+                    .list_torrent_progress()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|p| p.watched)
+                    .map(|p| p.key)
+                    .collect();
+                let unwatched_only = st.get_unwatched_only();
+
+                let to_cards = |list: &[tmdb::TmdbSearchResult], force_anime: bool| -> Vec<MediaCardData> {
+                    list.iter()
+                        .filter_map(|item| {
+                            let is_tv = item.media_type == "tv";
+                            let pkey = format!("{}:{}", if is_tv { "tv" } else { "movie" }, item.tmdb_id);
+                            let is_watched = watched_progs.contains(&pkey);
+                            if unwatched_only && is_watched {
+                                return None;
+                            }
+                            let card = tmdb_search_result_to_card(
+                                item,
+                                &posters_dir,
+                                &watched_progs,
+                                force_anime,
+                            );
+                            Some(card)
+                        })
+                        .collect()
+                };
+
+                let movie_cards = to_cards(&movies, false);
+                let show_cards = to_cards(&shows, false);
+                let anime_cards = to_cards(&anime, true);
+                let doc_cards = to_cards(&docs, false);
+
+                // Populate TMDB-first category tabs
+                if !movie_cards.is_empty() {
+                    st.set_movies_list(ModelRc::new(VecModel::from(movie_cards.clone())));
+                }
+                if !show_cards.is_empty() {
+                    st.set_shows_list(ModelRc::new(VecModel::from(show_cards.clone())));
+                }
+                if !anime_cards.is_empty() {
+                    st.set_anime_list(ModelRc::new(VecModel::from(anime_cards.clone())));
+                }
+                if !doc_cards.is_empty() {
+                    st.set_others_list(ModelRc::new(VecModel::from(doc_cards)));
+                }
+
+                // Populate Home Dashboard fresh from TMDB
+                let mut trending_mix: Vec<MediaCardData> = Vec::new();
+                for i in 0..10 {
+                    if let Some(m) = movie_cards.get(i) {
+                        trending_mix.push(m.clone());
+                    }
+                    if let Some(s) = show_cards.get(i) {
+                        trending_mix.push(s.clone());
+                    }
+                }
+                if !trending_mix.is_empty() {
+                    st.set_recent_items(ModelRc::new(VecModel::from(trending_mix)));
+                }
+                let mut top_rated: Vec<MediaCardData> = movie_cards
+                    .iter()
+                    .chain(show_cards.iter())
+                    .cloned()
+                    .collect();
+                top_rated.sort_by(|a, b| {
+                    let ra = a.rating.parse::<f32>().unwrap_or(0.0);
+                    let rb = b.rating.parse::<f32>().unwrap_or(0.0);
+                    rb.partial_cmp(&ra).unwrap_or(std::cmp::Ordering::Equal)
+                });
+                top_rated.truncate(16);
+                if !top_rated.is_empty() {
+                    st.set_top_rated_items(ModelRc::new(VecModel::from(top_rated)));
+                }
+                if !anime_cards.is_empty() {
+                    st.set_anime_spotlight_items(ModelRc::new(VecModel::from(
+                        anime_cards.into_iter().take(16).collect::<Vec<_>>(),
+                    )));
+                }
+
+                // Populate Home Hero spotlight from top TMDB item
+                if let Some(h) = hero_item {
+                    let is_tv = h.media_type == "tv";
+                    let year = h
+                        .release_date
+                        .as_deref()
+                        .or(h.first_air_date.as_deref())
+                        .and_then(|d| d.get(..4))
+                        .unwrap_or("");
+                    let rating = h
+                        .vote_average
+                        .filter(|r| *r > 0.0)
+                        .map(|r| format!("★ {r:.1}"))
+                        .unwrap_or_default();
+                    let meta = format!(
+                        "{}  ·  {}  ·  {}",
+                        if is_tv { "SERIES" } else { "MOVIE" },
+                        year,
+                        rating
+                    );
+                    let (backdrop, has_backdrop) = load_image(hero_backdrop_local.as_deref());
+                    st.set_hero(HeroData {
+                        visible: true,
+                        id: format!("torrent:{}:{}", if is_tv { "tv" } else { "movie" }, h.tmdb_id).into(),
+                        kind: if is_tv { "torrent_series" } else { "torrent_movie" }.into(),
+                        primary_media_id: SharedString::default(),
+                        title: h.title.into(),
+                        meta_line: meta.into(),
+                        overview: h.overview.into(),
+                        category_badge: format!("TMDB · {}", sort_mode.to_uppercase()).into(),
+                        backdrop,
+                        has_backdrop,
+                    });
+                }
+
+                st.set_cache_usage_text(usage_lbl.into());
+            }
+        });
+    });
 }
 
 fn lang_match_token(lang: &str) -> &'static str {

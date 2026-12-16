@@ -1,4 +1,4 @@
-use crate::models::{
+﻿use crate::models::{
     AppSettings, CustomPlaylist, MediaItem, ServerConfig, TmdbMetadata, TorrentAddon,
     TorrentLibraryEntry, TorrentProgress, TorrentSettings, WatchHistoryEntry,
 };
@@ -359,6 +359,183 @@ impl Storage {
         }
         write_txn.commit()?;
         Ok(removed)
+    }
+
+    fn protected_library_cache_names(&self) -> std::collections::HashSet<String> {
+        let mut protected = std::collections::HashSet::new();
+        let sanitize = |size: &str, tmdb_path: &str| -> String {
+            let trimmed = tmdb_path.trim().trim_start_matches('/');
+            let safe: String = trimmed
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            format!("tmdb_{size}_{safe}")
+        };
+        if let Ok(entries) = self.list_torrent_library() {
+            for e in entries {
+                if let Some(ref p) = e.poster_path {
+                    protected.insert(sanitize("w342", p));
+                }
+                if let Some(ref b) = e.backdrop_path {
+                    protected.insert(sanitize("w780", b));
+                }
+            }
+        }
+        let watchlist = self.list_watchlist().unwrap_or_default();
+        let watched = self.list_watched().unwrap_or_default();
+        if let Ok(all_tmdb) = self.list_tmdb() {
+            for meta in all_tmdb {
+                let in_lib = watchlist.contains(&meta.key)
+                    || watched.contains(&format!("cw:{}", meta.key));
+                if in_lib {
+                    if let Some(ref p) = meta.poster_local_path {
+                        if let Some(name) = std::path::Path::new(p).file_name().and_then(|n| n.to_str()) {
+                            protected.insert(name.to_string());
+                        }
+                    }
+                    if let Some(ref b) = meta.backdrop_local_path {
+                        if let Some(name) = std::path::Path::new(b).file_name().and_then(|n| n.to_str()) {
+                            protected.insert(name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        protected
+    }
+
+    /// Count & size of non-Library cached files (temporary posters/stills + torrent cache).
+    pub fn non_library_cache_stats(&self) -> (usize, u64) {
+        let protected = self.protected_library_cache_names();
+        let mut count = 0usize;
+        let mut bytes = 0u64;
+        if let Ok(entries) = std::fs::read_dir(self.posters_dir()) {
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if protected.contains(&name) {
+                    continue;
+                }
+                if let Ok(md) = e.metadata() {
+                    if md.is_file() {
+                        count += 1;
+                        bytes += md.len();
+                    }
+                }
+            }
+        }
+        let torrent_cache = crate::torrent_engine::TorrentEngine::default_cache_dir();
+        if torrent_cache.exists() {
+            let mut stack = vec![torrent_cache];
+            while let Some(dir) = stack.pop() {
+                if let Ok(rd) = std::fs::read_dir(&dir) {
+                    for e in rd.flatten() {
+                        let p = e.path();
+                        if p.is_dir() {
+                            stack.push(p);
+                        } else if let Ok(md) = e.metadata() {
+                            count += 1;
+                            bytes += md.len();
+                        }
+                    }
+                }
+            }
+        }
+        (count, bytes)
+    }
+
+    /// Clear non-Library poster/still cache + torrent temp cache while keeping all Library artwork intact.
+    pub fn clear_non_library_cache(&self) -> Result<(usize, u64)> {
+        let protected = self.protected_library_cache_names();
+        let mut removed = 0usize;
+        let mut freed_bytes = 0u64;
+        if let Ok(entries) = std::fs::read_dir(self.posters_dir()) {
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if protected.contains(&name) {
+                    continue;
+                }
+                let p = e.path();
+                if p.is_file() {
+                    let len = e.metadata().map(|m| m.len()).unwrap_or(0);
+                    if std::fs::remove_file(&p).is_ok() {
+                        removed += 1;
+                        freed_bytes += len;
+                    }
+                }
+            }
+        }
+        let torrent_cache = crate::torrent_engine::TorrentEngine::default_cache_dir();
+        if torrent_cache.exists() {
+            let mut stack = vec![torrent_cache];
+            while let Some(dir) = stack.pop() {
+                if let Ok(rd) = std::fs::read_dir(&dir) {
+                    for e in rd.flatten() {
+                        let p = e.path();
+                        if p.is_dir() {
+                            stack.push(p);
+                        } else {
+                            let len = e.metadata().map(|m| m.len()).unwrap_or(0);
+                            if std::fs::remove_file(&p).is_ok() {
+                                removed += 1;
+                                freed_bytes += len;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok((removed, freed_bytes))
+    }
+
+    /// Evict oldest non-Library cached files when cache exceeds `limit_mb` (0 = unlimited).
+    pub fn enforce_cache_limit_mb(&self, limit_mb: i32) -> Result<usize> {
+        if limit_mb <= 0 {
+            return Ok(0);
+        }
+        let max_bytes = (limit_mb as u64) * 1024 * 1024;
+        let protected = self.protected_library_cache_names();
+        let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+        let mut total_bytes = 0u64;
+
+        if let Ok(entries) = std::fs::read_dir(self.posters_dir()) {
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if protected.contains(&name) {
+                    continue;
+                }
+                if let Ok(md) = e.metadata() {
+                    if md.is_file() {
+                        let mtime = md.modified().unwrap_or(std::time::UNIX_EPOCH);
+                        let len = md.len();
+                        total_bytes += len;
+                        files.push((mtime, len, e.path()));
+                    }
+                }
+            }
+        }
+
+        if total_bytes <= max_bytes {
+            return Ok(0);
+        }
+
+        files.sort_by_key(|(t, _, _)| *t);
+        let mut evicted = 0usize;
+        for (_, len, path) in files {
+            if total_bytes <= max_bytes {
+                break;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                total_bytes = total_bytes.saturating_sub(len);
+                evicted += 1;
+            }
+        }
+        Ok(evicted)
     }
 
     fn read_keys(
