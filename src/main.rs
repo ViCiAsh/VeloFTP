@@ -7871,6 +7871,10 @@ fn launch_torrent_stream(
         ui_weak,
         storage,
         bp,
+        rt,
+        engine,
+        active_hash,
+        new_hash,
         proxy_port,
         media_url,
         title,
@@ -7887,6 +7891,10 @@ fn start_torrent_builtin_playback(
     ui_weak: &Weak<AppWindow>,
     storage: &Storage,
     bp: &BuiltinPlayer,
+    rt: &Arc<tokio::runtime::Runtime>,
+    engine: &Arc<crate::torrent_engine::TorrentEngine>,
+    active_hash: &Arc<Mutex<Option<String>>>,
+    info_hash: Option<String>,
     proxy_port: u16,
     stream_url: String,
     display_title: String,
@@ -7913,7 +7921,7 @@ fn start_torrent_builtin_playback(
     pstate.open = true;
     pstate.media_id = SharedString::default();
     pstate.title = display_title.clone().into();
-    pstate.subtitle = subtitle_label.into();
+    pstate.subtitle = subtitle_label.clone().into();
     pstate.tech_badge = tech_badge.into();
     pstate.frame = Image::default();
     pstate.paused = false;
@@ -7962,6 +7970,54 @@ fn start_torrent_builtin_playback(
         proxy_port,
     );
     bp.open(stream_url, display_title, None, resume_pos, 0, cbs);
+
+    // Spawn live torrent peer/speed/buffer telemetry poller for the player HUD
+    if is_p2p {
+        if let Some(hash) = info_hash {
+            let ui_w = ui_weak.clone();
+            let eng = engine.clone();
+            let act_hash = active_hash.clone();
+            let base_sub = subtitle_label;
+            rt.spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    let still_active = act_hash
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_deref()
+                        == Some(hash.as_str());
+                    if !still_active {
+                        break;
+                    }
+                    if let Some(stats) = eng.get_stats(&hash).await {
+                        let mb_s = stats.download_mbps / 8.0;
+                        let live_sub = format!(
+                            "{}  ·  {} peers  ·  {:.1} MB/s  ·  {:.0}%",
+                            base_sub, stats.peers_live, mb_s, stats.progress_pct
+                        );
+                        let live_buf = format!(
+                            "Buffering torrent  ·  {} peers  ·  {:.1} MB/s ({:.0}%)",
+                            stats.peers_live, mb_s, stats.progress_pct
+                        );
+                        let ui_c = ui_w.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_c.upgrade() {
+                                let mut p = ui.global::<AppState>().get_player();
+                                if !p.open {
+                                    return;
+                                }
+                                p.subtitle = live_sub.into();
+                                if p.duration_secs <= 0.0 {
+                                    p.status_text = live_buf.into();
+                                }
+                                ui.global::<AppState>().set_player(p);
+                            }
+                        });
+                    }
+                }
+            });
+        }
+    }
 }
 
 fn fetch_torrent_trending_async(
