@@ -467,3 +467,172 @@ fn urlencoding_simple(s: &str) -> String {
     }
     out
 }
+
+// T08: Paginated TMDB Search for Torrents
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct TmdbSearchResult {
+    pub tmdb_id: u64,
+    pub media_type: String, // "movie" or "tv"
+    pub title: String,
+    pub overview: String,
+    pub release_date: Option<String>,
+    pub first_air_date: Option<String>,
+    pub vote_average: Option<f32>,
+    pub poster_path: Option<String>,
+    pub backdrop_path: Option<String>,
+    pub original_language: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct TmdbSearchPage {
+    pub results: Vec<TmdbSearchResult>,
+    pub page: u32,
+    pub total_pages: u32,
+    pub total_results: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TmdbSearchType {
+    All,
+    Movies,
+    Series,
+}
+
+impl TmdbSearchType {
+    pub fn as_str(&self) -> &str {
+        match self {
+            TmdbSearchType::All => "multi",
+            TmdbSearchType::Movies => "movie",
+            TmdbSearchType::Series => "tv",
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub async fn search_tmdb_paginated(
+    api_key: &str,
+    query: &str,
+    search_type: TmdbSearchType,
+    page: u32,
+) -> Result<TmdbSearchPage> {
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return Err(anyhow::anyhow!("TMDB API key not configured"));
+    }
+
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()?;
+
+    let media_type = search_type.as_str();
+    let url = format!(
+        "{TMDB_API_BASE}/search/{media_type}?query={}&page={}&include_adult=false",
+        urlencoding_simple(query.trim()),
+        page
+    );
+
+    let resp = send_tmdb_get(&client, &url, api_key).await?;
+    if !resp.status().is_success() {
+        return Err(anyhow::anyhow!("TMDB search HTTP {}", resp.status()));
+    }
+
+    #[derive(Deserialize)]
+    struct SearchRespPage {
+        page: u32,
+        total_pages: u32,
+        total_results: u32,
+        results: Vec<SearchHit>,
+    }
+
+    let search: SearchRespPage = resp.json().await?;
+
+    let results = search
+        .results
+        .into_iter()
+        .filter(|hit| {
+            if search_type == TmdbSearchType::Movies && hit.title.is_none() {
+                return false;
+            }
+            if search_type == TmdbSearchType::Series && hit.name.is_none() {
+                return false;
+            }
+            true
+        })
+        .map(|hit| {
+            let (media_type_str, title) = if hit.title.is_some() {
+                ("movie".to_string(), hit.title.unwrap_or_default())
+            } else {
+                ("tv".to_string(), hit.name.unwrap_or_default())
+            };
+
+            TmdbSearchResult {
+                tmdb_id: hit.id,
+                media_type: media_type_str,
+                title,
+                overview: hit.overview,
+                release_date: hit.release_date,
+                first_air_date: hit.first_air_date,
+                vote_average: hit.vote_average,
+                poster_path: hit.poster_path,
+                backdrop_path: hit.backdrop_path,
+                original_language: hit.original_language,
+            }
+        })
+        .collect();
+
+    Ok(TmdbSearchPage {
+        results,
+        page: search.page,
+        total_pages: search.total_pages,
+        total_results: search.total_results,
+    })
+}
+
+#[cfg(test)]
+mod torrent_search_tests {
+    use super::*;
+
+    #[test]
+    fn test_search_type_as_str() {
+        assert_eq!(TmdbSearchType::All.as_str(), "multi");
+        assert_eq!(TmdbSearchType::Movies.as_str(), "movie");
+        assert_eq!(TmdbSearchType::Series.as_str(), "tv");
+    }
+
+    #[test]
+    fn test_tmdb_search_result_creation() {
+        let result = TmdbSearchResult {
+            tmdb_id: 12345,
+            media_type: "movie".to_string(),
+            title: "Test Movie".to_string(),
+            overview: "Test overview".to_string(),
+            release_date: Some("2023-01-01".to_string()),
+            first_air_date: None,
+            vote_average: Some(8.5),
+            poster_path: Some("/poster.jpg".to_string()),
+            backdrop_path: Some("/backdrop.jpg".to_string()),
+            original_language: Some("en".to_string()),
+        };
+
+        assert_eq!(result.tmdb_id, 12345);
+        assert_eq!(result.media_type, "movie");
+        assert_eq!(result.title, "Test Movie");
+    }
+
+    #[test]
+    fn test_tmdb_search_page_creation() {
+        let page = TmdbSearchPage {
+            results: vec![],
+            page: 1,
+            total_pages: 10,
+            total_results: 200,
+        };
+
+        assert_eq!(page.page, 1);
+        assert_eq!(page.total_pages, 10);
+        assert_eq!(page.total_results, 200);
+    }
+}
