@@ -601,6 +601,9 @@ export global AppState {
     in-out property <bool> hw-accel: true;
     in-out property <int> auto-sync-hours: 0;
     in-out property <int> download-speed-limit: 0;
+    in-out property <int> max-concurrent-downloads: 2;
+    in-out property <bool> smart-autoplay-best-stream: false;
+    in-out property <string> preferred-stream-quality: "1080p";
     in-out property <bool> start-at-startup: false;
     in-out property <bool> start-minimized: false;
     in-out property <bool> close-to-tray: false;
@@ -755,6 +758,7 @@ export global Actions {
 
     // Downloads & Servers & Live Browser
     callback download-media(string);
+    callback add-local-folder();
     callback pause-download(string);
     callback resume-download(string);
     callback cancel-download(string);

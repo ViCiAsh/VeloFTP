@@ -192,6 +192,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_hw_accel(settings.hw_accel);
         state.set_auto_sync_hours(settings.auto_sync_hours);
         state.set_download_speed_limit(settings.download_speed_limit_mbps);
+        state.set_max_concurrent_downloads(settings.max_concurrent_downloads.clamp(1, 6));
+        state.set_smart_autoplay_best_stream(settings.smart_autoplay_best_stream);
+        state.set_preferred_stream_quality(settings.preferred_stream_quality.clone().into());
+        download_mgr.set_max_concurrent(settings.max_concurrent_downloads.clamp(1, 6) as usize);
         state.set_start_at_startup(settings.start_at_startup);
         state.set_start_minimized(settings.start_minimized);
         state.set_close_to_tray(settings.close_to_tray);
@@ -2867,7 +2871,40 @@ fn main() -> Result<(), Box<dyn Error>> {
                         st.set_stream_picker_loading(false);
                         st.set_stream_picker_imdb_id(imdb_id_str.into());
                         st.set_stream_picker_plugins(ModelRc::new(VecModel::from(plugin_names)));
+                        let auto_best = if SMART_AUTOPLAY_PENDING.swap(false, Ordering::SeqCst) {
+                            let pref_q = st.get_preferred_stream_quality().to_string().to_lowercase();
+                            let last_src = st.get_last_used_source().to_string().to_lowercase();
+                            items
+                                .iter()
+                                .filter(|it| it.supported)
+                                .max_by_key(|it| {
+                                    let q_low = it.quality.to_lowercase();
+                                    let q_match = if pref_q == "any" {
+                                        1
+                                    } else if q_low.contains(&pref_q)
+                                        || (pref_q == "4k" && (q_low.contains("2160") || q_low.contains("4k")))
+                                    {
+                                        4
+                                    } else {
+                                        0
+                                    };
+                                    let p_match = if !last_src.is_empty()
+                                        && last_src.contains(&it.addon_name.to_lowercase())
+                                    {
+                                        2
+                                    } else {
+                                        0
+                                    };
+                                    q_match + p_match
+                                })
+                                .map(|it| it.stream_index)
+                        } else {
+                            None
+                        };
                         st.set_stream_picker_streams(ModelRc::new(VecModel::from(items)));
+                        if let Some(best_idx) = auto_best {
+                            ui.global::<Actions>().invoke_select_stream(best_idx, false);
+                        }
                     }
                 });
             });
@@ -3648,6 +3685,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
             // Resume Torrent item from Continue Watching shelf -> directly open episode/movie Stream Picker
             if let Some(rest) = id.strip_prefix("torrent-cw:") {
+                if ui.global::<AppState>().get_smart_autoplay_best_stream() {
+                    SMART_AUTOPLAY_PENDING.store(true, Ordering::SeqCst);
+                }
                 let parts: Vec<&str> = rest.split(':').collect();
                 if parts.len() >= 2 {
                     if let Ok(tmdb_id) = parts[1].parse::<u64>() {
@@ -5367,6 +5407,61 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     // =========================================================
+    // LOCAL FOLDER SOURCE
+    // =========================================================
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let health_c = server_health.clone();
+        let rt_c = rt.clone();
+        actions.on_add_local_folder(move || {
+            let ui_w = ui_weak.clone();
+            let st_bg = storage_c.clone();
+            let health_bg = health_c.clone();
+            let rt_inner = rt_c.clone();
+            rt_c.spawn_blocking(move || {
+                let Some(folder) = rfd::FileDialog::new()
+                    .set_title("Select Local Media Folder")
+                    .pick_folder()
+                else {
+                    return;
+                };
+                let folder_path = folder.to_string_lossy().to_string();
+                let folder_name = folder
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| "Local Media".to_string());
+                let server_id = format!("local-{}", now_unix_ts());
+                let cfg = ServerConfig {
+                    id: server_id.clone(),
+                    name: folder_name.clone(),
+                    kind: ServerKind::LocalFolder,
+                    host_or_url: folder_path,
+                    port: None,
+                    username: None,
+                    password: None,
+                    root_path: "/".to_string(),
+                    exclude_folders: String::new(),
+                    enabled: true,
+                    last_indexed_ts: None,
+                    item_count: 0,
+                };
+                let _ = st_bg.upsert_server(&cfg);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        ui.global::<AppState>().set_status_banner(
+                            format!("Added local folder '{folder_name}' — indexing...").into(),
+                        );
+                        refresh_ui_models_async(ui_w.clone(), st_bg, health_bg, rt_inner);
+                        ui.global::<Actions>().invoke_index_server(server_id.into());
+                    }
+                });
+            });
+        });
+    }
+
+    // =========================================================
     // RESUMABLE DOWNLOADS & OPEN FOLDER
     // =========================================================
     {
@@ -6643,6 +6738,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             let audio_preset = state.get_player().audio_preset.to_string();
             let auto_sync_hours = state.get_auto_sync_hours();
             let download_speed_limit_mbps = state.get_download_speed_limit();
+            let max_concurrent_downloads = state.get_max_concurrent_downloads().clamp(1, 6);
+            let smart_autoplay_best_stream = state.get_smart_autoplay_best_stream();
+            let preferred_stream_quality = state.get_preferred_stream_quality().to_string();
+            dl_c.set_max_concurrent(max_concurrent_downloads as usize);
             let start_at_startup = state.get_start_at_startup();
             let start_minimized = state.get_start_minimized();
             let close_to_tray = state.get_close_to_tray();
@@ -6740,6 +6839,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     trakt_auto_sync_startup,
                     library_statuses: existing.library_statuses,
                     user_ratings: existing.user_ratings,
+                    max_concurrent_downloads,
+                    smart_autoplay_best_stream,
+                    preferred_stream_quality,
                 };
 
                 let startup_changed = start_at_startup != existing.start_at_startup
@@ -9800,6 +9902,7 @@ fn get_active_torrent_progress_key() -> Option<String> {
 static DETAIL_OPEN_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static POSTER_DECODE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static UP_NEXT_CANCELLED: AtomicBool = AtomicBool::new(false);
+static SMART_AUTOPLAY_PENDING: AtomicBool = AtomicBool::new(false);
 static SLEEP_END_OF_EP: AtomicBool = AtomicBool::new(false);
 
 struct UiFilterParams {

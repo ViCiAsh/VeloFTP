@@ -1,5 +1,6 @@
 pub mod ftp;
 pub mod http_index;
+pub mod local;
 
 use crate::models::{ServerConfig, ServerKind};
 use anyhow::Result;
@@ -23,5 +24,6 @@ pub fn create_source(config: &ServerConfig) -> Result<Box<dyn MediaSource>> {
     match config.kind {
         ServerKind::Ftp => Ok(Box::new(ftp::FtpSource::new(config.clone()))),
         ServerKind::HttpIndex => Ok(Box::new(http_index::HttpIndexSource::new(config.clone())?)),
+        ServerKind::LocalFolder => Ok(Box::new(local::LocalFolderSource::new(config.clone())?)),
     }
 }

@@ -42,7 +42,7 @@ pub struct DownloadTask {
 pub struct DownloadManager {
     tasks: Arc<Mutex<HashMap<String, DownloadTask>>>,
     order: Arc<Mutex<Vec<String>>>,
-    semaphore: Arc<Semaphore>,
+    semaphore: Arc<Mutex<Arc<Semaphore>>>,
     speed_limit_mbps: Arc<AtomicU64>,
 }
 
@@ -57,13 +57,20 @@ impl DownloadManager {
         Self {
             tasks: Arc::new(Mutex::new(HashMap::new())),
             order: Arc::new(Mutex::new(Vec::new())),
-            semaphore: Arc::new(Semaphore::new(2)), // Max 2 concurrent downloads
+            semaphore: Arc::new(Mutex::new(Arc::new(Semaphore::new(2)))), // Max 2 concurrent downloads
             speed_limit_mbps: Arc::new(AtomicU64::new(0)), // 0 = Unlimited
         }
     }
 
     pub fn set_speed_limit_mbps(&self, mbps: u64) {
         self.speed_limit_mbps.store(mbps, Ordering::Relaxed);
+    }
+
+    pub fn set_max_concurrent(&self, limit: usize) {
+        let clamped = limit.clamp(1, 8);
+        if let Ok(mut guard) = self.semaphore.lock() {
+            *guard = Arc::new(Semaphore::new(clamped));
+        }
     }
 
     pub fn list_tasks(&self) -> Vec<DownloadTask> {
@@ -317,7 +324,7 @@ impl DownloadManager {
         cb: Arc<dyn Fn() + Send + Sync>,
     ) {
         let tasks_map = self.tasks.clone();
-        let sem = self.semaphore.clone();
+        let sem = self.semaphore.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let limit_ref = self.speed_limit_mbps.clone();
 
         tokio::spawn(async move {
@@ -545,6 +552,18 @@ where
             }
             file.flush().await?;
             on_progress(downloaded, total, 0);
+        }
+        ServerKind::LocalFolder => {
+            let base = PathBuf::from(server.host_or_url.trim());
+            let trimmed = item.remote_path.trim().trim_start_matches(['/', '\\']);
+            let cand = Path::new(trimmed);
+            let src = if cand.is_absolute() {
+                cand.to_path_buf()
+            } else {
+                base.join(trimmed)
+            };
+            let copied = tokio::fs::copy(&src, dest).await?;
+            on_progress(copied, copied, 0);
         }
         ServerKind::Ftp => {
             let ftp_src = FtpSource::new(server.clone());

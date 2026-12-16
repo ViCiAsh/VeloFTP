@@ -627,6 +627,15 @@ export component DetailModal inherits Rectangle {
                         btn-height: 30px;
                         clicked => { Actions.select-season(s); }
                     }
+
+                    AppButton {
+                        label: "Download Season";
+                        icon: @image-url("../assets/icons/download.svg");
+                        has-icon: true;
+                        variant: "secondary";
+                        btn-height: 30px;
+                        clicked => { Actions.download-season(); }
+                    }
                 }
 
                 // Mark as Watched Section (Mark All Episodes | Mark Episode Range)

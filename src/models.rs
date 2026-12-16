@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 pub enum ServerKind {
     Ftp,
     HttpIndex,
+    LocalFolder,
 }
 
 impl ServerKind {
@@ -11,6 +12,7 @@ impl ServerKind {
         match self {
             ServerKind::Ftp => "FTP",
             ServerKind::HttpIndex => "HTTP Index",
+            ServerKind::LocalFolder => "Local Folder",
         }
     }
 }
@@ -217,6 +219,12 @@ pub struct AppSettings {
     pub library_statuses: std::collections::HashMap<String, String>,
     #[serde(default)]
     pub user_ratings: std::collections::HashMap<String, u8>,
+    #[serde(default = "default_max_concurrent_downloads")]
+    pub max_concurrent_downloads: i32,
+    #[serde(default)]
+    pub smart_autoplay_best_stream: bool,
+    #[serde(default = "default_preferred_stream_quality")]
+    pub preferred_stream_quality: String,
 }
 
 impl Default for AppSettings {
@@ -274,8 +282,19 @@ impl Default for AppSettings {
             trakt_auto_sync_startup: true,
             library_statuses: std::collections::HashMap::new(),
             user_ratings: std::collections::HashMap::new(),
+            max_concurrent_downloads: 2,
+            smart_autoplay_best_stream: false,
+            preferred_stream_quality: "1080p".to_string(),
         }
     }
+}
+
+fn default_max_concurrent_downloads() -> i32 {
+    2
+}
+
+fn default_preferred_stream_quality() -> String {
+    "1080p".to_string()
 }
 
 fn default_trakt_scrobble_enabled() -> bool {

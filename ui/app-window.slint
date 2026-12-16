@@ -1859,6 +1859,7 @@ export component AppWindow inherits Window {
                                 horizontal-stretch: 1;
                             }
 
+                            AppButton { label: "+ Add Local Folder"; variant: "primary"; btn-height: 34px; clicked => { Actions.add-local-folder(); } }
                             AppButton { label: "Import JSON"; variant: "secondary"; btn-height: 34px; clicked => { Actions.import-servers(); } }
                             if AppState.servers-list.length > 0 : AppButton { label: "Export JSON"; variant: "secondary"; btn-height: 34px; clicked => { Actions.export-servers(); } }
                             if AppState.servers-list.length > 0 : AppButton { label: "Ping All"; variant: "secondary"; btn-height: 34px; clicked => { Actions.ping-all-servers(); } }
@@ -3831,6 +3832,36 @@ export component AppWindow inherits Window {
                                 }
                             }
 
+                            HorizontalLayout {
+                                spacing: 12px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    Text { text: "Smart Auto-Play Best Stream (Continue Watching)"; color: Theme.text-primary; font-size: 13px; font-weight: 600; }
+                                    Text { text: "Automatically plays the best stream matching your preferred quality & last-used plugin when resuming from Continue Watching"; color: Theme.text-muted; font-size: 11.5px; }
+                                }
+                                StyledToggle {
+                                    checked <=> AppState.smart-autoplay-best-stream;
+                                    toggled => { Actions.save-all-settings(); }
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: 6px;
+                                Text { text: "Preferred Stream Quality"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
+                                FlexboxLayout {
+                                    spacing: 6px;
+                                    for q in ["4K", "1080p", "720p", "Any"] : ChoicePill {
+                                        label: q;
+                                        active: AppState.preferred-stream-quality == q;
+                                        clicked => {
+                                            AppState.preferred-stream-quality = q;
+                                            Actions.save-all-settings();
+                                        }
+                                    }
+                                }
+                            }
+
                             VerticalLayout {
                                 spacing: 6px;
                                 Text { text: "Preferred External Player Override (Detected: \{AppState.detected-player})"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
@@ -4237,6 +4268,22 @@ export component AppWindow inherits Window {
                                     ChoicePill { label: "5 MB/s"; active: AppState.download-speed-limit == 5; clicked => { AppState.download-speed-limit = 5; Actions.save-all-settings(); } }
                                     ChoicePill { label: "10 MB/s"; active: AppState.download-speed-limit == 10; clicked => { AppState.download-speed-limit = 10; Actions.save-all-settings(); } }
                                     ChoicePill { label: "25 MB/s"; active: AppState.download-speed-limit == 25; clicked => { AppState.download-speed-limit = 25; Actions.save-all-settings(); } }
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: 6px;
+                                Text { text: "Max Concurrent Downloads"; color: Theme.text-secondary; font-size: 12px; font-weight: 600; }
+                                FlexboxLayout {
+                                    spacing: 6px;
+                                    for n in [1, 2, 3, 4, 6] : ChoicePill {
+                                        label: "\{n}";
+                                        active: AppState.max-concurrent-downloads == n;
+                                        clicked => {
+                                            AppState.max-concurrent-downloads = n;
+                                            Actions.save-all-settings();
+                                        }
+                                    }
                                 }
                             }
 

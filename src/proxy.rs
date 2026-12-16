@@ -101,6 +101,7 @@ async fn stream_media(
         ServerKind::Ftp => {
             stream_ftp(&server, &item.remote_path, item.size_bytes, range_header).await
         }
+        ServerKind::LocalFolder => stream_local_file(&server, &item.remote_path, range_header).await,
     }
 }
 
@@ -132,6 +133,7 @@ async fn stream_direct(
             stream_http(&state.http_client, &server, &q.path, range_header).await
         }
         ServerKind::Ftp => stream_ftp(&server, &q.path, 0, range_header).await,
+        ServerKind::LocalFolder => stream_local_file(&server, &q.path, range_header).await,
     }
 }
 
@@ -155,7 +157,83 @@ async fn stream_subtitle(
     match server.kind {
         ServerKind::HttpIndex => stream_http(&state.http_client, &server, sub_path, None).await,
         ServerKind::Ftp => stream_ftp(&server, sub_path, 0, None).await,
+        ServerKind::LocalFolder => stream_local_file(&server, sub_path, None).await,
     }
+}
+
+async fn stream_local_file(
+    server: &crate::models::ServerConfig,
+    rel_path: &str,
+    range_header: Option<String>,
+) -> Response {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+    let base = std::path::PathBuf::from(server.host_or_url.trim());
+    let trimmed = rel_path.trim().trim_start_matches(['/', '\\']);
+    let candidate = std::path::Path::new(trimmed);
+    let full_path = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        base.join(trimmed)
+    };
+
+    let Ok(mut file) = tokio::fs::File::open(&full_path).await else {
+        return (StatusCode::NOT_FOUND, "Local file not found").into_response();
+    };
+    let Ok(meta) = file.metadata().await else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to stat local file").into_response();
+    };
+    let total = meta.len();
+    let content_type = crate::torrent_engine::content_type_for_filename(&full_path.to_string_lossy());
+
+    let (start, end, is_partial) = if let Some(ref rh) = range_header {
+        match parse_byte_range(rh, total) {
+            RangeParse::Valid(start, end) => (start, end, true),
+            RangeParse::Unsatisfiable => {
+                return (StatusCode::RANGE_NOT_SATISFIABLE, "Range out of bounds").into_response();
+            }
+            RangeParse::Invalid => (0, total.saturating_sub(1), false),
+        }
+    } else {
+        (0, total.saturating_sub(1), false)
+    };
+
+    if start >= total && total > 0 {
+        return (StatusCode::RANGE_NOT_SATISFIABLE, "Range out of bounds").into_response();
+    }
+    if start > 0 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Seek failed").into_response();
+    }
+
+    let len = if total == 0 {
+        0
+    } else {
+        end.saturating_sub(start).saturating_add(1)
+    };
+    let limited = file.take(len);
+    let stream = tokio_util::io::ReaderStream::with_capacity(limited, 128 * 1024);
+    let body = Body::from_stream(stream);
+
+    let mut builder = Response::builder()
+        .status(if is_partial {
+            StatusCode::PARTIAL_CONTENT
+        } else {
+            StatusCode::OK
+        })
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, len.to_string());
+
+    if is_partial {
+        builder = builder.header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{end}/{total}"),
+        );
+    }
+
+    builder
+        .body(body)
+        .unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Response error").into_response())
 }
 
 async fn stream_http(
