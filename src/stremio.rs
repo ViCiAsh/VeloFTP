@@ -528,20 +528,39 @@ async fn fetch_addon_streams(
     let resource_id = format!("{media_id}.json");
     let url = build_resource_url(&parsed_manifest_url, "stream", stremio_type, &resource_id)?;
 
-    let resp = client
-        .get(url.as_str())
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await?;
-
-    if !resp.status().is_success() {
-        return Err(anyhow::anyhow!("Addon stream HTTP {}", resp.status()));
+    let mut last_err = None;
+    for attempt in 0..2 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(650)).await;
+        }
+        match client
+            .get(url.as_str())
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+        {
+            Ok(resp) => {
+                let status = resp.status();
+                if status.is_success() {
+                    let json = resp.text().await?;
+                    return parse_stream_response(&json);
+                }
+                let is_transient = matches!(status.as_u16(), 429 | 502 | 503 | 504);
+                last_err = Some(anyhow::anyhow!("Addon returned HTTP {}", status));
+                if !is_transient {
+                    break;
+                }
+            }
+            Err(e) => {
+                last_err = Some(anyhow::anyhow!("Addon request failed: {e}"));
+                if !e.is_timeout() && !e.is_connect() {
+                    break;
+                }
+            }
+        }
     }
 
-    let json = resp.text().await?;
-    let streams = parse_stream_response(&json)?;
-
-    Ok(streams)
+    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("Addon request failed")))
 }
 
 fn quality_rank(text: &str) -> u8 {

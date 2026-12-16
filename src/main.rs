@@ -1540,6 +1540,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             ui.global::<AppState>()
                 .set_stream_picker_imdb_id(imdb_id_str.clone().into());
             ui.global::<AppState>()
+                .set_stream_picker_media_type(media_type_str.clone().into());
+            ui.global::<AppState>()
                 .set_stream_picker_streams(ModelRc::new(VecModel::from(Vec::<StreamPickerData>::new())));
 
             let ui_weak_bg = ui_weak.clone();
