@@ -878,9 +878,69 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Some(ui) = ui_weak.upgrade() else { return };
             if let Ok(watched) = storage_c.toggle_watched(item_key.as_str()) {
                 let mut detail = ui.global::<AppState>().get_detail();
+                let mut synced_via_detail = false;
                 if detail.item_key == item_key {
                     detail.is_watched = watched;
+                    let tmdb_id = if detail.tmdb_id > 0 {
+                        Some(detail.tmdb_id as u64)
+                    } else {
+                        storage_c
+                            .get_tmdb(item_key.as_str())
+                            .ok()
+                            .flatten()
+                            .map(|t| t.tmdb_id)
+                    };
+                    let title = detail.title.to_string();
+                    let is_show = detail.is_show;
                     ui.global::<AppState>().set_detail(detail);
+
+                    let target = if is_show {
+                        trakt::TraktMediaTarget::ShowAll {
+                            show_tmdb_id: tmdb_id,
+                            show_imdb_id: None,
+                            show_title: title,
+                            show_year: None,
+                        }
+                    } else {
+                        trakt::TraktMediaTarget::Movie {
+                            tmdb_id,
+                            imdb_id: None,
+                            title,
+                            year: None,
+                        }
+                    };
+                    spawn_trakt_sync_watched(storage_c.clone(), target, watched);
+                    synced_via_detail = true;
+                }
+                if !synced_via_detail {
+                    if let Ok(all_media) = storage_c.list_media() {
+                        if let Some(sample) = all_media
+                            .into_iter()
+                            .find(|m| item_group_key(m) == item_key.as_str())
+                        {
+                            let tmdb_id = sample
+                                .tmdb_key
+                                .as_deref()
+                                .and_then(|k| storage_c.get_tmdb(k).ok().flatten())
+                                .map(|t| t.tmdb_id);
+                            let target = if sample.kind == MediaKind::Episode {
+                                trakt::TraktMediaTarget::ShowAll {
+                                    show_tmdb_id: tmdb_id,
+                                    show_imdb_id: None,
+                                    show_title: sample.title,
+                                    show_year: sample.year.map(|y| y as u32),
+                                }
+                            } else {
+                                trakt::TraktMediaTarget::Movie {
+                                    tmdb_id,
+                                    imdb_id: None,
+                                    title: sample.title,
+                                    year: sample.year.map(|y| y as u32),
+                                }
+                            };
+                            spawn_trakt_sync_watched(storage_c.clone(), target, watched);
+                        }
+                    }
                 }
                 refresh_ui_models_async(
                     ui_weak.clone(),
@@ -9009,7 +9069,13 @@ fn stop_active_trakt_scrobble(storage: Storage, override_pct: Option<f64>) {
 fn spawn_trakt_sync_watched(storage: Storage, target: trakt::TraktMediaTarget, watched: bool) {
     if let Some(rt) = APP_RT.get() {
         rt.spawn(async move {
-            let _ = trakt::sync_watched(&storage, &target, watched).await;
+            match trakt::sync_watched(&storage, &target, watched).await {
+                Ok(Some(status)) => set_trakt_status_ui(status),
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!("Trakt sync_watched failed: {e}");
+                }
+            }
         });
     }
 }
@@ -10314,9 +10380,21 @@ fn sort_library_cards(cards: &mut [MediaCardData], sort_mode: &str) {
     }
 }
 
+fn matches_library_category(card: &MediaCardData, category: &str) -> bool {
+    let badge = card.category_badge.to_uppercase();
+    let kind = card.kind.to_uppercase();
+    match category {
+        "Movies" => kind == "MOVIE" || badge == "MOVIE",
+        "TV Shows" => (kind == "SHOW" || badge == "SERIES") && badge != "ANIME",
+        "Anime" => badge == "ANIME",
+        _ => true,
+    }
+}
+
 fn refresh_library_views(ui: &AppWindow, storage: &Storage) {
     let state = ui.global::<AppState>();
     let sort_mode = state.get_library_sort().to_string();
+    let category = state.get_library_category().to_string();
 
     // 1. Unified Saved Library: FTP watchlist items + Torrent library items
     let mut ftp_cards: Vec<MediaCardData> = Vec::new();
@@ -10328,9 +10406,12 @@ fn refresh_library_views(ui: &AppWindow, storage: &Storage) {
     }
     let torrent_cards = build_torrent_library_cards(storage);
 
-    let mut combined = Vec::with_capacity(ftp_cards.len() + torrent_cards.len());
-    combined.extend(ftp_cards.iter().cloned());
-    combined.extend(torrent_cards.iter().cloned());
+    let mut combined: Vec<MediaCardData> = ftp_cards
+        .iter()
+        .chain(torrent_cards.iter())
+        .filter(|c| matches_library_category(c, &category))
+        .cloned()
+        .collect();
     sort_library_cards(&mut combined, &sort_mode);
     state.set_library_combined_items(ModelRc::new(VecModel::from(combined)));
 
@@ -10364,7 +10445,9 @@ fn refresh_library_views(ui: &AppWindow, storage: &Storage) {
         }
         for key in cw_keys {
             if let Some(card) = by_id.get(&key) {
-                cw_cards.push(card.clone());
+                if matches_library_category(card, &category) {
+                    cw_cards.push(card.clone());
+                }
             }
         }
         sort_library_cards(&mut cw_cards, &sort_mode);

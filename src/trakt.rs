@@ -729,15 +729,15 @@ pub async fn sync_watched(
     storage: &Storage,
     target: &TraktMediaTarget,
     watched: bool,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let client = build_http_client()?;
     let Some((mut client_id, mut access_token)) =
         ensure_valid_credentials(&client, storage, true).await?
     else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(payload) = build_sync_history_payload(target) else {
-        return Ok(());
+        return Ok(None);
     };
 
     let endpoint = if watched {
@@ -764,14 +764,33 @@ pub async fn sync_watched(
         }
     }
 
+    let label = target.display_label();
     if !resp.status().is_success() {
         let code = resp.status();
         let body = resp.text().await.unwrap_or_default();
         warn!("Trakt {endpoint} returned HTTP {code}: {body}");
-    } else {
-        debug!("Trakt {endpoint} succeeded");
+        return Ok(Some(format!("Trakt sync warning (HTTP {code})")));
     }
-    Ok(())
+
+    let body_text = resp.text().await.unwrap_or_default();
+    if let Ok(v) = serde_json::from_str::<Value>(&body_text) {
+        let nf = &v["not_found"];
+        let missing_movies = nf["movies"].as_array().map(|a| !a.is_empty()).unwrap_or(false);
+        let missing_shows = nf["shows"].as_array().map(|a| !a.is_empty()).unwrap_or(false);
+        let missing_eps = nf["episodes"].as_array().map(|a| !a.is_empty()).unwrap_or(false);
+        if missing_movies || missing_shows || missing_eps {
+            warn!("Trakt {endpoint} did not match '{label}': {body_text}");
+            return Ok(Some(format!("Trakt could not match: {label}")));
+        }
+    }
+
+    let msg = if watched {
+        format!("✓ Marked watched on Trakt: {label}")
+    } else {
+        format!("✓ Removed watched on Trakt: {label}")
+    };
+    debug!("Trakt: {msg}");
+    Ok(Some(msg))
 }
 
 #[derive(Debug, Deserialize, Serialize)]

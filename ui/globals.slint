@@ -453,6 +453,8 @@ export global AppState {
     in-out property <bool> unwatched-only: false;
     in-out property <int> library-section: 0; // 0 = Saved, 1 = Currently Watching
     in-out property <string> library-sort: "All"; // "All", "FTP First", "Torrent First"
+    in-out property <string> library-category: "All"; // "All", "Movies", "TV Shows", "Anime"
+    in-out property <int> settings-tab: 0; // 0=Appearance, 1=Playback, 2=Integrations, 3=Storage, 4=Diagnostics
     in property <[MediaCardData]> library-combined-items: [];
     in property <[MediaCardData]> currently-watching-items: [];
     in-out property <int> torrent-section: 0; // 0 = Discover
