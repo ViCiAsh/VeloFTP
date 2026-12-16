@@ -117,6 +117,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let storage = Storage::open_default()?;
     let rt = Arc::new(tokio::runtime::Runtime::new()?);
+    let _ = APP_RT.set(rt.clone());
     let (proxy_port, torrent_sessions, torrent_engine) =
         rt.block_on(proxy::start_proxy(storage.clone()))?;
     let resolved_streams: Arc<Mutex<Vec<crate::stremio::ParsedStream>>> =
@@ -160,6 +161,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.set_app_fullscreen(false);
         state.set_tmdb_api_key(settings.tmdb_api_key.clone().into());
         state.set_opensubtitles_api_key(settings.opensubtitles_api_key.clone().into());
+        state.set_trakt_client_id(settings.trakt_client_id.clone().into());
+        state.set_trakt_client_secret(settings.trakt_client_secret.clone().into());
+        state.set_trakt_connected(!settings.trakt_access_token.trim().is_empty());
+        state.set_trakt_username(settings.trakt_username.clone().into());
+        state.set_trakt_scrobble_enabled(settings.trakt_scrobble_enabled);
         state.set_player_path(settings.player_path.clone().into());
         state.set_download_dir(settings.download_dir.clone().into());
         state.set_auto_launch_windows_default(settings.auto_launch_windows_default);
@@ -761,6 +767,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Some(ui) = ui_weak.upgrade() else { return };
             let ep_key = format!("ep:{}", media_id.as_str());
             if let Ok(new_watched) = storage_c.toggle_watched(&ep_key) {
+                if let Ok(Some(item)) = storage_c.get_media(media_id.as_str()) {
+                    let target = build_trakt_target_for_ftp_item(&storage_c, &item);
+                    spawn_trakt_sync_watched(storage_c.clone(), target, new_watched);
+                }
                 let mut detail = ui.global::<AppState>().get_detail();
                 let eps = detail.episodes.clone();
                 let mut updated = Vec::with_capacity(eps.row_count());
@@ -789,10 +799,31 @@ fn main() -> Result<(), Box<dyn Error>> {
             let key_str = item_key.as_str();
             let _ = storage_c.set_watched(key_str, watched);
             if let Ok(all_media) = storage_c.list_media() {
+                let mut first_ep: Option<MediaItem> = None;
                 for m in all_media {
                     if item_group_key(&m) == key_str {
                         let _ = storage_c.set_watched(&format!("ep:{}", m.id), watched);
+                        if first_ep.is_none() {
+                            first_ep = Some(m);
+                        }
                     }
+                }
+                if let Some(sample) = first_ep {
+                    let tmdb_id = sample
+                        .tmdb_key
+                        .as_deref()
+                        .and_then(|k| storage_c.get_tmdb(k).ok().flatten())
+                        .map(|t| t.tmdb_id);
+                    spawn_trakt_sync_watched(
+                        storage_c.clone(),
+                        trakt::TraktMediaTarget::ShowAll {
+                            show_tmdb_id: tmdb_id,
+                            show_imdb_id: None,
+                            show_title: sample.title,
+                            show_year: sample.year.map(|y| y as u32),
+                        },
+                        watched,
+                    );
                 }
             }
             let mut detail = ui.global::<AppState>().get_detail();
@@ -839,6 +870,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             let key_str = item_key.as_str();
             let mut count = 0usize;
+            let mut ep_nums: Vec<u32> = Vec::new();
+            let mut sample_item: Option<MediaItem> = None;
             if let Ok(all_media) = storage_c.list_media() {
                 for m in all_media {
                     if item_group_key(&m) == key_str
@@ -847,10 +880,33 @@ fn main() -> Result<(), Box<dyn Error>> {
                         let ep_n = m.episode.unwrap_or(0) as i32;
                         if ep_n >= lo && ep_n <= hi {
                             let _ = storage_c.set_watched(&format!("ep:{}", m.id), true);
+                            ep_nums.push(ep_n as u32);
+                            if sample_item.is_none() {
+                                sample_item = Some(m);
+                            }
                             count += 1;
                         }
                     }
                 }
+            }
+            if let Some(sample) = sample_item {
+                let tmdb_id = sample
+                    .tmdb_key
+                    .as_deref()
+                    .and_then(|k| storage_c.get_tmdb(k).ok().flatten())
+                    .map(|t| t.tmdb_id);
+                spawn_trakt_sync_watched(
+                    storage_c.clone(),
+                    trakt::TraktMediaTarget::ShowEpisodeRange {
+                        show_tmdb_id: tmdb_id,
+                        show_imdb_id: None,
+                        show_title: sample.title,
+                        show_year: sample.year.map(|y| y as u32),
+                        season: season.max(0) as u32,
+                        episodes: ep_nums,
+                    },
+                    true,
+                );
             }
             let mut detail = ui.global::<AppState>().get_detail();
             if detail.item_key == item_key {
@@ -897,7 +953,19 @@ fn main() -> Result<(), Box<dyn Error>> {
             let mut detail = ui.global::<AppState>().get_torrent_detail();
             if !detail.is_series && detail.tmdb_id == tmdb_id {
                 detail.is_watched = next;
+                let imdb = (!detail.imdb_id.is_empty()).then(|| detail.imdb_id.to_string());
+                let title = detail.title.to_string();
                 ui.global::<AppState>().set_torrent_detail(detail);
+                spawn_trakt_sync_watched(
+                    storage_c.clone(),
+                    trakt::TraktMediaTarget::Movie {
+                        tmdb_id: Some(tmdb_id as u64),
+                        imdb_id: imdb,
+                        title,
+                        year: None,
+                    },
+                    next,
+                );
             }
             let cards = build_torrent_library_cards(&storage_c);
             ui.global::<AppState>()
@@ -928,6 +996,20 @@ fn main() -> Result<(), Box<dyn Error>> {
             });
             let mut detail = ui.global::<AppState>().get_torrent_detail();
             if detail.is_series && detail.tmdb_id == tmdb_id {
+                let imdb = (!detail.imdb_id.is_empty()).then(|| detail.imdb_id.to_string());
+                let show_title = detail.title.to_string();
+                spawn_trakt_sync_watched(
+                    storage_c.clone(),
+                    trakt::TraktMediaTarget::Episode {
+                        show_tmdb_id: Some(tmdb_id as u64),
+                        show_imdb_id: imdb,
+                        show_title,
+                        show_year: None,
+                        season: season.max(0) as u32,
+                        episode: episode.max(0) as u32,
+                    },
+                    next,
+                );
                 let eps = detail.episodes.clone();
                 let mut updated = Vec::with_capacity(eps.row_count());
                 for i in 0..eps.row_count() {
@@ -976,6 +1058,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             // Also mark all currently loaded episodes in the modal
             let mut detail = ui.global::<AppState>().get_torrent_detail();
             if detail.is_series && detail.tmdb_id == tmdb_id {
+                let imdb = (!detail.imdb_id.is_empty()).then(|| detail.imdb_id.to_string());
+                let show_title = detail.title.to_string();
+                spawn_trakt_sync_watched(
+                    storage_c.clone(),
+                    trakt::TraktMediaTarget::ShowAll {
+                        show_tmdb_id: Some(tmdb_id as u64),
+                        show_imdb_id: imdb,
+                        show_title,
+                        show_year: None,
+                    },
+                    watched,
+                );
                 detail.is_watched = watched;
                 let eps = detail.episodes.clone();
                 let mut updated = Vec::with_capacity(eps.row_count());
@@ -1031,6 +1125,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
             let mut detail = ui.global::<AppState>().get_torrent_detail();
             if detail.is_series && detail.tmdb_id == tmdb_id {
+                let imdb = (!detail.imdb_id.is_empty()).then(|| detail.imdb_id.to_string());
+                let show_title = detail.title.to_string();
+                let mut synced_eps: Vec<u32> = Vec::new();
                 let eps = detail.episodes.clone();
                 let mut updated = Vec::with_capacity(eps.row_count());
                 for i in 0..eps.row_count() {
@@ -1047,6 +1144,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 },
                             );
                             e.watched = true;
+                            synced_eps.push(e.episode as u32);
                             count += 1;
                         }
                         updated.push(e);
@@ -1054,6 +1152,20 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 detail.episodes = ModelRc::new(VecModel::from(updated));
                 ui.global::<AppState>().set_torrent_detail(detail);
+                if !synced_eps.is_empty() {
+                    spawn_trakt_sync_watched(
+                        storage_c.clone(),
+                        trakt::TraktMediaTarget::ShowEpisodeRange {
+                            show_tmdb_id: Some(tmdb_id as u64),
+                            show_imdb_id: imdb,
+                            show_title,
+                            show_year: None,
+                            season: season.max(0) as u32,
+                            episodes: synced_eps,
+                        },
+                        true,
+                    );
+                }
             }
             refresh_history(&ui, &storage_c);
             ui.global::<AppState>().set_status_banner(
@@ -2955,6 +3067,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     {
         let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
         let bp = builtin_player.clone();
         let act = last_hud_activity.clone();
         let osd = osd_epoch.clone();
@@ -2968,6 +3081,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             pstate.status_text = if paused { "Paused" } else { "Playing" }.into();
             ui.global::<AppState>().set_player(pstate);
             show_player_osd(&ui, &osd, if paused { "Paused" } else { "Playing" });
+            send_active_trakt_scrobble(
+                storage_c.clone(),
+                if paused {
+                    trakt::ScrobbleAction::Pause
+                } else {
+                    trakt::ScrobbleAction::Start
+                },
+            );
         });
     }
     {
@@ -4005,6 +4126,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let rt_c = rt.clone();
         actions.on_player_close(move || {
             bp.stop();
+            stop_active_trakt_scrobble(storage_c.clone(), None);
             set_active_torrent_progress_key(None);
             if let Some(hash) = active_hash_c.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 let eng = engine_c.clone();
@@ -4805,6 +4927,319 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     }
 
+    // Trakt OAuth2 Device Code Connect
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_trakt_connect(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let client_id = ui.global::<AppState>().get_trakt_client_id().trim().to_string();
+            let client_secret = ui
+                .global::<AppState>()
+                .get_trakt_client_secret()
+                .trim()
+                .to_string();
+            if client_id.is_empty() || client_secret.is_empty() {
+                ui.global::<AppState>().set_trakt_status_text(
+                    "Please enter both Trakt Client ID and Client Secret first.".into(),
+                );
+                return;
+            }
+
+            // Persist client ID & secret immediately
+            if let Ok(mut settings) = storage_c.get_settings() {
+                settings.trakt_client_id = client_id.clone();
+                settings.trakt_client_secret = client_secret.clone();
+                let _ = storage_c.save_settings(&settings);
+            }
+
+            let my_epoch = TRAKT_AUTH_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
+            ui.global::<AppState>().set_trakt_auth_pending(true);
+            ui.global::<AppState>()
+                .set_trakt_status_text("Requesting Trakt activation code...".into());
+
+            let ui_w = ui_weak.clone();
+            let storage_bg = storage_c.clone();
+            rt_c.spawn(async move {
+                let Ok(client) = trakt::build_http_client() else { return };
+                let dev = match trakt::request_device_code(&client, &client_id).await {
+                    Ok(d) => d,
+                    Err(e) => {
+                        let msg = format!("✗ {e}");
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_w.upgrade() {
+                                ui.global::<AppState>().set_trakt_auth_pending(false);
+                                ui.global::<AppState>().set_trakt_status_text(msg.into());
+                            }
+                        });
+                        return;
+                    }
+                };
+
+                let _ = open::that(&dev.verification_url);
+                let user_code = dev.user_code.clone();
+                let verify_url = dev.verification_url.clone();
+                let ui_show = ui_w.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if TRAKT_AUTH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                        return;
+                    }
+                    if let Some(ui) = ui_show.upgrade() {
+                        ui.global::<AppState>().set_trakt_user_code(user_code.into());
+                        ui.global::<AppState>()
+                            .set_trakt_verification_url(verify_url.into());
+                        ui.global::<AppState>().set_trakt_status_text(
+                            "Waiting for you to authorize in your browser...".into(),
+                        );
+                    }
+                });
+
+                let mut interval_secs = dev.interval.max(5);
+                let deadline = Instant::now() + Duration::from_secs(dev.expires_in);
+                while Instant::now() < deadline {
+                    tokio::time::sleep(Duration::from_secs(interval_secs)).await;
+                    if TRAKT_AUTH_EPOCH.load(Ordering::SeqCst) != my_epoch {
+                        return;
+                    }
+
+                    match trakt::poll_device_token(
+                        &client,
+                        &client_id,
+                        &client_secret,
+                        &dev.device_code,
+                    )
+                    .await
+                    {
+                        Ok(trakt::DevicePollStatus::Pending) => {}
+                        Ok(trakt::DevicePollStatus::SlowDown) => {
+                            interval_secs += 5;
+                        }
+                        Ok(trakt::DevicePollStatus::Authorized(tok)) => {
+                            let username = trakt::fetch_username(&client, &client_id, &tok.access_token)
+                                .await
+                                .unwrap_or_default();
+                            let now = chrono::Utc::now().timestamp();
+                            let base = if tok.created_at > 0 { tok.created_at } else { now };
+                            let mut settings = storage_bg.get_settings().unwrap_or_default();
+                            settings.trakt_client_id = client_id.clone();
+                            settings.trakt_client_secret = client_secret.clone();
+                            settings.trakt_access_token = tok.access_token;
+                            settings.trakt_refresh_token = tok.refresh_token;
+                            settings.trakt_token_expires_at = base + tok.expires_in;
+                            settings.trakt_username = username.clone();
+                            settings.trakt_scrobble_enabled = true;
+                            let _ = storage_bg.save_settings(&settings);
+
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = ui_w.upgrade() {
+                                    ui.global::<AppState>().set_trakt_auth_pending(false);
+                                    ui.global::<AppState>().set_trakt_user_code("".into());
+                                    ui.global::<AppState>().set_trakt_connected(true);
+                                    ui.global::<AppState>().set_trakt_scrobble_enabled(true);
+                                    ui.global::<AppState>()
+                                        .set_trakt_username(username.clone().into());
+                                    ui.global::<AppState>().set_trakt_status_text(
+                                        format!(
+                                            "✓ Connected to Trakt{}",
+                                            if username.is_empty() {
+                                                String::new()
+                                            } else {
+                                                format!(" as @{username}")
+                                            }
+                                        )
+                                        .into(),
+                                    );
+                                }
+                            });
+                            return;
+                        }
+                        Ok(trakt::DevicePollStatus::Denied) => {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = ui_w.upgrade() {
+                                    ui.global::<AppState>().set_trakt_auth_pending(false);
+                                    ui.global::<AppState>().set_trakt_user_code("".into());
+                                    ui.global::<AppState>()
+                                        .set_trakt_status_text("✗ Authorization denied on Trakt.".into());
+                                }
+                            });
+                            return;
+                        }
+                        Ok(trakt::DevicePollStatus::Expired) => {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = ui_w.upgrade() {
+                                    ui.global::<AppState>().set_trakt_auth_pending(false);
+                                    ui.global::<AppState>().set_trakt_user_code("".into());
+                                    ui.global::<AppState>()
+                                        .set_trakt_status_text("✗ Activation code expired. Try again.".into());
+                                }
+                            });
+                            return;
+                        }
+                        Err(e) => {
+                            let msg = format!("✗ Trakt poll error: {e}");
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = ui_w.upgrade() {
+                                    ui.global::<AppState>().set_trakt_auth_pending(false);
+                                    ui.global::<AppState>().set_trakt_user_code("".into());
+                                    ui.global::<AppState>().set_trakt_status_text(msg.into());
+                                }
+                            });
+                            return;
+                        }
+                    }
+                }
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    if TRAKT_AUTH_EPOCH.load(Ordering::SeqCst) == my_epoch {
+                        if let Some(ui) = ui_w.upgrade() {
+                            ui.global::<AppState>().set_trakt_auth_pending(false);
+                            ui.global::<AppState>().set_trakt_user_code("".into());
+                            ui.global::<AppState>()
+                                .set_trakt_status_text("✗ Activation code expired.".into());
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    // Trakt Cancel Pending Device Auth
+    {
+        let ui_weak = ui.as_weak();
+        actions.on_trakt_cancel_auth(move || {
+            TRAKT_AUTH_EPOCH.fetch_add(1, Ordering::SeqCst);
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.global::<AppState>().set_trakt_auth_pending(false);
+                ui.global::<AppState>().set_trakt_user_code("".into());
+                ui.global::<AppState>()
+                    .set_trakt_status_text("Trakt sign-in cancelled.".into());
+            }
+        });
+    }
+
+    // Trakt Disconnect
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_trakt_disconnect(move || {
+            TRAKT_AUTH_EPOCH.fetch_add(1, Ordering::SeqCst);
+            if let Ok(mut settings) = storage_c.get_settings() {
+                settings.trakt_access_token.clear();
+                settings.trakt_refresh_token.clear();
+                settings.trakt_token_expires_at = 0;
+                settings.trakt_username.clear();
+                let _ = storage_c.save_settings(&settings);
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.global::<AppState>().set_trakt_connected(false);
+                ui.global::<AppState>().set_trakt_username("".into());
+                ui.global::<AppState>().set_trakt_auth_pending(false);
+                ui.global::<AppState>()
+                    .set_trakt_status_text("Disconnected from Trakt.".into());
+            }
+        });
+    }
+
+    // Pull Watched History from Trakt (syncs into both FTP and Torrent watched state)
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let health_c = server_health.clone();
+        let rt_c = rt.clone();
+        actions.on_trakt_pull_watched(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            ui.global::<AppState>().set_trakt_syncing(true);
+            ui.global::<AppState>()
+                .set_trakt_status_text("Pulling watched history from Trakt...".into());
+
+            let ui_w = ui_weak.clone();
+            let storage_bg = storage_c.clone();
+            let health_bg = health_c.clone();
+            let rt_bg = rt_c.clone();
+            rt_c.spawn(async move {
+                let pull = match trakt::pull_watched_history(&storage_bg).await {
+                    Ok(p) => p,
+                    Err(e) => {
+                        let msg = format!("✗ Trakt pull failed: {e}");
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_w.upgrade() {
+                                ui.global::<AppState>().set_trakt_syncing(false);
+                                ui.global::<AppState>().set_trakt_status_text(msg.into());
+                            }
+                        });
+                        return;
+                    }
+                };
+
+                let ts = now_unix_ts();
+                let mut movies_marked = 0usize;
+                let mut episodes_marked = 0usize;
+
+                // 1. Apply to Torrent progress (movies & episodes by TMDB ID)
+                for &tmdb_id in &pull.movie_tmdb_ids {
+                    let _ = storage_bg.upsert_torrent_progress(&crate::models::TorrentProgress {
+                        key: format!("movie:{tmdb_id}"),
+                        position_secs: 0.0,
+                        duration_secs: 0.0,
+                        watched: true,
+                        updated_ts: ts,
+                    });
+                    movies_marked += 1;
+                }
+                for &(tmdb_id, s, e) in &pull.episode_tmdb_keys {
+                    let _ = storage_bg.upsert_torrent_progress(&crate::models::TorrentProgress {
+                        key: format!("tv:{tmdb_id}:{s}:{e}"),
+                        position_secs: 0.0,
+                        duration_secs: 0.0,
+                        watched: true,
+                        updated_ts: ts,
+                    });
+                    episodes_marked += 1;
+                }
+
+                // 2. Apply to FTP media items (matched by enriched TMDB ID)
+                let tmdb_map = build_tmdb_map(&storage_bg);
+                if let Ok(all_media) = storage_bg.list_media() {
+                    for m in all_media {
+                        let Some(tmdb_id) = m
+                            .tmdb_key
+                            .as_deref()
+                            .and_then(|k| tmdb_map.get(k))
+                            .map(|t| t.tmdb_id)
+                        else {
+                            continue;
+                        };
+                        if let (Some(s), Some(e)) = (m.season, m.episode) {
+                            if pull.episode_tmdb_keys.contains(&(tmdb_id, s as u32, e as u32)) {
+                                let _ = storage_bg.set_watched(&format!("ep:{}", m.id), true);
+                            }
+                        } else if pull.movie_tmdb_ids.contains(&tmdb_id) {
+                            let _ = storage_bg.set_watched(&item_group_key(&m), true);
+                            let _ = storage_bg.set_watched(&format!("ep:{}", m.id), true);
+                        }
+                    }
+                }
+
+                let summary = format!(
+                    "✓ Synced from Trakt: {movies_marked} movies & {episodes_marked} episodes marked watched"
+                );
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        ui.global::<AppState>().set_trakt_syncing(false);
+                        ui.global::<AppState>().set_trakt_status_text(summary.clone().into());
+                        ui.global::<AppState>().set_status_banner(summary.into());
+                        let cards = build_torrent_library_cards(&storage_bg);
+                        ui.global::<AppState>()
+                            .set_torrent_library_items(ModelRc::new(VecModel::from(cards)));
+                        refresh_history(&ui, &storage_bg);
+                        refresh_ui_models_async(ui_w.clone(), storage_bg, health_bg, rt_bg);
+                    }
+                });
+            });
+        });
+    }
+
     // Save All Settings & Theme Tokens (Non-blocking)
     {
         let ui_weak = ui.as_weak();
@@ -4821,6 +5256,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             let dl_str = state.get_download_dir().trim().to_string();
             let tmdb_key = state.get_tmdb_api_key().trim().to_string();
             let os_key = state.get_opensubtitles_api_key().trim().to_string();
+            let trakt_client_id = state.get_trakt_client_id().trim().to_string();
+            let trakt_client_secret = state.get_trakt_client_secret().trim().to_string();
+            let trakt_scrobble_enabled = state.get_trakt_scrobble_enabled();
             let player_path = state.get_player_path().trim().to_string();
             let max_depth = state.get_max_crawl_depth().clamp(1, 12) as usize;
             let auto_launch = state.get_auto_launch_windows_default();
@@ -4926,6 +5364,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                     discord_rpc: discord_rpc_enabled,
                     preferred_audio_lang,
                     preferred_sub_lang,
+                    trakt_client_id,
+                    trakt_client_secret,
+                    trakt_access_token: existing.trakt_access_token,
+                    trakt_refresh_token: existing.trakt_refresh_token,
+                    trakt_token_expires_at: existing.trakt_token_expires_at,
+                    trakt_username: existing.trakt_username,
+                    trakt_scrobble_enabled,
                 };
 
                 let startup_changed = start_at_startup != existing.start_at_startup;
@@ -6320,6 +6765,8 @@ fn start_builtin_playback(
         Some(item.clone()),
         proxy_port,
     );
+    let trakt_target = build_trakt_target_for_ftp_item(storage, item);
+    start_trakt_scrobble(storage.clone(), trakt_target, 0.0);
     bp.open(stream_url, display_title, sidecar_url, resume_pos, stereo, cbs);
 }
 
@@ -6386,6 +6833,9 @@ fn make_playback_callbacks(
             });
         }),
         on_progress: Arc::new(move |pos, dur, sub_line| {
+            if dur > 1.0 {
+                update_trakt_scrobble_progress((pos / dur) * 100.0);
+            }
             if let Some(ref item) = item_prog {
                 let sec_bucket = (pos as i64) / 5;
                 if sec_bucket > 0 && last_saved_sec.swap(sec_bucket, Ordering::Relaxed) != sec_bucket
@@ -6609,6 +7059,7 @@ fn make_playback_callbacks(
             });
         }),
         on_ended: Arc::new(move || {
+            stop_active_trakt_scrobble(storage.clone(), Some(100.0));
             let ui_w = ui_end.clone();
             let storage_end = storage.clone();
             let bp_end = bp.clone();
@@ -7582,6 +8033,84 @@ static SEARCH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 static TORRENT_SEARCH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static TORRENT_DETAIL_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static TORRENT_TRENDING_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static TRAKT_AUTH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static APP_RT: std::sync::OnceLock<Arc<tokio::runtime::Runtime>> = std::sync::OnceLock::new();
+static ACTIVE_TRAKT_SCROBBLE: std::sync::OnceLock<Mutex<Option<(trakt::TraktMediaTarget, f64)>>> =
+    std::sync::OnceLock::new();
+
+fn build_trakt_target_for_ftp_item(storage: &Storage, item: &MediaItem) -> trakt::TraktMediaTarget {
+    let tmdb_id = item
+        .tmdb_key
+        .as_deref()
+        .and_then(|k| storage.get_tmdb(k).ok().flatten())
+        .map(|t| t.tmdb_id);
+    if let (Some(s), Some(e)) = (item.season, item.episode) {
+        trakt::TraktMediaTarget::Episode {
+            show_tmdb_id: tmdb_id,
+            show_imdb_id: None,
+            show_title: item.title.clone(),
+            show_year: item.year.map(|y| y as u32),
+            season: s as u32,
+            episode: e as u32,
+        }
+    } else {
+        trakt::TraktMediaTarget::Movie {
+            tmdb_id,
+            imdb_id: None,
+            title: item.title.clone(),
+            year: item.year.map(|y| y as u32),
+        }
+    }
+}
+
+fn start_trakt_scrobble(storage: Storage, target: trakt::TraktMediaTarget, progress_pct: f64) {
+    let lock = ACTIVE_TRAKT_SCROBBLE.get_or_init(|| Mutex::new(None));
+    *lock.lock().unwrap_or_else(|e| e.into_inner()) = Some((target.clone(), progress_pct));
+    if let Some(rt) = APP_RT.get() {
+        rt.spawn(async move {
+            let _ = trakt::send_scrobble(&storage, trakt::ScrobbleAction::Start, &target, progress_pct).await;
+        });
+    }
+}
+
+fn update_trakt_scrobble_progress(progress_pct: f64) {
+    if let Some(lock) = ACTIVE_TRAKT_SCROBBLE.get() {
+        if let Some((_, ref mut pct)) = *lock.lock().unwrap_or_else(|e| e.into_inner()) {
+            *pct = progress_pct.clamp(0.0, 100.0);
+        }
+    }
+}
+
+fn send_active_trakt_scrobble(storage: Storage, action: trakt::ScrobbleAction) {
+    let current = ACTIVE_TRAKT_SCROBBLE
+        .get()
+        .and_then(|l| l.lock().unwrap_or_else(|e| e.into_inner()).clone());
+    if let (Some((target, pct)), Some(rt)) = (current, APP_RT.get()) {
+        rt.spawn(async move {
+            let _ = trakt::send_scrobble(&storage, action, &target, pct).await;
+        });
+    }
+}
+
+fn stop_active_trakt_scrobble(storage: Storage, override_pct: Option<f64>) {
+    let current = ACTIVE_TRAKT_SCROBBLE
+        .get()
+        .and_then(|l| l.lock().unwrap_or_else(|e| e.into_inner()).take());
+    if let (Some((target, pct)), Some(rt)) = (current, APP_RT.get()) {
+        let final_pct = override_pct.unwrap_or(pct);
+        rt.spawn(async move {
+            let _ = trakt::send_scrobble(&storage, trakt::ScrobbleAction::Stop, &target, final_pct).await;
+        });
+    }
+}
+
+fn spawn_trakt_sync_watched(storage: Storage, target: trakt::TraktMediaTarget, watched: bool) {
+    if let Some(rt) = APP_RT.get() {
+        rt.spawn(async move {
+            let _ = trakt::sync_watched(&storage, &target, watched).await;
+        });
+    }
+}
 static ACTIVE_TORRENT_PROGRESS_KEY: std::sync::OnceLock<Mutex<Option<String>>> =
     std::sync::OnceLock::new();
 
@@ -8660,6 +9189,33 @@ fn start_torrent_builtin_playback(
             watched_ts: now_unix_ts(),
         });
         refresh_history(ui, storage);
+    }
+
+    // Start Trakt scrobble for Torrent movie or episode
+    if progress_key.starts_with("movie:") || progress_key.starts_with("tv:") {
+        let imdb_opt = (!tdetail.imdb_id.is_empty()).then(|| tdetail.imdb_id.to_string());
+        let target_opt = if parts.len() == 4 && parts[0] == "tv" {
+            parts[1].parse::<u64>().ok().map(|tid| trakt::TraktMediaTarget::Episode {
+                show_tmdb_id: Some(tid),
+                show_imdb_id: imdb_opt,
+                show_title: tdetail.title.to_string(),
+                show_year: None,
+                season: parts[2].parse::<u32>().unwrap_or(1),
+                episode: parts[3].parse::<u32>().unwrap_or(1),
+            })
+        } else if parts.len() == 2 && parts[0] == "movie" {
+            parts[1].parse::<u64>().ok().map(|tid| trakt::TraktMediaTarget::Movie {
+                tmdb_id: Some(tid),
+                imdb_id: imdb_opt,
+                title: display_title.clone(),
+                year: None,
+            })
+        } else {
+            None
+        };
+        if let Some(target) = target_opt {
+            start_trakt_scrobble(storage.clone(), target, 0.0);
+        }
     }
 
     set_active_torrent_progress_key(Some(progress_key));
