@@ -5,6 +5,7 @@ import { StyledInput, StyledToggle, ChoicePill } from "components/controls.slint
 import { MediaCard } from "components/media-card.slint";
 import { DetailModal } from "components/detail-modal.slint";
 import { TorrentDetailModal } from "components/torrent-detail-modal.slint";
+import { TorrentLibraryRemoveConfirm } from "components/torrent-library-remove-confirm.slint";
 import { ExternalPlayerModal } from "components/external-player-modal.slint";
 import { SkeletonPosterGrid, SkeletonDirectoryList } from "components/skeleton-loader.slint";
 import { DownloadToast } from "components/download-toast.slint";
@@ -1427,7 +1428,7 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    // Library section (empty shell for now)
+                    // Library section
                     if AppState.torrent-section == 0 : VerticalLayout {
                         vertical-stretch: 1;
                         spacing: 14px;
@@ -1435,26 +1436,14 @@ export component AppWindow inherits Window {
                         VerticalLayout {
                             padding-left: root.width < 720px ? 14px : 28px;
                             padding-right: root.width < 720px ? 14px : 28px;
-                            Text { text: "Torrent Library"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
+                            Text { text: "Torrent Library (\{AppState.torrent-library-items.length})"; color: Theme.text-primary; font-size: 22px; font-weight: 800; }
                         }
 
-                        Rectangle {
-                            width: 100%;
-                            height: 200px;
-                            border-radius: Theme.radius-md;
-                            background: Theme.surface;
-                            border-width: 1px;
-                            border-color: Theme.border;
-
-                            Text {
-                                width: parent.width - 32px;
-                                text: "Your saved torrents will appear here. Use Search to find and add movies and series.";
-                                color: Theme.text-secondary;
-                                font-size: 13px;
-                                wrap: word-wrap;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
+                        VirtualizedMediaGrid {
+                            vertical-stretch: 1;
+                            side-padding: root.width < 720px ? 14px : 28px;
+                            items: AppState.torrent-library-items;
+                            empty-text: "Your saved torrents will appear here. Use Search to find and add movies and series.";
                         }
                     }
 
@@ -3661,6 +3650,14 @@ export component AppWindow inherits Window {
 
     TorrentDetailModal {
         open: AppState.torrent-detail.open;
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+    }
+
+    TorrentLibraryRemoveConfirm {
+        open: AppState.torrent-remove-confirm-open;
         x: 0px;
         y: 0px;
         width: 100%;

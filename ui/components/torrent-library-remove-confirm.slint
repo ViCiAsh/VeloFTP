@@ -1,0 +1,98 @@
+import { Theme, AppState, Actions } from "../globals.slint";
+import { AppButton } from "app-button.slint";
+
+export component TorrentLibraryRemoveConfirm inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> title: "Remove from Library";
+
+    background: #000000B8;
+    opacity: root.open ? 1.0 : 0.0;
+    visible: self.opacity > 0.01;
+
+    animate opacity { duration: Theme.dur-fast; easing: ease-out; }
+
+    TouchArea {
+        enabled: root.open;
+        clicked => {
+            AppState.torrent-remove-confirm-open = false;
+        }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: Math.min(parent.width - 40px, 480px);
+        height: 220px;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        transform-scale: Theme.reduced-motion ? 1.0 : (root.open ? 1.0 : 0.95);
+        clip: true;
+
+        animate transform-scale { duration: Theme.dur-modal; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+
+            Text {
+                text: "Remove from Library";
+                color: Theme.text-primary;
+                font-size: 18px;
+                font-weight: 700;
+            }
+
+            Text {
+                text: root.title;
+                color: Theme.text-secondary;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: "What should happen to your progress?";
+                color: Theme.text-secondary;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                AppButton {
+                    label: "Remove entry only (keep progress)";
+                    variant: "secondary";
+                    btn-height: 36px;
+                    horizontal-stretch: 1;
+                    clicked => {
+                        Actions.remove-torrent-library-entry(AppState.torrent-remove-key, false);
+                        AppState.torrent-remove-confirm-open = false;
+                    }
+                }
+
+                AppButton {
+                    label: "Remove entry + progress";
+                    variant: "danger";
+                    btn-height: 36px;
+                    horizontal-stretch: 1;
+                    clicked => {
+                        Actions.remove-torrent-library_entry(AppState.torrent-remove-key, true);
+                        AppState.torrent-remove-confirm-open = false;
+                    }
+                }
+            }
+
+            AppButton {
+                label: "Cancel";
+                variant: "ghost";
+                btn-height: 36px;
+                clicked => {
+                    AppState.torrent-remove-confirm-open = false;
+                }
+            }
+        }
+    }
+}

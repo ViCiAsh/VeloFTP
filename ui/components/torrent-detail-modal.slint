@@ -106,7 +106,12 @@ export component TorrentDetailModal inherits Rectangle {
                         variant: AppState.torrent-detail.in-library ? "secondary" : "primary";
                         btn-height: 36px;
                         clicked => {
-                            // T14: Library actions
+                            if AppState.torrent-detail.in-library {
+                                AppState.torrent-remove-key = (AppState.torrent-detail.is-series ? "tv:" : "movie:") + AppState.torrent-detail.tmdb-id;
+                                AppState.torrent-remove-confirm-open = true;
+                            } else {
+                                Actions.toggle-torrent-library(AppState.torrent-detail.tmdb-id, AppState.torrent-detail.is-series ? "tv" : "movie", AppState.torrent-detail.title);
+                            }
                         }
                     }
 
