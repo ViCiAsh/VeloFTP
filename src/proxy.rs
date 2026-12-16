@@ -31,6 +31,7 @@ struct ProxyState {
 }
 
 #[derive(Clone)]
+#[allow(dead_code)]
 pub struct TorrentProxySession {
     pub token: String,
     pub source: StreamSource,
@@ -49,7 +50,7 @@ pub async fn start_proxy(storage: Storage) -> Result<u16> {
     };
 
     #[cfg(not(feature = "torrent-engine"))]
-    let torrent_engine: Option<Arc<()>> = None;
+    let _torrent_engine: Option<Arc<()>> = None;
 
     let state = Arc::new(ProxyState {
         storage,
@@ -59,7 +60,7 @@ pub async fn start_proxy(storage: Storage) -> Result<u16> {
             .build()?,
         torrent_sessions: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
         #[cfg(feature = "torrent-engine")]
-        torrent_engine,
+        torrent_engine: _torrent_engine,
     });
 
     let app = Router::new()
@@ -360,6 +361,7 @@ fn parse_byte_range(header: &str, total_size: u64) -> RangeParse {
 
 // T18: Torrent playback opaque proxy route
 
+#[allow(unused_variables)]
 async fn torrent_playback(
     State(state): State<Arc<ProxyState>>,
     Path(token): Path<String>,

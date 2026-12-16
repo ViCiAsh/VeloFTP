@@ -92,6 +92,7 @@ impl Manifest {
         serde_json::from_str(json).context("Failed to parse manifest JSON")
     }
 
+    #[allow(dead_code)]
     pub fn supports_type(&self, media_type: &str) -> bool {
         if self.types.is_empty() {
             return true;
@@ -99,6 +100,7 @@ impl Manifest {
         self.types.iter().any(|t| t == media_type)
     }
 
+    #[allow(dead_code)]
     pub fn supports_id_prefix(&self, id: &str) -> bool {
         match &self.id_prefixes {
             None => true,
@@ -111,10 +113,12 @@ impl Manifest {
         self.resources.iter().any(|r| r.name == name)
     }
 
+    #[allow(dead_code)]
     pub fn get_resource(&self, name: &str) -> Option<&Resource> {
         self.resources.iter().find(|r| r.name == name)
     }
 
+    #[allow(dead_code)]
     pub fn resource_supports_type(&self, resource_name: &str, media_type: &str) -> bool {
         let Some(resource) = self.get_resource(resource_name) else {
             return false;
@@ -127,6 +131,7 @@ impl Manifest {
         self.supports_type(media_type)
     }
 
+    #[allow(dead_code)]
     pub fn resource_supports_id_prefix(&self, resource_name: &str, id: &str) -> bool {
         let Some(resource) = self.get_resource(resource_name) else {
             return false;
@@ -178,6 +183,7 @@ pub fn normalize_url(input: &str) -> Result<Url> {
     }
 }
 
+#[allow(dead_code)]
 pub fn build_resource_url(manifest_url: &Url, resource: &str, media_type: &str, id: &str) -> Result<Url> {
     let mut url = manifest_url.clone();
 
@@ -249,6 +255,7 @@ pub struct ParsedStream {
     #[allow(dead_code)]
     pub description: Option<String>,
     pub source: StreamSource,
+    #[allow(dead_code)]
     pub behavior_hints: Option<StreamBehaviorHints>,
     #[allow(dead_code)]
     pub addon_id: Option<String>,
@@ -388,6 +395,7 @@ fn is_v2_hash(hash: &str) -> bool {
         || (hash.starts_with("1220") && hash.len() == 68 && hash.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
+#[allow(dead_code)]
 pub fn format_media_id(_media_type: &str, imdb_id: &str, season: Option<u32>, episode: Option<u32>) -> String {
     match (season, episode) {
         (Some(s), Some(e)) => format!("{}:{}:{}", imdb_id, s, e),
@@ -395,6 +403,7 @@ pub fn format_media_id(_media_type: &str, imdb_id: &str, season: Option<u32>, ep
     }
 }
 
+#[allow(dead_code)]
 pub fn parse_media_id(id: &str) -> Option<(String, Option<u32>, Option<u32>)> {
     let parts: Vec<&str> = id.split(':').collect();
 

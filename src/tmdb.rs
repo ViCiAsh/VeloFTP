@@ -496,6 +496,7 @@ pub struct TmdbSearchPage {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TmdbSearchType {
+    #[allow(dead_code)]
     All,
     Movies,
     Series,

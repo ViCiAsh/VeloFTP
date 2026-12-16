@@ -21,6 +21,7 @@ const TORRENT_SETTINGS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::ne
 const TORRENT_LIBRARY_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("torrent_library");
 const TORRENT_PROGRESS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("torrent_progress");
 const SETTINGS_KEY: &str = "app_settings";
+#[allow(dead_code)]
 const TORRENT_SETTINGS_KEY: &str = "torrent_settings";
 
 #[derive(Clone)]
@@ -459,6 +460,7 @@ impl Storage {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub fn get_torrent_settings(&self) -> Result<TorrentSettings> {
         self.get_json(TORRENT_SETTINGS_TABLE, TORRENT_SETTINGS_KEY)
             .map(|opt| opt.unwrap_or(TorrentSettings {
@@ -466,6 +468,7 @@ impl Storage {
             }))
     }
 
+    #[allow(dead_code)]
     pub fn save_torrent_settings(&self, settings: &TorrentSettings) -> Result<()> {
         self.put_json(TORRENT_SETTINGS_TABLE, TORRENT_SETTINGS_KEY, settings)
     }
@@ -492,10 +495,12 @@ impl Storage {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub fn list_torrent_progress(&self) -> Result<Vec<TorrentProgress>> {
         self.read_all(TORRENT_PROGRESS_TABLE)
     }
 
+    #[allow(dead_code)]
     pub fn get_torrent_progress(&self, key: &str) -> Result<Option<TorrentProgress>> {
         self.get_json(TORRENT_PROGRESS_TABLE, key)
     }
@@ -504,6 +509,7 @@ impl Storage {
         self.put_json(TORRENT_PROGRESS_TABLE, &progress.key, progress)
     }
 
+    #[allow(dead_code)]
     pub fn delete_torrent_progress(&self, key: &str) -> Result<()> {
         let write_txn = self.db.begin_write()?;
         {

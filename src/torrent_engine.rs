@@ -385,11 +385,13 @@ mod engine {
 
 #[cfg(not(feature = "torrent-engine"))]
 mod engine {
+    #[allow(dead_code)]
     pub fn libtorrent_version() -> String {
         "libtorrent not available (torrent-engine feature disabled)".to_string()
     }
 }
 
+#[allow(unused_imports)]
 pub use engine::libtorrent_version;
 
 #[cfg(feature = "torrent-engine")]

@@ -270,6 +270,7 @@ pub struct TorrentAddon {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(dead_code)]
 pub struct TorrentSettings {
     pub p2p_warning_acknowledged: bool,
 }

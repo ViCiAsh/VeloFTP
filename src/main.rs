@@ -827,7 +827,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let storage_c = storage_c.clone();
             let rt_c = rt_c.clone();
 
-            let Some(ui) = ui_weak.upgrade() else { return };
+            let Some(_ui) = ui_weak.upgrade() else { return };
             let key = format!("{}:{}", media_type, tmdb_id);
 
             rt_c.spawn(async move {
@@ -874,10 +874,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 };
 
                 let mut seasons = Vec::new();
-                let imdb_id: Option<String> = None;
+                let _imdb_id: Option<String> = None;
 
                 if type_str == "movie" {
                     #[derive(serde::Deserialize)]
+                    #[allow(dead_code)]
                     struct MovieDetail {
                         id: u64,
                         title: String,
@@ -907,8 +908,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
                     let imdb_id = det.external_ids.and_then(|e| e.imdb_id);
                     let tmdb_img_base = "https://image.tmdb.org/t/p";
-                    let (poster, _) = load_image(det.poster_path.as_deref().map(|p| format!("{}/w342{}", tmdb_img_base, p)).as_deref());
-                    let (backdrop, _) = load_image(det.backdrop_path.as_deref().map(|p| format!("{}/w780{}", tmdb_img_base, p)).as_deref());
+                    let (_poster, _) = load_image(det.poster_path.as_deref().map(|p| format!("{}/w342{}", tmdb_img_base, p)).as_deref());
+                    let (_backdrop, _) = load_image(det.backdrop_path.as_deref().map(|p| format!("{}/w780{}", tmdb_img_base, p)).as_deref());
 
                     let entry = TorrentLibraryEntry {
                         key: format!("movie:{}", det.id),
@@ -929,6 +930,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     let _ = storage_c.upsert_torrent_library_entry(&entry);
                 } else {
                     #[derive(serde::Deserialize)]
+                    #[allow(dead_code)]
                     struct SeriesDetail {
                         id: u64,
                         name: String,
@@ -976,6 +978,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
 
                         #[derive(serde::Deserialize)]
+                        #[allow(dead_code)]
                         struct EpisodeResp {
                             id: u64,
                             #[serde(default)]
@@ -1010,8 +1013,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
 
                     let tmdb_img_base = "https://image.tmdb.org/t/p";
-                    let (poster, _) = load_image(det.poster_path.as_deref().map(|p| format!("{}/w342{}", tmdb_img_base, p)).as_deref());
-                    let (backdrop, _) = load_image(det.backdrop_path.as_deref().map(|p| format!("{}/w780{}", tmdb_img_base, p)).as_deref());
+                    let (_poster, _) = load_image(det.poster_path.as_deref().map(|p| format!("{}/w342{}", tmdb_img_base, p)).as_deref());
+                    let (_backdrop, _) = load_image(det.backdrop_path.as_deref().map(|p| format!("{}/w780{}", tmdb_img_base, p)).as_deref());
 
                     let entry = TorrentLibraryEntry {
                         key: format!("tv:{}", det.id),
@@ -1123,6 +1126,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_weak = ui.as_weak();
         let storage_c = storage.clone();
         let rt_c = rt.clone();
+        #[allow(unused_assignments)]
         actions.on_refresh_torrent_library_title(move |key| {
             let ui_weak = ui_weak.clone();
             let storage_c = storage_c.clone();
@@ -1188,6 +1192,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
                 if type_str == "movie" {
                     #[derive(serde::Deserialize)]
+                    #[allow(dead_code)]
                     struct MovieDetail {
                         id: u64,
                         title: String,
@@ -1224,6 +1229,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     new_rating = det.vote_average;
                 } else {
                     #[derive(serde::Deserialize)]
+                    #[allow(dead_code)]
                     struct SeriesDetail {
                         id: u64,
                         name: String,
@@ -1276,6 +1282,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
 
                         #[derive(serde::Deserialize)]
+                        #[allow(dead_code)]
                         struct EpisodeResp {
                             id: u64,
                             #[serde(default)]
@@ -1335,10 +1342,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Select Stream (open player)
     {
         let ui_weak = ui.as_weak();
-        let storage_c = storage.clone();
+        let _storage_c = storage.clone();
         let proxy_port = proxy_port;
         let proxy_sessions = std::sync::Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new()));
-        actions.on_select_stream(move |key, imdb_id, addon_id| {
+        actions.on_select_stream(move |key, _imdb_id, addon_id| {
             let Some(ui) = ui_weak.upgrade() else { return };
             ui.global::<AppState>().set_stream_picker_open(false);
 
@@ -1350,7 +1357,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return;
             }
 
-            let stream = stream_opt.unwrap();
+            let _stream = stream_opt.unwrap();
 
             // Determine stream source from addon_id
             let stream_source = if addon_id.starts_with("movie:") || addon_id.starts_with("tv:") {
@@ -1520,7 +1527,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_weak_bg.upgrade() {
                         match result {
-                            Ok((addon, validation)) => {
+                            Ok((addon, _validation)) => {
                                 ui.global::<AppState>().set_addon_install_status(format!("Installed: {}", addon.id).into());
                                 ui.global::<AppState>().set_addon_install_loading(false);
                                 // Refresh addon list
@@ -1677,8 +1684,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
 
             let ui_weak_bg = ui_weak.clone();
-            let storage_bg = storage_c.clone();
-            let key_bg = key.clone();
+            let _storage_bg = storage_c.clone();
+            let _key_bg = key.clone();
             rt_c.spawn(async move {
                 let client = match reqwest::Client::builder()
                     .timeout(Duration::from_secs(12))
@@ -1699,6 +1706,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     };
 
                     #[derive(serde::Deserialize)]
+                    #[allow(dead_code)]
                     struct MovieDetail {
                         id: u64,
                         title: String,
@@ -1759,6 +1767,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     };
 
                     #[derive(serde::Deserialize)]
+                    #[allow(dead_code)]
                     struct SeriesDetail {
                         id: u64,
                         name: String,
@@ -7307,6 +7316,7 @@ fn update_torrent_search_results_async(
         }
 
         #[derive(serde::Deserialize)]
+        #[allow(dead_code)]
         struct SearchHit {
             id: u64,
             #[serde(default)]
