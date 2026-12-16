@@ -199,7 +199,9 @@ export struct AiringItemData {
     title: string,
     episode-label: string,
     air-date: string,
+    weekday: string,
     countdown: string,
+    is-imminent: bool,
     has-poster: bool,
     poster: image,
 }
@@ -601,6 +603,8 @@ export global AppState {
     in-out property <bool> trakt-auto-sync-startup: true;
     in-out property <string> library-status-filter: "All";
     in property <[AiringItemData]> airing-schedule-items: [];
+    in-out property <bool> airing-calendar-open: false;
+    in-out property <string> airing-calendar-day-filter: "All";
     in-out property <bool> trakt-auth-pending: false;
     in-out property <string> trakt-user-code: "";
     in-out property <string> trakt-verification-url: "";

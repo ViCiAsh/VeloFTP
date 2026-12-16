@@ -12177,7 +12177,7 @@ fn spawn_currently_watching_release_checker(
                     .build()
                     .unwrap_or_default();
                 let mut sent_banner = false;
-                let mut upcoming: Vec<(i64, u64, String, String, String, String, Option<String>)> =
+                let mut upcoming: Vec<(i64, u64, String, String, String, String, String, Option<String>)> =
                     Vec::new();
                 for tmdb_id in cw_tv_ids {
                     let Ok(det) = tmdb::get_series_details(&api_key, tmdb_id).await else {
@@ -12237,12 +12237,14 @@ fn spawn_currently_watching_release_checker(
                                         }
                                         None => None,
                                     };
+                                    let weekday = next_date.format("%a").to_string();
                                     upcoming.push((
                                         days_until,
                                         tmdb_id,
                                         det.name.clone(),
                                         ep_lbl,
                                         next_air_str[..10].to_string(),
+                                        weekday,
                                         countdown,
                                         poster_local,
                                     ));
@@ -12323,14 +12325,16 @@ fn spawn_currently_watching_release_checker(
                     if let Some(ui) = ui_w_air.upgrade() {
                         let air_models: Vec<AiringItemData> = upcoming
                             .into_iter()
-                            .map(|(_, tmdb_id, title, ep_lbl, air_date, countdown, poster_path)| {
+                            .map(|(days_until, tmdb_id, title, ep_lbl, air_date, weekday, countdown, poster_path)| {
                                 let (poster, has_poster) = load_image(poster_path.as_deref());
                                 AiringItemData {
                                     tmdb_id: tmdb_id as i32,
                                     title: title.into(),
                                     episode_label: ep_lbl.into(),
                                     air_date: air_date.into(),
+                                    weekday: weekday.into(),
                                     countdown: countdown.into(),
+                                    is_imminent: days_until <= 1,
                                     has_poster,
                                     poster,
                                 }
