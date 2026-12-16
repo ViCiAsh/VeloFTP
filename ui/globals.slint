@@ -3,6 +3,14 @@ export struct TrackOptionData {
     label: string,
 }
 
+export struct AddonItemData {
+    id: string,
+    name: string,
+    url: string,
+    enabled: bool,
+    installed: string,
+}
+
 export struct MediaCardData {
     id: string,
     title: string,
@@ -436,6 +444,13 @@ export global AppState {
     in-out property <bool> adult-gate-open: false;
     in-out property <string> pending-stream-action: "";
     in-out property <string> adult-gate-pin: "";
+    in-out property <bool> addon-install-open: false;
+    in-out property <string> addon-install-url: "";
+    in-out property <string> addon-install-status: "";
+    in-out property <bool> addon-install-loading: false;
+    in property <[AddonItemData]> addon-list: [];
+    in-out property <string> addon-remove-id: "";
+    in-out property <bool> addon-remove-confirm-open: false;
     in property <[string]> server-filter-options: ["All Servers"];
     in property <[string]> genre-filter-options: ["All Genres"];
     in property <HeroData> hero;
@@ -559,6 +574,10 @@ export global Actions {
     callback add-custom-player(string, string);
     callback close-external-picker();
     callback set-auto-launch-default(bool);
+    callback install-addon(string);
+    callback remove-addon(string);
+    callback toggle-addon(string);
+    callback open-addon-config(string);
 
     // MX-Style Built-in Player actions
     callback player-mouse-moved();

@@ -217,6 +217,21 @@ fn main() -> Result<(), Box<dyn Error>> {
             }).collect();
             state.set_torrent_library_items(ModelRc::new(VecModel::from(cards)));
         }
+        // Populate Addon list
+        {
+            let addons = storage.list_torrent_addons().unwrap_or_default();
+            let addon_items: Vec<AddonItemData> = addons.into_iter().map(|a| {
+                let manifest = crate::stremio::Manifest::parse(&a.manifest_json).unwrap_or_default();
+                AddonItemData {
+                    id: a.id.into(),
+                    name: manifest.name.into(),
+                    url: a.manifest_url.into(),
+                    enabled: a.enabled,
+                    installed: chrono::DateTime::from_timestamp(a.installed_ts, 0).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default().into(),
+                }
+            }).collect();
+            state.set_addon_list(ModelRc::new(VecModel::from(addon_items)));
+        }
         // Quietly check GitHub Releases for a newer version in the background
         spawn_update_check(ui.as_weak(), rt.clone(), false);
 
@@ -1472,12 +1487,130 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 unsupported_reason: "No compatible streams found from enabled addons".into(),
                             });
                             ui.global::<AppState>().set_stream_picker_streams(ModelRc::new(VecModel::from(streams)));
-                        } else {
-                            ui.global::<AppState>().set_stream_picker_streams(ModelRc::new(VecModel::from(picker_streams)));
+                            } else {
+                                ui.global::<AppState>().set_stream_picker_streams(ModelRc::new(VecModel::from(picker_streams)));
+                            }
+                        }
+                    });
+            });
+        });
+    }
+
+    // Addon Install
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        let rt_c = rt.clone();
+        actions.on_install_addon(move |url| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            ui.global::<AppState>().set_addon_install_loading(true);
+            ui.global::<AppState>().set_addon_install_status("Fetching manifest...".into());
+
+            let url_str = url.to_string();
+            let storage_bg = storage_c.clone();
+            let ui_weak_bg = ui_weak.clone();
+
+            rt_c.spawn(async move {
+                let result = crate::torrent_addons::install_addon(
+                    std::sync::Arc::new(storage_bg.clone()),
+                    &url_str,
+                    &reqwest::Client::builder().timeout(std::time::Duration::from_secs(12)).build().unwrap_or_else(|_| reqwest::Client::new()),
+                ).await;
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_weak_bg.upgrade() {
+                        match result {
+                            Ok((addon, validation)) => {
+                                ui.global::<AppState>().set_addon_install_status(format!("Installed: {}", addon.id).into());
+                                ui.global::<AppState>().set_addon_install_loading(false);
+                                // Refresh addon list
+                                let addons = storage_bg.list_torrent_addons().unwrap_or_default();
+                                let addon_items: Vec<AddonItemData> = addons.into_iter().map(|a| {
+                                    let manifest = crate::stremio::Manifest::parse(&a.manifest_json).unwrap_or_default();
+                                    AddonItemData {
+                                        id: a.id.into(),
+                                        name: manifest.name.into(),
+                                        url: a.manifest_url.into(),
+                                        enabled: a.enabled,
+                                        installed: chrono::DateTime::from_timestamp(a.installed_ts, 0).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default().into(),
+                                    }
+                                }).collect();
+                                ui.global::<AppState>().set_addon_list(ModelRc::new(VecModel::from(addon_items)));
+                            }
+                            Err(e) => {
+                                ui.global::<AppState>().set_addon_install_status(format!("Error: {}", e).into());
+                                ui.global::<AppState>().set_addon_install_loading(false);
+                            }
                         }
                     }
                 });
             });
+        });
+    }
+
+    // Addon Remove
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_remove_addon(move |addon_id| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let _ = crate::torrent_addons::remove_addon(std::sync::Arc::new(storage_c.clone()), &addon_id);
+
+            // Refresh addon list
+            let addons = storage_c.list_torrent_addons().unwrap_or_default();
+            let addon_items: Vec<AddonItemData> = addons.into_iter().map(|a| {
+                let manifest = crate::stremio::Manifest::parse(&a.manifest_json).unwrap_or_default();
+                AddonItemData {
+                    id: a.id.into(),
+                    name: manifest.name.into(),
+                    url: a.manifest_url.into(),
+                    enabled: a.enabled,
+                    installed: chrono::DateTime::from_timestamp(a.installed_ts, 0).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default().into(),
+                }
+            }).collect();
+            ui.global::<AppState>().set_addon_list(ModelRc::new(VecModel::from(addon_items)));
+        });
+    }
+
+    // Addon Toggle (Enable/Disable)
+    {
+        let ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_toggle_addon(move |addon_id| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+
+            if let Ok(Some(addon)) = storage_c.get_torrent_addon(&addon_id) {
+                let new_enabled = !addon.enabled;
+                let _ = crate::torrent_addons::set_addon_enabled(std::sync::Arc::new(storage_c.clone()), &addon_id, new_enabled);
+            }
+
+            // Refresh addon list
+            let addons = storage_c.list_torrent_addons().unwrap_or_default();
+            let addon_items: Vec<AddonItemData> = addons.into_iter().map(|a| {
+                let manifest = crate::stremio::Manifest::parse(&a.manifest_json).unwrap_or_default();
+                AddonItemData {
+                    id: a.id.into(),
+                    name: manifest.name.into(),
+                    url: a.manifest_url.into(),
+                    enabled: a.enabled,
+                    installed: chrono::DateTime::from_timestamp(a.installed_ts, 0).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default().into(),
+                }
+            }).collect();
+            ui.global::<AppState>().set_addon_list(ModelRc::new(VecModel::from(addon_items)));
+        });
+    }
+
+    // Addon Open Config (Open Configure)
+    {
+        let _ui_weak = ui.as_weak();
+        let storage_c = storage.clone();
+        actions.on_open_addon_config(move |addon_id| {
+            if let Ok(Some(addon)) = storage_c.get_torrent_addon(&addon_id) {
+                let config_url = crate::torrent_addons::get_addon_config_url(&addon.manifest_url).unwrap_or_default();
+                if !config_url.is_empty() {
+                    let _ = open::that(&config_url);
+                }
+            }
         });
     }
 

@@ -12,7 +12,7 @@ use url::Url;
 const STREMIO_PROTOCOL: &str = "stremio://";
 const HTTPS_PROTOCOL: &str = "https://";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Manifest {
     pub id: String,
     pub version: String,

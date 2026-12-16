@@ -9,6 +9,8 @@ import { TorrentLibraryRemoveConfirm } from "components/torrent-library-remove-c
 import { StreamPickerModal } from "components/stream-picker.slint";
 import { P2PWarningModal } from "components/p2p-warning.slint";
 import { AdultGateModal } from "components/adult-gate.slint";
+import { AddonInstallModal } from "components/addon-install-modal.slint";
+import { AddonRemoveConfirm } from "components/addon-remove-confirm.slint";
 import { ExternalPlayerModal } from "components/external-player-modal.slint";
 import { SkeletonPosterGrid, SkeletonDirectoryList } from "components/skeleton-loader.slint";
 import { DownloadToast } from "components/download-toast.slint";
@@ -2321,10 +2323,22 @@ export component AppWindow inherits Window {
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                         }
+
+                        AppButton {
+                            label: "Add Plugin";
+                            variant: "primary";
+                            btn-height: 36px;
+                            clicked => {
+                                AppState.addon-install-url = "";
+                                AppState.addon-install-status = "";
+                                AppState.addon-install-loading = false;
+                                AppState.addon-install-open = true;
+                            }
+                        }
                     }
 
-                    // Empty state shell
-                    Rectangle {
+                    // Empty state
+                    if AppState.addon-list.length == 0 : Rectangle {
                         width: 100%;
                         height: 200px;
                         border-radius: Theme.radius-md;
@@ -2352,19 +2366,86 @@ export component AppWindow inherits Window {
 
                             Text {
                                 width: parent.width - 48px;
-                                text: "Paste a Stremio addon manifest URL below to install your first plugin.";
+                                text: "Click \"Add Plugin\" to install your first Stremio addon.";
                                 color: Theme.text-secondary;
                                 font-size: 13px;
                                 wrap: word-wrap;
                                 horizontal-alignment: center;
                             }
+                        }
+                    }
 
-                            AppButton {
-                                label: "Add Plugin";
-                                variant: "primary";
-                                btn-height: 38px;
-                                clicked => {
-                                    // T06: Install addon
+                    // Addon list
+                    if AppState.addon-list.length > 0 : VerticalLayout {
+                        spacing: 12px;
+
+                        for addon in AppState.addon-list : Rectangle {
+                            width: 100%;
+                            border-radius: Theme.radius-md;
+                            background: Theme.surface;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            HorizontalLayout {
+                                padding: 16px;
+                                spacing: 16px;
+
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    horizontal-stretch: 1;
+
+                                    Text {
+                                        text: addon.name;
+                                        color: Theme.text-primary;
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                    }
+
+                                    Text {
+                                        text: addon.url;
+                                        color: Theme.text-muted;
+                                        font-size: 12px;
+                                        overflow: elide;
+                                    }
+
+                                    Text {
+                                        text: "Installed: " + addon.installed;
+                                        color: Theme.text-muted;
+                                        font-size: 11px;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 8px;
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+
+                                        AppButton {
+                                            label: addon.enabled ? "Disable" : "Enable";
+                                            variant: addon.enabled ? "secondary" : "primary";
+                                            btn-height: 32px;
+                                            clicked => { Actions.toggle-addon(addon.id); }
+                                        }
+
+                                        AppButton {
+                                            label: "Configure";
+                                            variant: "secondary";
+                                            btn-height: 32px;
+                                            clicked => { Actions.open-addon-config(addon.id); }
+                                        }
+
+                                        AppButton {
+                                            label: "Remove";
+                                            variant: "danger";
+                                            btn-height: 32px;
+                                            clicked => {
+                                                AppState.addon-remove-id = addon.id;
+                                                AppState.addon-remove-confirm-open = true;
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -3709,6 +3790,22 @@ export component AppWindow inherits Window {
 
     AdultGateModal {
         open: AppState.adult-gate-open;
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+    }
+
+    AddonInstallModal {
+        open: AppState.addon-install-open;
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+    }
+
+    AddonRemoveConfirm {
+        open: AppState.addon-remove-confirm-open;
         x: 0px;
         y: 0px;
         width: 100%;

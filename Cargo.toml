@@ -39,6 +39,7 @@ rodio = { version = "0.23", default-features = false, features = ["playback"] }
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "webp"] }
 tray-icon = "0.21"
+open = "5"
 
 [target.'cfg(windows)'.dependencies]
 libtorrent-sys = { git = "https://github.com/stremio-native/stream-server", rev = "f585ab6eda9b1411034548c131bb0dc30c6f5f9e", optional = true }
